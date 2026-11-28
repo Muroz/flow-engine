@@ -1,6 +1,6 @@
 import { logEntry, totalCost, type FlowDeps } from "@flows/core";
 import type { LangGraphRunnableConfig } from "@langchain/langgraph";
-import { mergeWorktree } from "../agents/claude-code";
+import { mergeWorktree, removeWorktree } from "../agents/claude-code";
 import type { DeliveryState, DeliveryUpdate } from "../state";
 import { appendJournal } from "../walkthrough";
 import { decisionNote, findingNote, openItems } from "./review";
@@ -23,8 +23,8 @@ export function pickComments(comments: string[], notes: string | undefined, asNo
 
 /**
  * Human gate, always open at the end. merge commits the worktree on
- * flows/<task>, fast-forwards the base to it and adds the walkthrough to the
- * journal; fix sends the review comments you pick back to the agent for
+ * flows/<task>, fast-forwards the base to it, removes the worktree and branch
+ * and adds the walkthrough to the journal; fix sends the review comments you pick back to the agent for
  * `delivery.retryAttempts` more attempts; reject ends the run.
  *
  * Reads `walkthrough`, `review`, `checks`, `ledger`, `workdir` and `log`.
@@ -76,6 +76,14 @@ export const approveMerge =
           `Finish with: git -C ${deps.config.repoDir} merge flows/${s.task.id}`;
       say(config, `      ${line}`);
       notes.push(line);
+      if (r.merged) {
+        const c = removeWorktree(deps.config.repoDir, s.workdir, s.task.id, s.base);
+        const cleanup = c.removed
+          ? `removed the worktree and branch flows/${s.task.id}`
+          : `kept the worktree in ${s.workdir}: ${c.why}`;
+        say(config, `      ${cleanup}`);
+        notes.push(cleanup);
+      }
     }
     const journal = landed && s.walkthrough ? appendJournal(deps, s.task, s.walkthrough, s.runId) : undefined;
     if (journal) notes.push("journal updated");

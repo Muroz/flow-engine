@@ -171,6 +171,33 @@ export function mergeWorktree(repo: string, workdir: string, taskId: string, bas
   }
 }
 
+export type RemoveResult = { removed: boolean; why?: string };
+
+/**
+ * Removes a merged task's worktree and deletes `flows/<task>`, so a later run
+ * of the task starts fresh from the base. It keeps both when the branch isn't
+ * in `base` yet, or when the worktree holds uncommitted work: git refuses to
+ * remove a worktree with modified or untracked files, though ignored ones
+ * such as node_modules go with it.
+ */
+export function removeWorktree(repo: string, workdir: string, taskId: string, base: string): RemoveResult {
+  const branch = `flows/${taskId}`;
+  const run = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", stdio: "pipe" }).trim();
+  try {
+    try {
+      run("merge-base", "--is-ancestor", branch, base);
+    } catch {
+      return { removed: false, why: `${branch} is not merged into ${base}` };
+    }
+    run("worktree", "remove", workdir);
+    // -D, since -d compares with the checked-out branch, which need not be the base.
+    run("branch", "-D", branch);
+    return { removed: true };
+  } catch (e: any) {
+    return { removed: false, why: String(e.stderr || e.message).trim().split("\n")[0] };
+  }
+}
+
 /**
  * Why each of the task's dependencies is not yet in `base`, if any is not.
  * A dependency is missing when its worktree still holds uncommitted work, or

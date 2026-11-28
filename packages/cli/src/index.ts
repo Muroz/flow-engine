@@ -199,7 +199,7 @@ switch (command) {
     writeRunFile(runDir(config, runId), "state.json", JSON.stringify(final, null, 2));
     if (final.review?.report) writeRunFile(runDir(config, runId), "review.md", final.review.report);
     console.log(`\n■ outcome: ${final.outcome} after ${final.attempts} attempt(s) · cost $${totalCost(final.log).toFixed(4)}`);
-    if (final.workdir) console.log(`🌿 branch flows/${task.id} in ${final.workdir}`);
+    if (final.workdir && existsSync(final.workdir)) console.log(`🌿 branch flows/${task.id} in ${final.workdir}`);
     console.log(`📁 ${runDir(config, runId)}`);
     break;
   }

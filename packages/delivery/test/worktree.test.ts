@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { ENGINE_ROOT } from "@flows/core";
-import { agentModel, describeEvent, ensureWorktree, mergeWorktree, snapshotTree, treeDiff, unmetDependencies, worktreeDiff } from "../src/agents/claude-code";
+import { agentModel, describeEvent, ensureWorktree, mergeWorktree, removeWorktree, snapshotTree, treeDiff, unmetDependencies, worktreeDiff } from "../src/agents/claude-code";
 import { replayDiff } from "../src/agents/diff-file";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" });
@@ -159,6 +159,53 @@ test("mergeWorktree keeps the commit but stops when the base moved on", (t) => {
   assert.ok(r.why);
   assert.equal(git(repo, "rev-parse", "flows/T-001").trim(), r.commit, "the work is committed on the branch");
   assert.equal(git(repo, "log", "-1", "--format=%s", "main").trim(), "moved");
+});
+
+test("removeWorktree deletes a merged task's worktree and branch", (t) => {
+  const repo = tempRepo();
+  const project = `test-remove-${process.pid}`;
+  t.after(() => {
+    rmSync(join(ENGINE_ROOT, "runs", project), { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true });
+  });
+  const dir = ensureWorktree(repo, project, "T-001", "main");
+  writeFileSync(join(dir, "b.txt"), "new\n");
+  writeFileSync(join(dir, ".gitignore"), "node_modules/\n");
+  mkdirSync(join(dir, "node_modules"));
+  writeFileSync(join(dir, "node_modules", "x.js"), "\n");
+  assert.equal(mergeWorktree(repo, dir, "T-001", "main", "T-001: Add b").merged, true);
+
+  const r = removeWorktree(repo, dir, "T-001", "main");
+  assert.deepEqual(r, { removed: true });
+  assert.equal(existsSync(dir), false, "ignored files such as node_modules don't block the removal");
+  assert.equal(git(repo, "branch", "--list", "flows/T-001"), "");
+  assert.equal(git(repo, "worktree", "list").trim().split("\n").length, 1);
+});
+
+test("removeWorktree keeps a worktree whose branch isn't in the base, or that has uncommitted work", (t) => {
+  const repo = tempRepo();
+  const project = `test-keep-${process.pid}`;
+  t.after(() => {
+    rmSync(join(ENGINE_ROOT, "runs", project), { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true });
+  });
+  const dir = ensureWorktree(repo, project, "T-001", "main");
+  writeFileSync(join(dir, "b.txt"), "new\n");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "work");
+
+  const unmerged = removeWorktree(repo, dir, "T-001", "main");
+  assert.equal(unmerged.removed, false);
+  assert.match(unmerged.why ?? "", /not merged into main/);
+  assert.equal(existsSync(dir), true);
+
+  git(repo, "merge", "-q", "--ff-only", "flows/T-001");
+  writeFileSync(join(dir, "b.txt"), "changed after the merge\n");
+  const dirty = removeWorktree(repo, dir, "T-001", "main");
+  assert.equal(dirty.removed, false);
+  assert.ok(dirty.why);
+  assert.equal(readFileSync(join(dir, "b.txt"), "utf8"), "changed after the merge\n", "the uncommitted work survives");
+  assert.notEqual(git(repo, "branch", "--list", "flows/T-001"), "", "the branch stays with its worktree");
 });
 
 test("unmetDependencies flags uncommitted and unmerged dependencies, and clears once merged", (t) => {

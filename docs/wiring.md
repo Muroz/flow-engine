@@ -198,9 +198,9 @@ To turn it on:
    pnpm flows deliver --repo /path/to/project --task T-001 --base main
    ```
 
-Before the merge gate, delivery writes `walkthrough.md` in the run folder: a plain-language account of what changed, how it works, with diagrams where they help, and how to try it. The gate shows its "In short" and "How it works" sections. On `merge`, delivery commits the work on `flows/<task>`, fast-forwards the base to it, and the task joins `runs/<project>/journal.md`, which you can read to follow the whole project. [Walkthroughs](../packages/delivery/README.md#walkthroughs) has the details.
+Before the merge gate, delivery writes `walkthrough.md` in the run folder: a plain-language account of what changed, how it works, with diagrams where they help, and how to try it. The gate shows its "In short" and "How it works" sections. On `merge`, delivery commits the work on `flows/<task>`, fast-forwards the base to it, removes the worktree and deletes the branch, and the task joins `runs/<project>/journal.md`, which you can read to follow the whole project. [Walkthroughs](../packages/delivery/README.md#walkthroughs) has the details.
 
-When the run ends, the CLI prints the worktree path. Unless you chose `merge`, the changes stay there, staged but not committed, until you act on them.
+When the run ends without a merge, the CLI prints the worktree path. The changes stay there, staged but not committed, until you act on them. If the fast-forward fails, the work is committed on `flows/<task>` and the worktree stays until you merge the branch yourself.
 
 Delivery reuses a task's worktree on every run, so a second run builds on the first run's changes. To start a task from scratch, remove its worktree and branch:
 

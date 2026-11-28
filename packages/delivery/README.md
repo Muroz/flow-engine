@@ -47,7 +47,7 @@ The flow has three gates: the plan, only when it is risky; an escalation, only w
 | `runReview` | Subgraph | Runs the review flow on the diff and the task, and maps back only the verdict, findings and report. Each finding becomes a note for the next attempt, with the reviewer's reason. |
 | `escalate` | Gate | See [When the flow gets stuck](#when-the-flow-gets-stuck). |
 | `explainWork` | Generative | Writes `walkthrough.md`, a plain-language account of the work. See [Walkthroughs](#walkthroughs). |
-| `approveMerge` | Gate | Shows the walkthrough's summary, each check's result, the review verdict and the open review comments, numbered. Options: `merge`, `fix` or `reject`. `merge` commits the worktree on `flows/<task>` and fast-forwards the base to it. See [Fixing comments before you merge](#fixing-comments-before-you-merge). |
+| `approveMerge` | Gate | Shows the walkthrough's summary, each check's result, the review verdict and the open review comments, numbered. Options: `merge`, `fix` or `reject`. `merge` commits the worktree on `flows/<task>`, fast-forwards the base to it, then removes the worktree and deletes the branch. If the fast-forward fails, both stay so you can finish the merge yourself. `reject` keeps them too. See [Fixing comments before you merge](#fixing-comments-before-you-merge). |
 
 ## Routing
 
@@ -184,7 +184,7 @@ To write a walkthrough outside a delivery run, for example for work you merged e
 pnpm flows explain --repo /path/to/project --task T-003
 ```
 
-It explains the changes in the task's worktree when one exists. Otherwise it explains the diff you give it with `--diff-file`, or the commits on `--head` that aren't on `--base`, which default to `HEAD` and `main`. It also reuses the plan and review from the task's latest delivery run that used real models, skipping `--offline` runs.
+It explains the changes in the task's worktree when one exists. A merged task has none, so give it the task's commit range, such as `--base <commit>^ --head <commit>`. Otherwise it explains the diff you give it with `--diff-file`, or the commits on `--head` that aren't on `--base`, which default to `HEAD` and `main`. It also reuses the plan and review from the task's latest delivery run that used real models, skipping `--offline` runs.
 
 ## Writing rules
 
