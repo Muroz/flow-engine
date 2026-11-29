@@ -58,6 +58,7 @@ export const DeliveryAnnotation = Annotation.Root({
   attempts: Annotation<number>({ reducer: (_a, b) => b, default: () => 0 }),
   diff: Annotation<string | undefined>,
   agentNote: Annotation<string | undefined>,
+  blocked: Annotation<DeliveryState["blocked"]>,
   workdir: Annotation<string | undefined>,
   checks: Annotation<DeliveryState["checks"]>,
   tree: Annotation<string | undefined>,

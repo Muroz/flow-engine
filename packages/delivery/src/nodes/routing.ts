@@ -10,9 +10,13 @@ import { overBudget } from "./shared";
 
 const riskRank = (r: string) => ["none", "low", "medium", "high"].indexOf(r);
 
-/** Skips the plan gate when the plan's risk is at or below `delivery.autoApproveRisk`. */
+/**
+ * Skips the plan gate when the plan's risk is at or below
+ * `delivery.autoApproveRisk`, unless a criterion needs a command the agent
+ * can't run. The agent would only find that out rounds later.
+ */
 export const afterRisk = (deps: FlowDeps) => (s: DeliveryState) =>
-  riskRank(s.plan!.risk) <= riskRank(deps.config.delivery.autoApproveRisk) ? "implement" : "approvePlan";
+  s.plan!.toolGaps?.length || riskRank(s.plan!.risk) > riskRank(deps.config.delivery.autoApproveRisk) ? "approvePlan" : "implement";
 
 /** After the plan gate: reject ends the run, revise goes back to `makePlan`, approve goes on. */
 export const afterPlanGate = (s: DeliveryState) => (s.outcome === "rejected" ? END : s.planFeedback ? "makePlan" : "implement");
@@ -26,10 +30,15 @@ export const afterChecks = (deps: FlowDeps) => (s: DeliveryState) => {
   return s.attempts < deps.config.delivery.maxAttempts && !overBudget(deps, s) ? "implement" : "escalate";
 };
 
-/** pass goes to the walkthrough, fix retries while attempts and budget last, anything else escalates. */
+/**
+ * pass goes to the walkthrough, fix retries while attempts and budget last,
+ * anything else escalates. A fix after a round where the agent was blocked
+ * escalates too: the next round would hit the same denied command.
+ */
 export const afterReview = (deps: FlowDeps) => (s: DeliveryState) => {
   const v = s.review?.verdict;
   if (v === "pass") return "explainWork";
+  if (s.blocked?.items.length) return "escalate";
   if (v === "fix" && s.attempts < deps.config.delivery.maxAttempts && !overBudget(deps, s)) return "implement";
   return "escalate";
 };

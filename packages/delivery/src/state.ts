@@ -3,7 +3,13 @@
  */
 import type { DiffSource, LogEntry, PlannedTask, PriorFinding, Risk, TriagedFinding, Verdict } from "@flows/core";
 
-export type DeliveryPlan = { summary: string; steps: string[]; risk: Risk };
+export type DeliveryPlan = {
+  summary: string;
+  steps: string[];
+  risk: Risk;
+  /** Acceptance criteria the agent can't meet with its allowed commands, each with the command it would need. Any opens the plan gate. */
+  toolGaps?: string[];
+};
 
 export type CheckResult = { command: string; status: "passed" | "failed" | "not run"; seconds: number };
 
@@ -24,6 +30,13 @@ export type DeliveryState = {
   diff?: string;
   /** The agent's final message from the last round. It explains an empty diff. */
   agentNote?: string;
+  /**
+   * Work the agent couldn't finish in the last round because a command it
+   * needed was denied, with the commands Claude Code denied. A review that
+   * asks for more fixes then goes to you, since another round would hit the
+   * same wall.
+   */
+  blocked?: { items: string[]; denied: string[] };
   /** The agent's git worktree, when it has one. Checks run here. */
   workdir?: string;
   checks?: { passed: boolean; output: string; results: CheckResult[] };

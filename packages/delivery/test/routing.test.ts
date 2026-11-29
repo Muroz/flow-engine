@@ -24,6 +24,20 @@ test("low-risk plans skip the human gate; others don't", () => {
   assert.equal(afterRisk(deps)(s({ plan: { summary: "", steps: [], risk: "medium" } })), "approvePlan");
 });
 
+test("a criterion that needs a command the agent can't run opens the plan gate, whatever the risk", () => {
+  const plan = { summary: "", steps: [], risk: "low" as const, toolGaps: ["Recorded fixtures: needs git"] };
+  assert.equal(afterRisk(deps)(s({ plan })), "approvePlan");
+  assert.equal(afterRisk(deps)(s({ plan: { ...plan, toolGaps: [] } })), "implement");
+});
+
+test("a fix after a blocked round goes to you, since the next round would hit the same denied command", () => {
+  const blocked = { items: ["Record the fixtures — git was denied"], denied: ["git --version"] };
+  const fix = { verdict: "fix" as const, reason: "", findings: [], report: "" };
+  assert.equal(afterReview(deps)(s({ review: fix, blocked })), "escalate");
+  assert.equal(afterReview(deps)(s({ review: fix, blocked: { items: [], denied: ["git --version"] } })), "implement", "denials alone don't stop the run");
+  assert.equal(afterReview(deps)(s({ review: { ...fix, verdict: "pass" }, blocked })), "explainWork", "a pass still goes on; the gates list what was blocked");
+});
+
 test("an empty diff skips checks and review and goes to you", () => {
   const online = { ...deps, offline: false };
   assert.equal(afterImplement(online)(s({ diff: "" })), "escalate");
@@ -127,6 +141,7 @@ test("a follow-up round tells the agent how to decline a note", async () => {
   assert.match(agentPrompt(s({ task, fixNotes: ["[major] X"] }), cfg), /Declined: <note title> — <reason>/);
   assert.doesNotMatch(agentPrompt(s({ task }), cfg), /Declined:/);
   assert.match(agentPrompt(s({ task, fixNotes: ["[major] X"] }), cfg), /pick the smallest one that solves the problem/);
+  assert.match(agentPrompt(s({ task }), cfg), /What you can run[\s\S]*Blocked: <note title or criterion>/, "every round, not only fix rounds");
 });
 
 test("a finding note carries the verifier's fix when the reviewer's own would break a rule", async () => {
@@ -144,6 +159,28 @@ test("a finding note carries the whole suggestion, and marks a finding beyond th
   assert.equal(findingNote(suggested), "[minor] Stop bind-mount loops (src/w.ts): It recurses. Suggestion: Dedupe by dev:ino, or add a depth cap.");
   const beyond = { ...suggested, verification: { verdict: "valid" as const, evidence: "x", anchor: "none" as const, checked: true } };
   assert.match(findingNote(beyond), /^\[minor, beyond the task\] Stop bind-mount loops/);
+});
+
+test("the agent reports blocked work on Blocked lines, and denied commands come from Claude Code's result", async () => {
+  const { parseBlocked, deniedCommands } = await import("../src/nodes/implement");
+  const text = "Done mostly.\n\nBlocked: [major] Record the status fixtures — `git init` was denied, needed for scratch repos\nDeclined: X — y";
+  assert.deepEqual(parseBlocked(text), [{ title: "Record the status fixtures", reason: "`git init` was denied, needed for scratch repos" }]);
+  assert.deepEqual(parseBlocked("all done"), []);
+  const result = JSON.stringify({ permission_denials: [{ tool_name: "Bash", tool_input: { command: "git --version\necho hi" } }, { tool_name: "Write", tool_input: { file_path: "/tmp/x" } }] });
+  assert.deepEqual(deniedCommands(result), ["git --version", "/tmp/x"]);
+  assert.deepEqual(deniedCommands("not json"), []);
+});
+
+test("the agent and the planner see the allowed commands, and a script runner when there is one", async () => {
+  const { commandsBrief, scriptRunner, agentTools } = await import("../src/agents/claude-code");
+  const tools = ["Read", "Edit", "Bash(pnpm test:*)", "Bash(pnpm exec:*)"];
+  assert.equal(scriptRunner(tools), "pnpm exec");
+  assert.equal(scriptRunner(["Bash(pnpm test:*)"]), undefined);
+  assert.match(commandsBrief(tools), /Shell commands: `pnpm test:\*`, `pnpm exec:\*`/);
+  assert.match(commandsBrief(tools), /`pnpm exec` can run a script file/);
+  assert.match(commandsBrief(["Read"]), /Shell commands: none[\s\S]*No listed command can run a script file/);
+  assert.deepEqual(agentTools({ checks: ["pnpm test"] }), ["Read", "Edit", "Write", "Glob", "Grep", "Bash(pnpm test)"]);
+  assert.deepEqual(agentTools({ checks: ["pnpm test"], agentTools: ["Read"] }), ["Read"]);
 });
 
 test("a gate note carries the open items it answers, so the agent knows what it decides", () => {

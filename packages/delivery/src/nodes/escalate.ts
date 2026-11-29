@@ -14,12 +14,12 @@ const blocking = (f: TriagedFinding) => rank(f.judgedSeverity) >= rank("major");
 
 /**
  * Human gate, open when the run is stuck: the agent changed nothing, the cost
- * limit is spent, the attempts are used up, or the reviewer asked for a
- * person. retry gives `delivery.retryAttempts` more attempts, resets the
+ * limit is spent, the agent was blocked by a denied command, the attempts
+ * are used up, or the reviewer asked for a person. retry gives `delivery.retryAttempts` more attempts, resets the
  * cost limit and passes your notes to the agent; accept goes on to the
  * walkthrough; abort ends the run.
  *
- * Reads `diff`, `review`, `checks`, `ledger`, `attempts` and `log`. Writes
+ * Reads `diff`, `review`, `checks`, `blocked`, `ledger`, `attempts` and `log`. Writes
  * `escalation`, `attempts`, `budgetFrom` and `fixNotes`, or `outcome`.
  */
 export const escalate =
@@ -28,10 +28,13 @@ export const escalate =
     const { maxAttempts, maxCostUsd, retryAttempts } = deps.config.delivery;
     const spent = spentSince(s);
     const empty = !s.diff?.trim();
+    const blocked = s.blocked?.items ?? [];
     const why = empty
       ? "The agent changed nothing. Its last message:"
       : overBudget(deps, s)
       ? `Cost limit: $${spent.toFixed(2)} spent, limit $${maxCostUsd.toFixed(2)} (delivery.maxCostUsd).`
+      : blocked.length
+      ? "The agent couldn't finish this work, because a command it needed was denied:"
       : s.attempts >= maxAttempts
         ? `Out of attempts: ${s.attempts} of ${maxAttempts} used and still not passing.`
         : `The reviewer wants a person to look: ${s.review?.reason ?? "unknown"}`;
@@ -45,6 +48,13 @@ export const escalate =
       summary: [
         why,
         ...(empty ? (s.agentNote?.trim() || "(none)").split("\n").slice(0, 15).map((l) => `  ${l}`) : []),
+        ...(blocked.length && !empty
+          ? [
+              ...blocked.map((b) => `  ${b}`),
+              ...(s.blocked!.denied.length ? ["Denied commands:", ...s.blocked!.denied.slice(0, 6).map((c) => `  ${c}`)] : []),
+              "To unblock it, add the command to delivery.agentTools in .flows.yaml and run the task again, or retry with a note that says how to do it with the commands it has.",
+            ]
+          : []),
         "",
         "History:",
         ...roundHistory(s).map((h) => `  ${h}`),

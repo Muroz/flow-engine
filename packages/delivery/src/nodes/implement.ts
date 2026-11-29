@@ -12,7 +12,7 @@ import {
 } from "@flows/core";
 import { join, relative } from "node:path";
 import type { LangGraphRunnableConfig } from "@langchain/langgraph";
-import { agentModel, BASE_TOOLS, ensureWorktree, runClaudeCode, snapshotTree, worktreeDiff } from "../agents/claude-code";
+import { agentModel, agentTools, commandsBrief, ensureWorktree, runClaudeCode, snapshotTree, worktreeDiff } from "../agents/claude-code";
 import { replayDiff } from "../agents/diff-file";
 import type { DeliveryState, DeliveryUpdate } from "../state";
 import { bullets, roundOf, say } from "./shared";
@@ -25,8 +25,8 @@ import { bullets, roundOf, say } from "./shared";
  * goes to run files, not state.
  *
  * Reads `task`, `plan`, `fixNotes`, `ledger`, `base` and `attempts`. Writes
- * `attempts`, `workdir`, `diff`, `tree`, `agentNote`, and `ledger` entries
- * for notes the agent declined.
+ * `attempts`, `workdir`, `diff`, `tree`, `agentNote`, `blocked`, and `ledger`
+ * entries for notes the agent declined or couldn't finish.
  */
 export const implement =
   (deps: FlowDeps) =>
@@ -65,12 +65,14 @@ export const implement =
 
     // The transcript goes to run files, not state. A failed agent run still
     // leaves whatever it changed, so checks and review decide what happens next.
-    const tools = deps.config.delivery.agentTools ?? [...BASE_TOOLS, ...deps.config.delivery.checks.map((c) => `Bash(${c})`)];
+    const tools = agentTools(deps.config.delivery);
     const model = agentModel(deps.config.models.implementer, deps.config.claudeCodeModel);
     const dir = runDir(deps.config, s.runId);
     let note = `round ${round}, attempt ${attempt}/${max}${addressing} (claude-code${model ? ` ${model}` : ""})`;
     let declined: PriorFinding[] = [];
     let agentNote: string | undefined;
+    // Always set, so a round that isn't blocked clears the last one's.
+    let blocked: NonNullable<DeliveryState["blocked"]> = { items: [], denied: [] };
     try {
       const run = await runClaudeCode(workdir, prompt, tools, model, (step) => say(config, `      ${step}`));
       writeRunFile(dir, `agent-${round}.json`, run.result);
@@ -79,6 +81,14 @@ export const implement =
       agentNote = resultText(run.result);
       declined = parseDeclines(agentNote, s.ledger ?? [], round);
       if (declined.length) note += `, declined ${declined.length}`;
+      const items = parseBlocked(agentNote);
+      const denied = deniedCommands(run.result);
+      if (denied.length) note += `, ${denied.length} command(s) denied`;
+      blocked = { items: items.map((b) => `${b.title} — ${b.reason}`), denied };
+      if (items.length) {
+        note += `, blocked on ${items.length}`;
+        declined = [...declined, ...blockedEntries(items, s.ledger ?? [], round)];
+      }
     } catch (e: any) {
       writeRunFile(dir, `agent-${round}.log`, String(e.message));
       note += `: agent failed (${String(e.message).split("\n")[0]})`;
@@ -92,6 +102,7 @@ export const implement =
       diff,
       tree: snapshotTree(workdir),
       agentNote,
+      blocked,
       ledger: declined,
       log: [logEntry("delivery.implement", { note, details: [...details, ...declined.map((d) => `declined: ${d.title} — ${d.note}`)] })],
     };
@@ -126,10 +137,59 @@ export function parseDeclines(text: string, ledger: PriorFinding[], round: numbe
   return out;
 }
 
+/**
+ * The work the agent couldn't finish because a command it needed was denied,
+ * from lines such as "Blocked: Record the fixtures — git was denied".
+ */
+export function parseBlocked(text: string): { title: string; reason: string }[] {
+  return [...text.matchAll(/^\W*Blocked:\s*(.+?)\s+(?:—|–|--|-)\s+(.+)$/gm)].map((m) => ({
+    title: m[1]!.replace(/^\[[^\]]*\]\s*/, "").replace(/[*`]/g, "").trim(),
+    reason: m[2]!.trim(),
+  }));
+}
+
+/**
+ * A blocked note as a ledger entry, so later reviews and the gates see it.
+ * Only notes a review sent become entries; a blocked acceptance criterion
+ * reaches you through `blocked` alone.
+ */
+function blockedEntries(items: { title: string; reason: string }[], ledger: PriorFinding[], round: number): PriorFinding[] {
+  return items.flatMap(({ title, reason }) => {
+    const sent = [...ledger].reverse().find((p) => p.status === "sent" && sameTitle(p.title, title));
+    return sent ? [{ ...sent, round, status: "declined" as const, note: `blocked: ${reason}` }] : [];
+  });
+}
+
+/** The shell commands Claude Code denied in a run, from its result event, one line each. */
+export function deniedCommands(resultLine: string): string[] {
+  try {
+    const denials: any[] = JSON.parse(resultLine).permission_denials ?? [];
+    return denials.map((d) => String(d.tool_input?.command ?? d.tool_input?.file_path ?? d.tool_name ?? "").split("\n")[0]!.slice(0, 160)).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
 const sameTitle = (a: string, b: string) => {
   const norm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   return norm(a) === norm(b) || norm(a).startsWith(norm(b)) || norm(b).startsWith(norm(a));
 };
+
+/**
+ * What the agent may run, and what to do when that isn't enough. The run is
+ * headless, so a denied command can't be approved: in T-005 the agent spent
+ * two rounds asking for git before it found it could run a script through
+ * `pnpm exec`, and left a scratch script behind that failed the checks.
+ */
+export function commandsSection(tools: string[]): string {
+  return [
+    `What you can run. This session allows only the following; every other command is denied, and nobody can approve one while you work.\n${commandsBrief(tools)}`,
+    "When you need a command that isn't listed, look for a listed one that can do the job, such as a script file run through a listed package runner. " +
+      "Delete any scratch file before you finish, or keep it as a real project file the checks accept. The flow stages every file in the worktree, so you never need git to add or remove one.",
+    "If no listed command can do what a note or an acceptance criterion needs, don't fake the result, for example by writing by hand what should be recorded or generated. " +
+      "End your reply with one line per item, in the form `Blocked: <note title or criterion> — <the command that was denied and what it was for>`. The flow stops and a person decides.",
+  ].join("\n\n");
+}
 
 /** Where the agent writes a new ADR, relative to its worktree. */
 const adrDir = (deps: FlowDeps) => join(relative(deps.config.repoDir, deps.config.artifactsDir), "docs", "adr");
@@ -153,6 +213,7 @@ export function agentPrompt(s: DeliveryState, deps: FlowDeps): string {
         ].join("\n\n")
       : "",
     deps.config.conventions.length ? `Conventions:\n${bullets(deps.config.conventions)}` : "",
+    commandsSection(agentTools(deps.config.delivery)),
     s.fixNotes.length
       ? [
           `This is a follow-up round. The code from earlier rounds is already in place. Fix these notes:\n${bullets(s.fixNotes)}`,

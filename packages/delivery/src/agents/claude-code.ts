@@ -16,6 +16,46 @@ import { CLAUDE_CODE_PREFIX, ENGINE_ROOT, isClaudeCodeModel } from "@flows/core"
 /** Read-only and edit tools the agent always gets. Checks are added per project. */
 export const BASE_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep"];
 
+/** The agent's tool allow-list: `delivery.agentTools`, or the base tools plus one Bash entry per check. */
+export function agentTools(delivery: { agentTools?: string[]; checks: string[] }): string[] {
+  return delivery.agentTools ?? [...BASE_TOOLS, ...delivery.checks.map((c) => `Bash(${c})`)];
+}
+
+/** The shell commands an allow-list permits, such as "pnpm test:*", without the `Bash(...)` wrapper. */
+export function shellCommands(tools: string[]): string[] {
+  return tools.flatMap((t) => t.match(/^Bash\((.+)\)$/)?.[1] ?? []);
+}
+
+/** Package runners that can run a script file, so a script covers what git, node or a shell would do. */
+const RUNNERS = ["pnpm exec", "npm exec", "npx", "yarn exec", "yarn dlx", "bunx", "bun run", "uv run"];
+
+/** The first allowed command that can run a script file, such as "pnpm exec", if any. */
+export function scriptRunner(tools: string[]): string | undefined {
+  for (const cmd of shellCommands(tools)) {
+    const runner = RUNNERS.find((r) => cmd === r || cmd.startsWith(`${r} `) || cmd.startsWith(`${r}:`));
+    if (runner) return runner;
+  }
+  return undefined;
+}
+
+/**
+ * The tool allow-list as the agent and the planner read it. Every command
+ * outside it is denied, and a headless run has nobody to approve one, so
+ * they need to know the list up front.
+ */
+export function commandsBrief(tools: string[]): string {
+  const shell = shellCommands(tools);
+  const other = tools.filter((t) => !t.startsWith("Bash("));
+  const runner = scriptRunner(tools);
+  return [
+    `Tools: ${other.join(", ") || "(none)"}.`,
+    `Shell commands: ${shell.length ? shell.map((c) => `\`${c}\``).join(", ") : "none"}.`,
+    runner
+      ? `\`${runner}\` can run a script file, so a script can do what git, node or a shell would, such as building scratch repos.`
+      : "No listed command can run a script file.",
+  ].join("\n");
+}
+
 /**
  * Create (or reuse) the worktree for a task under the engine's `runs/` folder,
  * which is git-ignored and never inside the project repo.
