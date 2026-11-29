@@ -144,6 +144,45 @@ test("verifier replies: a valid finding needs evidence, and an unreadable reply 
   assert.equal(parseVerification('{"verdict":"invalid","evidence":"handled","fix":"x"}').fix, undefined, "only a valid finding keeps a fix");
 });
 
+test("scope gate: a valid finding nothing in scope asks for is minor at most", async () => {
+  const { parseVerification } = await import("../src/nodes");
+  const beyond = parseVerification('{"verdict":"valid","evidence":"a bind mount of an ancestor recurses","anchor":"none"}');
+  assert.equal(beyond.anchor, "none");
+  assert.equal(beyond.maxSeverity, "minor");
+  assert.equal(parseVerification('{"verdict":"valid","evidence":"x","anchor":"none","maxSeverity":"nit"}').maxSeverity, "nit", "the lower cap wins");
+  assert.equal(parseVerification('{"verdict":"valid","evidence":"x","anchor":"none","maxSeverity":"major"}').maxSeverity, "minor", "a rule can't lift the scope cap");
+  for (const anchor of ["criterion", "rule", "regression", "ordinary"]) {
+    const v = parseVerification(`{"verdict":"valid","evidence":"x","anchor":"${anchor}"}`);
+    assert.equal(v.anchor, anchor);
+    assert.equal(v.maxSeverity, undefined, `${anchor} isn't capped`);
+  }
+  assert.equal(parseVerification('{"verdict":"valid","evidence":"x"}').maxSeverity, undefined, "a missing anchor isn't capped");
+  assert.equal(parseVerification('{"verdict":"valid","evidence":"x","anchor":"later"}').anchor, undefined, "an unknown anchor is ignored");
+  assert.equal(parseVerification('{"verdict":"invalid","evidence":"x","anchor":"none"}').anchor, undefined, "only a valid finding keeps an anchor");
+});
+
+test("scope gate: a bug beyond the task's scope can't make the verdict fix", async () => {
+  const { MockJudge, MockModelClient } = await import("@flows/core");
+  const { verify, triage, decide } = await import("../src/nodes");
+  const model = new MockModelClient().register((req) =>
+    req.tag === "review.verify" ? JSON.stringify({ verdict: "valid", evidence: "walker.ts:83 dedupes by realpath only", anchor: "none" }) : undefined,
+  );
+  const judge = new MockJudge().rule((key) => (key === "category" ? { choice: "bug", confidence: 0.95 } : undefined));
+  const deps = {
+    config: { models: { default: "m" }, review: { minConfidence: 0.6, dropSeverities: ["nit"], escalateAtSeverity: "blocker" } },
+    model,
+    judge,
+  } as any;
+  const merged = [{ ...f({ title: "Guard against bind-mount loops", reviewer: "correctness", severity: "major" }), alsoRaisedBy: [] }];
+  const context = { diff: "", files: [], skipped: [], standards: [], adrs: [], allAdrs: [], prior: [], conventions: [] };
+  const state = { input: { diff: "", label: "t" }, context, merged, rawFindings: [], log: [] } as any;
+  const v = await verify(deps)(state);
+  const tr = await triage(deps)({ ...state, ...v });
+  assert.equal(tr.findings![0]!.judgedSeverity, "minor");
+  assert.equal(tr.findings![0]!.kept, true, "it still reaches the report and the agent");
+  assert.equal((await decide(deps)({ ...state, findings: tr.findings })).verdict, "pass");
+});
+
 test("triage: the judge names the kind of problem, code sets the severity, and the judge never sees other opinions", async () => {
   const { MockJudge } = await import("@flows/core");
   const { triage } = await import("../src/nodes");

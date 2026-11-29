@@ -126,6 +126,7 @@ test("a follow-up round tells the agent how to decline a note", async () => {
   const task = { id: "T-1", title: "Thing", requirementIds: [], adrRefs: [], dependsOn: [], acceptanceCriteria: ["works"], risk: "low" as const };
   assert.match(agentPrompt(s({ task, fixNotes: ["[major] X"] }), cfg), /Declined: <note title> — <reason>/);
   assert.doesNotMatch(agentPrompt(s({ task }), cfg), /Declined:/);
+  assert.match(agentPrompt(s({ task, fixNotes: ["[major] X"] }), cfg), /pick the smallest one that solves the problem/);
 });
 
 test("a finding note carries the verifier's fix when the reviewer's own would break a rule", async () => {
@@ -134,6 +135,15 @@ test("a finding note carries the verifier's fix when the reviewer's own would br
   assert.equal(findingNote(base), "[major] Move SQL out of the route (src/a.ts:3): The route runs SQL.");
   const fixed = { ...base, verification: { verdict: "valid" as const, evidence: "line 3", fix: "Put the query in src/db/repository.ts.", checked: true } };
   assert.equal(findingNote(fixed), "[major] Move SQL out of the route (src/a.ts:3): The route runs SQL. Fix: Put the query in src/db/repository.ts.");
+});
+
+test("a finding note carries the whole suggestion, and marks a finding beyond the task", async () => {
+  const { findingNote } = await import("../src/nodes");
+  const base = { reviewer: "correctness", title: "Stop bind-mount loops", file: "src/w.ts", severity: "major" as const, rationale: "It recurses.", judgedSeverity: "minor" as const, confidence: 1, kept: true };
+  const suggested = { ...base, suggestion: "Dedupe by dev:ino, or add a depth cap." };
+  assert.equal(findingNote(suggested), "[minor] Stop bind-mount loops (src/w.ts): It recurses. Suggestion: Dedupe by dev:ino, or add a depth cap.");
+  const beyond = { ...suggested, verification: { verdict: "valid" as const, evidence: "x", anchor: "none" as const, checked: true } };
+  assert.match(findingNote(beyond), /^\[minor, beyond the task\] Stop bind-mount loops/);
 });
 
 test("a gate note carries the open items it answers, so the agent knows what it decides", () => {

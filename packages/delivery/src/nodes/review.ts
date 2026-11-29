@@ -5,15 +5,19 @@ import type { DeliveryState, DeliveryUpdate } from "../state";
 import { roundOf } from "./shared";
 
 /**
- * A review finding as a note for the agent, with the reviewer's reason. When
- * the verifier found the reviewer's own fix would break a rule, the note
- * carries the verifier's fix instead.
+ * A review finding as a note for the agent, with the reviewer's reason and
+ * suggestion. The suggestion goes in whole: when it offers more than one fix,
+ * the agent needs every option to pick the smallest. When the verifier found
+ * the reviewer's own fix would break a rule, the note carries the verifier's
+ * fix instead. A finding the verifier tied to nothing in the task's scope is
+ * marked "beyond the task", so the agent can decline it.
  */
 export function findingNote(f: TriagedFinding): string {
   const where = f.file ? ` (${f.file}${f.line ? `:${f.line}` : ""})` : "";
   const why = f.rationale ? `: ${f.rationale.split(/(?<=\.)\s/)[0]}` : "";
-  const fix = f.verification?.fix ? ` Fix: ${f.verification.fix}` : "";
-  return `[${f.judgedSeverity}] ${f.title}${where}${why}${fix}`;
+  const fix = f.verification?.fix ? ` Fix: ${f.verification.fix}` : f.suggestion ? ` Suggestion: ${f.suggestion}` : "";
+  const beyond = f.verification?.anchor === "none" ? ", beyond the task" : "";
+  return `[${f.judgedSeverity}${beyond}] ${f.title}${where}${why}${fix}`;
 }
 
 /**

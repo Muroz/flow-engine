@@ -40,7 +40,11 @@ export const report = async (state: ReviewState): Promise<ReviewUpdate> => {
       : "",
     "",
     "## Details",
-    ...kept.map((f) => `### ${f.title}\n${f.rationale}${f.suggestion ? `\n\n**Suggestion:** ${f.suggestion}` : ""}`),
+    ...kept.map(
+      (f) =>
+        `### ${f.title}\n${f.rationale}${f.suggestion ? `\n\n**Suggestion:** ${f.suggestion}` : ""}` +
+        (f.verification?.anchor === "none" ? "\n\n_Beyond the task: no criterion, ADR or standard asks for this, so it is minor at most._" : ""),
+    ),
     "",
     ...(conflicts.length
       ? [

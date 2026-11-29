@@ -1,9 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { loadPrompt, logEntry, modelFor, parseJsonReply, render, SEVERITIES, type FlowDeps, type Severity, type Verification } from "@flows/core";
+import { ANCHORS, loadPrompt, logEntry, modelFor, parseJsonReply, render, SEVERITIES, type Anchor, type FlowDeps, type Severity, type Verification } from "@flows/core";
 import { decisionsText, priorText } from "../reviewers";
 import type { MergedFinding, ReviewState, ReviewUpdate, VerifiedFinding } from "../state";
-import { fileDiff, UNCHECKED } from "./shared";
+import { fileDiff, rank, UNCHECKED } from "./shared";
 
 /** How much of a file the verifier reads. Big enough for most source files. */
 const FILE_LIMIT = 30_000;
@@ -19,7 +19,8 @@ const FILE_LIMIT = 30_000;
  * Reads `merged`, `context` and `input.workdir`. Writes `verified`. A
  * finding the verifier couldn't check stays valid and unchecked. When the
  * verifier gives a fix that keeps to the rules, it replaces the reviewer's
- * suggestion.
+ * suggestion. A valid finding that nothing in the task's scope asks for is
+ * capped at minor (see `parseVerification`).
  */
 export const verify =
   (deps: FlowDeps) =>
@@ -86,20 +87,31 @@ const VERDICTS = ["valid", "invalid", "conflict"] as const;
 /**
  * The verifier's reply. A "valid" that quotes nothing counts as invalid; an
  * unreadable reply leaves the finding unchecked. Only a valid finding keeps
- * a `fix`.
+ * a `fix` and an `anchor`.
+ *
+ * The scope gate lives here, in code: a valid finding with anchor `none` is
+ * real but outside what the task, the ADRs and the standards ask for, so it
+ * is minor at most and can't hold up a merge. Without that cap, an edge case
+ * the task never named gets the severity of its kind (a `bug` is major), and
+ * each fix for it opens the next edge case. A reply with no anchor isn't
+ * capped, so a verifier that forgets the field can't hide a real problem.
  */
 export function parseVerification(text: string): Verification {
-  const r = parseJsonReply<{ verdict?: string; evidence?: string; fix?: string; conflictsWith?: string; maxSeverity?: string }>(text, {});
+  const r = parseJsonReply<{ verdict?: string; evidence?: string; fix?: string; conflictsWith?: string; maxSeverity?: string; anchor?: string }>(text, {});
   if (!VERDICTS.includes(r.verdict as any)) return UNCHECKED("the verifier gave no verdict");
   const evidence = String(r.evidence ?? "").trim();
-  const maxSeverity = SEVERITIES.includes(r.maxSeverity as Severity) ? (r.maxSeverity as Severity) : undefined;
   if (r.verdict === "valid" && !evidence) return { verdict: "invalid", evidence: "The verifier found no line or rule that shows the problem.", checked: true };
+  const anchor = r.verdict === "valid" && ANCHORS.includes(r.anchor as Anchor) ? (r.anchor as Anchor) : undefined;
+  const ruleCap = SEVERITIES.includes(r.maxSeverity as Severity) ? (r.maxSeverity as Severity) : undefined;
+  const scopeCap: Severity | undefined = anchor === "none" ? "minor" : undefined;
+  const maxSeverity = ruleCap && scopeCap ? (rank(ruleCap) < rank(scopeCap) ? ruleCap : scopeCap) : (ruleCap ?? scopeCap);
   return {
     verdict: r.verdict as Verification["verdict"],
     evidence,
     conflictsWith: r.verdict === "conflict" ? String(r.conflictsWith ?? "").trim() || "an unnamed rule" : undefined,
     fix: r.verdict === "valid" ? String(r.fix ?? "").trim() || undefined : undefined,
     maxSeverity,
+    anchor,
     checked: true,
   };
 }

@@ -40,6 +40,15 @@ Two examples:
 
 Also set `maxSeverity` when an ADR clause or standard above caps this kind of finding, such as "a way around the rule is a minor finding at most", or when the finding assumes a stronger attacker than an ADR clause's trust model allows (minor at most). Leave it out otherwise.
 
+For a valid finding, also set `anchor`: what puts the problem in this task's scope. A real problem can still be outside it, and a finding with anchor "none" can't block the merge. Pick the first that holds:
+- "criterion": an acceptance criterion above, or a requirement the task names, covers this case. The criterion must name the case or the input, not only a goal you could stretch to cover it. "A fixture with a symlink loop completes" anchors a symlink loop. It doesn't anchor a loop through a bind mount, a FUSE mount or reused inode numbers.
+- "rule": the problem breaks an ADR clause or a project standard above. Quote the clause in `evidence`.
+- "regression": the change breaks behaviour that worked before it, or undoes what an earlier round fixed.
+- "ordinary": the changed code crashes, loses data, opens a security hole or gives a wrong result on input it will meet in ordinary use, on the platforms and setups the task targets.
+- "none": none of the above. The problem shows up only on unusual filesystems, platforms, setups or races that nothing above names, or it is hardening the task doesn't ask for.
+
+A missing-test finding takes the anchor of the code it would test. Code an earlier round added to fix a finding is anchored only if that finding was. A test for a new branch is not in scope just because the branch exists.
+
 Reply with a single JSON object and nothing else:
 
-{"verdict": "valid|invalid|conflict", "evidence": "one or two sentences, quoting the line or rule", "fix": "only for a valid finding whose suggestion breaks a rule", "conflictsWith": "only for a conflict", "maxSeverity": "nit|minor|major|blocker, only when a rule caps it"}
+{"verdict": "valid|invalid|conflict", "evidence": "one or two sentences, quoting the line or rule", "fix": "only for a valid finding whose suggestion breaks a rule", "conflictsWith": "only for a conflict", "maxSeverity": "nit|minor|major|blocker, only when a rule caps it", "anchor": "criterion|rule|regression|ordinary|none, only for a valid finding"}

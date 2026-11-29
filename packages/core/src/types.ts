@@ -44,6 +44,10 @@ export type Finding = {
   reverses?: string;
 };
 
+/** What ties a valid finding to the task. See `Verification.anchor`. */
+export const ANCHORS = ["criterion", "rule", "regression", "ordinary", "none"] as const;
+export type Anchor = (typeof ANCHORS)[number];
+
 /** What the verifier made of one finding, with the line or rule that shows it. */
 export type Verification = {
   verdict: "valid" | "invalid" | "conflict";
@@ -52,8 +56,15 @@ export type Verification = {
   conflictsWith?: string;
   /** For a valid finding whose own suggestion would break a rule: a fix that keeps to the rules. */
   fix?: string;
-  /** The highest severity an ADR or standard allows for this kind of finding. */
+  /** The highest severity an ADR or standard allows for this kind of finding, or the scope gate sets. */
   maxSeverity?: Severity;
+  /**
+   * For a valid finding: what puts the problem in this task's scope. An
+   * acceptance criterion or task requirement, an ADR clause or standard, a
+   * regression, or a failure on ordinary use. `none` means nothing does, and
+   * the finding can block at most as minor.
+   */
+  anchor?: Anchor;
   /** False when the verifier gave no usable answer and the finding went through unchecked. */
   checked: boolean;
 };
