@@ -135,7 +135,7 @@ const DEFAULTS: Omit<ProjectConfig, "project" | "repoDir" | "artifactsDir"> = {
     autoApproveRisk: "low",
     checks: [],
     agent: "diff-file",
-    maxCostUsd: 5,
+    maxCostUsd: 10,
     retryAttempts: 1,
     copyToWorktree: [],
   },

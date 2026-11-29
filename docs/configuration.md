@@ -38,7 +38,7 @@ delivery:
   maxAttempts: 3
   autoApproveRisk: low
   agent: diff-file
-  maxCostUsd: 5
+  maxCostUsd: 10
   retryAttempts: 1
   checks:
     - npm test --silent
@@ -116,7 +116,7 @@ Jev calls go straight to TypeSafe, not through OpenRouter, so `openrouter.provid
 | `delivery.checks` | `[]` | Shell commands run after each attempt, in the agent's worktree when there is one and in the repo when there isn't. Each has ten minutes. With none, checks count as passed. |
 | `delivery.maxAttempts` | `3` | The stop rule. After this many failed attempts, the flow asks you. |
 | `delivery.autoApproveRisk` | `low` | Plans at or below this risk skip the plan gate, unless a criterion needs a command the agent can't run. `none` shows you every plan. `medium` only stops for high-risk plans. |
-| `delivery.maxCostUsd` | `5` | Model spend in US dollars after which a run stops and asks you. A `retry` or `fix` starts the count again. `0` turns the limit off. The Claude Code agent's spend doesn't count, because your Claude plan covers it. |
+| `delivery.maxCostUsd` | `10` | Model spend in US dollars after which a run stops and asks you. It counts every call at list price, the Claude Code agent's included, even when your Claude plan covers it. A two-round task costs about $4.50 to $6.50. A `retry` or `fix` starts the count again. `0` turns the limit off. |
 | `delivery.retryAttempts` | `1` | Extra attempts you get when you choose `retry` at the escalate gate or `fix` at the merge gate. |
 
 ### Claude Code

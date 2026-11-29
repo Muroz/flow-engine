@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { gistOf, howItWorksOf } from "../src/walkthrough";
+import { gistOf, howItWorksOf, journalEntry } from "../src/walkthrough";
+
+test("a journal entry lists the minor findings a pass left open, and nothing when there are none", () => {
+  const task = { id: "T-7", title: "Worktrees", requirementIds: [], adrRefs: [], dependsOn: [], acceptanceCriteria: [], risk: "low" as const };
+  const w = { path: "x", gist: "The app groups worktrees." };
+  const entry = journalEntry(task, w, "run-1", "2026-11-29", ["[minor] Check git prints the mocked path (`src/w.ts:102`)"]);
+  assert.match(entry, /## T-7: Worktrees \(2026-11-29\)\n\nThe app groups worktrees\.\n\nFollow-ups the review left open:\n\n- \[minor\] Check git prints the mocked path/);
+  assert.match(entry, /\[Walkthrough\]\(run-1\/walkthrough\.md\)/);
+  assert.doesNotMatch(journalEntry(task, w, "run-1", "2026-11-29"), /Follow-ups/);
+});
 
 test("gistOf takes the In short section and stops at the next heading", () => {
   const md = "## In short\nUsers can search orders.\nResults come in pages.\n\n## How it works\nDetails.";

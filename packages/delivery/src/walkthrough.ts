@@ -84,10 +84,19 @@ function sectionOf(markdown: string, heading: string): string | undefined {
 }
 
 /** Adds a merged task to `runs/<project>/journal.md`, newest last. */
-export function appendJournal(deps: FlowDeps, task: PlannedTask, walkthrough: Walkthrough, runId: string): string {
+export function appendJournal(deps: FlowDeps, task: PlannedTask, walkthrough: Walkthrough, runId: string, followUps: string[] = []): string {
   const path = join(ENGINE_ROOT, "runs", deps.config.project, "journal.md");
   const header = existsSync(path) ? "" : `# ${deps.config.project} journal\n\nOne entry per merged task. Each links to its full walkthrough.\n`;
-  const date = new Date().toISOString().slice(0, 10);
-  appendFileSync(path, `${header}\n## ${task.id}: ${task.title} (${date})\n\n${walkthrough.gist}\n\n[Walkthrough](${runId}/walkthrough.md)\n`);
+  appendFileSync(path, `${header}${journalEntry(task, walkthrough, runId, new Date().toISOString().slice(0, 10), followUps)}`);
   return path;
+}
+
+/**
+ * One journal entry. Minor findings the last review left are listed as
+ * follow-ups: a pass merges without fixing them, and the journal is the one
+ * place that outlives the run.
+ */
+export function journalEntry(task: PlannedTask, walkthrough: Walkthrough, runId: string, date: string, followUps: string[] = []): string {
+  const open = followUps.length ? `\nFollow-ups the review left open:\n\n${followUps.map((f) => `- ${f}`).join("\n")}\n` : "";
+  return `\n## ${task.id}: ${task.title} (${date})\n\n${walkthrough.gist}\n${open}\n[Walkthrough](${runId}/walkthrough.md)\n`;
 }

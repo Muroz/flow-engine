@@ -69,6 +69,8 @@ export const implement =
     const model = agentModel(deps.config.models.implementer, deps.config.claudeCodeModel);
     const dir = runDir(deps.config, s.runId);
     let note = `round ${round}, attempt ${attempt}/${max}${addressing} (claude-code${model ? ` ${model}` : ""})`;
+    // The agent's list price counts toward delivery.maxCostUsd like every other call.
+    let costUsd: number | undefined;
     let declined: PriorFinding[] = [];
     let agentNote: string | undefined;
     // Always set, so a round that isn't blocked clears the last one's.
@@ -77,6 +79,7 @@ export const implement =
       const run = await runClaudeCode(workdir, prompt, tools, model, (step) => say(config, `      ${step}`));
       writeRunFile(dir, `agent-${round}.json`, run.result);
       writeRunFile(dir, `agent-${round}.jsonl`, run.events);
+      costUsd = run.costUsd;
       if (run.costUsd !== undefined) note += `, agent list price $${run.costUsd.toFixed(2)}`;
       agentNote = resultText(run.result);
       declined = parseDeclines(agentNote, s.ledger ?? [], round);
@@ -104,7 +107,7 @@ export const implement =
       agentNote,
       blocked,
       ledger: declined,
-      log: [logEntry("delivery.implement", { note, details: [...details, ...declined.map((d) => `declined: ${d.title} — ${d.note}`)] })],
+      log: [logEntry("delivery.implement", { note, costUsd, details: [...details, ...declined.map((d) => `declined: ${d.title} — ${d.note}`)] })],
     };
   };
 
@@ -184,6 +187,7 @@ const sameTitle = (a: string, b: string) => {
 export function commandsSection(tools: string[]): string {
   return [
     `What you can run. This session allows only the following; every other command is denied, and nobody can approve one while you work.\n${commandsBrief(tools)}`,
+    "Run one command per call. The allow-list matches the start of the command line, so a line that starts with a variable, a loop or a `cd`, or chains commands with `;`, `&&` or `|`, is denied even when each part is allowed. Use the Read, Glob and Grep tools to look at files, not `cat` or `ls`.",
     "When you need a command that isn't listed, look for a listed one that can do the job, such as a script file run through a listed package runner. " +
       "Delete any scratch file before you finish, or keep it as a real project file the checks accept. The flow stages every file in the worktree, so you never need git to add or remove one.",
     "If no listed command can do what a note or an acceptance criterion needs, don't fake the result, for example by writing by hand what should be recorded or generated. " +
@@ -226,6 +230,9 @@ export function agentPrompt(s: DeliveryState, deps: FlowDeps): string {
         ].join("\n\n")
       : "",
     "Build only what the acceptance criteria, the ADRs and the standards ask for. Add or update tests. Do not commit.",
+    "Before you finish, check your own work the way the reviewers will. Go through each acceptance criterion and name the test that shows it holds. " +
+      "Go through each error path and branch you added, such as a failed git call or an event that arrives early or late, and make sure a test reaches it. " +
+      "Check each ADR clause above against the code you wrote, in particular what it says about trusting repo contents or paths. Fix any gap before you reply.",
     `Any documentation or code comments you write follow these rules:\n\n${writingRules("developer")}`,
   ]
     .filter(Boolean)

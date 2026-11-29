@@ -305,6 +305,22 @@ test("verify and triage: invalid findings drop, conflicts stay out of the fix li
   assert.match(md, /## Dropped by verification[\s\S]*Rollback is untested.*line 120/);
 });
 
+test("the verifier sees the writing rules the docs reviewer judges by", async () => {
+  const { MockModelClient } = await import("@flows/core");
+  const { verify } = await import("../src/nodes");
+  const prompts: string[] = [];
+  const model = new MockModelClient().register((req) => {
+    if (req.tag !== "review.verify") return undefined;
+    prompts.push(req.user);
+    return JSON.stringify({ verdict: "valid", evidence: "x", anchor: "rule" });
+  });
+  const deps = { config: { models: { default: "m" }, review: {} }, model } as any;
+  const merged = [{ ...f({ title: "Put names in code font", reviewer: "docs", severity: "minor" }), alsoRaisedBy: [] }];
+  const context = { diff: "", files: [], skipped: [], standards: [], adrs: [], allAdrs: [], prior: [], conventions: [] };
+  await verify(deps)({ input: { diff: "", label: "t" }, context, merged, rawFindings: [], log: [] } as any);
+  assert.match(prompts[0]!, /WRITING RULES[\s\S]*Code font for file names/);
+});
+
 test("fileText reads the cited file from the checkout and never outside it", async () => {
   const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");

@@ -38,6 +38,13 @@ test("a fix after a blocked round goes to you, since the next round would hit th
   assert.equal(afterReview(deps)(s({ review: { ...fix, verdict: "pass" }, blocked })), "explainWork", "a pass still goes on; the gates list what was blocked");
 });
 
+test("the agent's spend counts toward the cost limit", () => {
+  const failed = { passed: false, output: "x", results: [] };
+  const log = [{ node: "delivery.implement", at: "", costUsd: 5.5 }];
+  assert.equal(afterChecks(deps)(s({ checks: failed, attempts: 1, log })), "escalate");
+  assert.equal(afterChecks(deps)(s({ checks: failed, attempts: 1, log, budgetFrom: 5.5 })), "implement", "a retry starts the count again");
+});
+
 test("an empty diff skips checks and review and goes to you", () => {
   const online = { ...deps, offline: false };
   assert.equal(afterImplement(online)(s({ diff: "" })), "escalate");
@@ -142,6 +149,8 @@ test("a follow-up round tells the agent how to decline a note", async () => {
   assert.doesNotMatch(agentPrompt(s({ task }), cfg), /Declined:/);
   assert.match(agentPrompt(s({ task, fixNotes: ["[major] X"] }), cfg), /pick the smallest one that solves the problem/);
   assert.match(agentPrompt(s({ task }), cfg), /What you can run[\s\S]*Blocked: <note title or criterion>/, "every round, not only fix rounds");
+  assert.match(agentPrompt(s({ task }), cfg), /Run one command per call/);
+  assert.match(agentPrompt(s({ task }), cfg), /Before you finish, check your own work[\s\S]*each error path/);
 });
 
 test("a finding note carries the verifier's fix when the reviewer's own would break a rule", async () => {

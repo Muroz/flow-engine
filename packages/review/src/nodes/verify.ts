@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ANCHORS, loadPrompt, logEntry, modelFor, parseJsonReply, render, SEVERITIES, type Anchor, type FlowDeps, type Severity, type Verification } from "@flows/core";
+import { ANCHORS, loadPrompt, writingRules, logEntry, modelFor, parseJsonReply, render, SEVERITIES, type Anchor, type FlowDeps, type Severity, type Verification } from "@flows/core";
 import { decisionsText, priorText } from "../reviewers";
 import type { MergedFinding, ReviewState, ReviewUpdate, VerifiedFinding } from "../state";
 import { fileDiff, rank, UNCHECKED } from "./shared";
@@ -36,6 +36,9 @@ export const verify =
       acceptance_criteria: ctx.task?.acceptanceCriteria.length ? ctx.task.acceptanceCriteria.map((c) => `- ${c}`).join("\n") : "(none)",
       out_of_scope: ctx.task?.outOfScope?.length ? ctx.task.outOfScope.map((c) => `- ${c}`).join("\n") : "(none listed)",
       prior: priorText(ctx.prior),
+      // The docs reviewer judges comments by these rules, so the verifier
+      // must see them too, or it drops those findings as preferences.
+      writing_rules: writingRules("developer"),
     };
     const template = loadPrompt("review/verify");
     const model = modelFor(deps.config, "verifier");

@@ -85,7 +85,8 @@ export const approveMerge =
         notes.push(cleanup);
       }
     }
-    const journal = landed && s.walkthrough ? appendJournal(deps, s.task, s.walkthrough, s.runId) : undefined;
+    const followUps = (s.review?.findings ?? []).map((f) => `[${f.judgedSeverity}] ${f.title}${f.file ? ` (\`${f.file}${f.line ? `:${f.line}` : ""}\`)` : ""}`);
+    const journal = landed && s.walkthrough ? appendJournal(deps, s.task, s.walkthrough, s.runId, followUps) : undefined;
     if (journal) notes.push("journal updated");
     return {
       outcome: merged ? "merged" : "rejected",

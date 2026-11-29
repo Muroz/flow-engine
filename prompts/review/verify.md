@@ -9,6 +9,9 @@ PROJECT STANDARDS:
 CONVENTIONS:
 {{conventions}}
 
+WRITING RULES. Docs and code comments follow these, so a finding that cites one cites a rule, not a preference:
+{{writing_rules}}
+
 ACCEPTANCE CRITERIA:
 {{acceptance_criteria}}
 
