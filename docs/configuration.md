@@ -42,6 +42,8 @@ delivery:
   retryAttempts: 1
   checks:
     - npm test --silent
+  afterMerge:
+    - npm install
 
 standards:
   - path: docs/standards/modules.md
@@ -112,6 +114,7 @@ Jev calls go straight to TypeSafe, not through OpenRouter, so `openrouter.provid
 |---|---|---|
 | `delivery.agent` | `diff-file` | Who writes the code. `diff-file` replays the diff from `--diff-file`, or `--base...--head`, in a git worktree per task on every attempt, for demos, tests and running a ready-made patch through checks and review. `claude-code` runs Claude Code in a git worktree per task. `--offline` always uses `diff-file`. |
 | `delivery.agentTools` | Read and edit tools, plus one `Bash(<check>)` rule per check | The Claude Code tool allow-list, in Claude Code's `--allowedTools` syntax. The agent and the planner both see it. A criterion that needs a command outside it opens the plan gate, and a round where the agent reports `Blocked:` sends a fix verdict to the escalate gate. Allow a script runner such as `Bash(pnpm exec:*)` to let the agent run scripts that use git or node. |
+| `delivery.afterMerge` | `[]` | Shell commands delivery runs in the repo after a merge lands, such as `pnpm install`, so your own checkout matches the merged code. They run in order and stop at the first failure. A failure doesn't undo the merge: the merge note names the command for you to run again. Checks that should block a merge, such as a build, belong in `delivery.checks`. |
 | `delivery.copyToWorktree` | `[]` | Files git doesn't track, such as `.env`, that the agent's worktree needs. Delivery copies each one from the repo into the worktree when the worktree doesn't have it yet, and keeps an existing copy, since the agent may have changed it. |
 | `delivery.checks` | `[]` | Shell commands run after each attempt, in the agent's worktree when there is one and in the repo when there isn't. Each has ten minutes. With none, checks count as passed. |
 | `delivery.maxAttempts` | `3` | The stop rule. After this many failed attempts, the flow asks you. |

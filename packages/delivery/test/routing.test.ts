@@ -211,3 +211,18 @@ test("merge-gate fix wraps only your own text, not the picked comments", () => {
   assert.deepEqual(pickComments(["a", "b"], "just c", wrap), ["<just c>"]);
   assert.deepEqual(pickComments(["a", "b"], "1", wrap), ["a"]);
 });
+
+test("after-merge commands run in order, stop at the first failure and never undo the merge", async () => {
+  const { runAfterMerge } = await import("../src/nodes/approve-merge");
+  const ran: string[] = [];
+  const fake = async (command: string) => {
+    ran.push(command);
+    return command === "pnpm run build" ? { code: 1, output: "building\nerror: stylex failed\n" } : { code: 0, output: "" };
+  };
+  assert.equal(await runAfterMerge([], "/repo", undefined, fake), undefined);
+  assert.equal(await runAfterMerge(["pnpm install"], "/repo", undefined, fake), "after merge, ran pnpm install");
+  ran.length = 0;
+  const note = await runAfterMerge(["pnpm install", "pnpm run build", "echo never"], "/repo", undefined, fake);
+  assert.deepEqual(ran, ["pnpm install", "pnpm run build"]);
+  assert.equal(note, "after merge, pnpm run build failed (exit 1): error: stylex failed; run it in /repo");
+});

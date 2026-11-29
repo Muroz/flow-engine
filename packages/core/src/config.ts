@@ -76,6 +76,12 @@ export type ProjectConfig = {
     agentTools?: string[];
     /** Files git doesn't track, such as .env, copied from the repo into the agent's worktree when it lacks them. */
     copyToWorktree: string[];
+    /**
+     * Shell commands run in the repo after a merge lands, such as
+     * `pnpm install`, so your own checkout matches the merged code. They stop
+     * at the first failure, which the merge note reports; the merge stands.
+     */
+    afterMerge: string[];
     /** Model spend in US dollars after which a run stops and asks you. 0 turns the limit off. */
     maxCostUsd: number;
     /** Extra attempts a "retry" at the escalate gate or a "fix" at the merge gate grants. */
@@ -138,6 +144,7 @@ const DEFAULTS: Omit<ProjectConfig, "project" | "repoDir" | "artifactsDir"> = {
     maxCostUsd: 10,
     retryAttempts: 1,
     copyToWorktree: [],
+    afterMerge: [],
   },
   claudeCodeModel: "opus",
   conventions: [],

@@ -4,7 +4,7 @@ import { mergeWorktree, removeWorktree } from "../agents/claude-code";
 import type { DeliveryState, DeliveryUpdate } from "../state";
 import { appendJournal } from "../walkthrough";
 import { decisionNote, findingNote, openItems } from "./review";
-import { describeCheck } from "./run-checks";
+import { describeCheck, runCommand } from "./run-checks";
 import { gate, roundOf, say } from "./shared";
 
 /**
@@ -86,6 +86,10 @@ export const approveMerge =
       }
     }
     const followUps = (s.review?.findings ?? []).map((f) => `[${f.judgedSeverity}] ${f.title}${f.file ? ` (\`${f.file}${f.line ? `:${f.line}` : ""}\`)` : ""}`);
+    if (landed) {
+      const after = await runAfterMerge(deps.config.delivery.afterMerge, deps.config.repoDir, (line) => say(config, `      ${line}`));
+      if (after) notes.push(after);
+    }
     const journal = landed && s.walkthrough ? appendJournal(deps, s.task, s.walkthrough, s.runId, followUps) : undefined;
     if (journal) notes.push("journal updated");
     return {
@@ -93,3 +97,27 @@ export const approveMerge =
       log: [logEntry("delivery.approveMerge", { note: notes.join(", ") })],
     };
   };
+
+/**
+ * Runs `delivery.afterMerge` in the repo, in order, and stops at the first
+ * failure. The merge already landed, so a failure doesn't undo it: the note
+ * names the command and its last output line for you to fix by hand.
+ * Returns undefined when there is nothing to run.
+ */
+export async function runAfterMerge(
+  commands: string[],
+  cwd: string,
+  onLine: (line: string) => void = () => {},
+  run: (command: string, cwd: string) => Promise<{ code: number; output: string }> = runCommand,
+): Promise<string | undefined> {
+  if (!commands.length) return undefined;
+  for (const command of commands) {
+    onLine(`running ${command}`);
+    const { code, output } = await run(command, cwd);
+    if (code !== 0) {
+      const last = output.trim().split("\n").pop()?.trim() ?? "";
+      return `after merge, ${command} failed (exit ${code})${last ? `: ${last.slice(0, 200)}` : ""}; run it in ${cwd}`;
+    }
+  }
+  return `after merge, ran ${commands.join(", ")}`;
+}

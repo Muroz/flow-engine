@@ -51,7 +51,7 @@ export const describeCheck = (r: CheckResult) =>
   `${{ passed: "✓", failed: "✗", "not run": "·" }[r.status]} ${r.command}${r.status === "not run" ? " (not run)" : ` (${r.seconds.toFixed(1)}s)`}`;
 
 /** Runs one shell command, with a ten-minute limit, and returns its exit code and combined output. */
-function runCommand(command: string, cwd: string): Promise<{ code: number; output: string }> {
+export function runCommand(command: string, cwd: string): Promise<{ code: number; output: string }> {
   return new Promise((resolve) => {
     const child = spawn(command, { cwd, shell: true, stdio: ["ignore", "pipe", "pipe"], timeout: 10 * 60_000 });
     let output = "";
