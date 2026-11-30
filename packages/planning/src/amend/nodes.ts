@@ -302,14 +302,26 @@ export function asTask(t: any, id: string): PlannedTask {
     id,
     title: String(t?.title ?? "").trim(),
     ...(t?.description ? { description: String(t.description).trim() } : {}),
-    requirementIds: list(t?.requirementIds),
-    adrRefs: list(t?.adrRefs),
-    dependsOn: list(t?.dependsOn),
+    requirementIds: ids(t?.requirementIds, "R"),
+    adrRefs: ids(t?.adrRefs, "ADR"),
+    dependsOn: ids(t?.dependsOn, "T"),
     acceptanceCriteria: list(t?.acceptanceCriteria),
     outOfScope: list(t?.outOfScope),
     risk: t?.risk === "high" || t?.risk === "low" ? t.risk : "medium",
     ...(t?.estimate === "S" || t?.estimate === "M" || t?.estimate === "L" ? { estimate: t.estimate } : {}),
   };
+}
+
+/**
+ * Just the ids from a list the model wrote, such as "ADR-0017" from
+ * "ADR-0017 clause 1", each once. In the first real amend the model cited
+ * clauses in `adrRefs`, every task failed the id check, and the whole task
+ * draft ran again for that alone.
+ */
+export function ids(v: unknown, prefix: "R" | "T" | "ADR"): string[] {
+  const id = new RegExp(`\\b${prefix}-(?:new-)?\\d+\\b`);
+  const found = (Array.isArray(v) ? v : []).map((x) => String(x).match(id)?.[0] ?? String(x).trim()).filter(Boolean);
+  return [...new Set(found)];
 }
 
 /** The drafts with real ids, ready for `buildFiles`. */

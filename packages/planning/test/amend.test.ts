@@ -282,3 +282,11 @@ test("a link only one ADR records gets its other side, and old problems don't se
   assert.match(built.adrFiles.get("0001-items-live-in-one-json-file.md")!, /- Related to \[ADR-0002\]\(0002-edits-are-debounced\.md\)/);
   assert.deepEqual(checkAmend(x, built, 1), []);
 });
+
+test("asTask keeps only the ids in its id lists", async () => {
+  const { asTask } = await import("../src");
+  const t = asTask({ title: "x", adrRefs: ["ADR-0017 clause 1", "ADR-0017 clause 2", "ADR-new-1"], requirementIds: ["R-52 (badge colours)"], dependsOn: ["T-030", "T-new-2: tokens"] }, "T-new-1");
+  assert.deepEqual(t.adrRefs, ["ADR-0017", "ADR-new-1"]);
+  assert.deepEqual(t.requirementIds, ["R-52"]);
+  assert.deepEqual(t.dependsOn, ["T-030", "T-new-2"]);
+});
