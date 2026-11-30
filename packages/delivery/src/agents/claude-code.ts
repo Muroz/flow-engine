@@ -11,7 +11,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { CLAUDE_CODE_PREFIX, ENGINE_ROOT, isClaudeCodeModel } from "@flows/core";
+import { claudeCodeModel, ENGINE_ROOT, isClaudeCodeModel } from "@flows/core";
 
 /** Read-only and edit tools the agent always gets. Checks are added per project. */
 export const BASE_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep"];
@@ -88,7 +88,8 @@ export function ensureWorktree(repo: string, project: string, taskId: string, ba
  * choice to Claude Code.
  */
 export function agentModel(implementer: string | undefined, fallback = "default"): string | undefined {
-  const alias = implementer && isClaudeCodeModel(implementer) ? implementer.slice(CLAUDE_CODE_PREFIX.length) : fallback;
+  // The agent takes only the model; an `@effort` suffix applies to completions.
+  const alias = implementer && isClaudeCodeModel(implementer) ? claudeCodeModel(implementer).alias : fallback;
   return alias && alias !== "default" ? alias : undefined;
 }
 

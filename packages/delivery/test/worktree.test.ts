@@ -58,6 +58,7 @@ test("ensureWorktree refuses a folder inside a repo, so it never branches the wr
 
 test("agentModel takes the model from a claude-code/ implementer, else from claudeCode.model", () => {
   assert.equal(agentModel("claude-code/opus"), "opus");
+  assert.equal(agentModel("claude-code/opus@low"), "opus", "the agent ignores an effort suffix");
   assert.equal(agentModel("claude-code/default"), undefined);
   assert.equal(agentModel("anthropic/claude-sonnet-5.5"), undefined);
   assert.equal(agentModel(undefined), undefined);

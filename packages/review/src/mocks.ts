@@ -91,9 +91,11 @@ const MOCK_CONFIDENCE: Record<string, number> = { taste: 0.45, missedCriterion: 
 export function registerReviewMocks(deps: FlowDeps): void {
   if (deps.model instanceof MockModelClient) {
     // The fake verifier accepts every finding, so offline runs keep the heuristics' results.
-    deps.model.register((req) =>
-      req.tag === "review.verify" ? JSON.stringify({ verdict: "valid", evidence: "Offline run: accepted without checking." }) : undefined,
-    );
+    deps.model.register((req) => {
+      if (req.tag !== "review.verify") return undefined;
+      const ids = [...req.user.matchAll(/^### Finding (\d+),/gm)].map((m) => Number(m[1]));
+      return JSON.stringify({ verdicts: ids.map((id) => ({ id, verdict: "valid", evidence: "Offline run: accepted without checking." })) });
+    });
     deps.model.register((req) => {
       const id = req.tag.match(/^review\.(\w+)$/)?.[1];
       const h = id ? HEURISTICS[id] : undefined;

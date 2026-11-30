@@ -1,4 +1,4 @@
-import { loadPrompt, logEntry, modelFor, parseJsonReply, render, SEVERITIES, type Finding, type FlowDeps, type Severity } from "@flows/core";
+import { loadPrompt, logEntry, reviewerModel, parseJsonReply, render, SEVERITIES, type Finding, type FlowDeps, type Severity } from "@flows/core";
 import { laterRound, REVIEWERS, standardsFor } from "../reviewers";
 import type { ReviewState, ReviewUpdate } from "../state";
 
@@ -26,7 +26,7 @@ export const reviewer =
 
     const res = await deps.model.complete({
       tag: `review.${spec.id}`,
-      model: modelFor(deps.config, "reviewer"),
+      model: reviewerModel(deps.config, spec.id),
       json: true,
       system: "You are a senior code reviewer with one narrow responsibility. Only report problems within it.",
       user,

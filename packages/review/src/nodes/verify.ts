@@ -1,28 +1,36 @@
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { ANCHORS, loadPrompt, writingRules, logEntry, modelFor, parseJsonReply, render, SEVERITIES, type Anchor, type FlowDeps, type Severity, type Verification } from "@flows/core";
-import { decisionsText, priorText } from "../reviewers";
+import { decisionsText, priorText, TEST_FILE } from "../reviewers";
 import type { MergedFinding, ReviewState, ReviewUpdate, VerifiedFinding } from "../state";
 import { fileDiff, rank, UNCHECKED } from "./shared";
 
 /** How much of a file the verifier reads. Big enough for most source files. */
 const FILE_LIMIT = 30_000;
 
-/** How much of each other file a finding names the verifier reads, and how many such files. */
+/** How much of each other file the verifier reads, and how many such files one call sees. */
 const RELATED_LIMIT = 12_000;
 const MAX_RELATED = 3;
 
+/** Most findings one verifier call checks. A file with more gets more calls. */
+const MAX_BATCH = 5;
+
 /**
- * Generative. One call per finding, in parallel. The verifier sees what a
- * reviewer doesn't: the whole file, every ADR and standard, and earlier
- * rounds. It tries to refute the finding, and catches the ones that would
- * undo an earlier fix or break a rule another reviewer checks. Shared rules
- * go first in the prompt so the provider's prefix cache covers them across
+ * Generative. One call per cited file, in parallel, checking up to five
+ * findings at once. Every call repeats the ADRs, standards, writing rules
+ * and the whole file, so one call per finding paid for them again on each
+ * finding: in the repo-dashboard T-017 run, verifying 11 findings cost more
+ * than all six reviewers together. The verifier sees what a reviewer
+ * doesn't: the whole file, every ADR and standard, and earlier rounds. It
+ * tries to refute each finding, and catches the ones that would undo an
+ * earlier fix or break a rule another reviewer checks. Shared rules go
+ * first in the prompt so the provider's prefix cache covers them across
  * calls.
  *
  * Besides the cited file, it sees the list of changed files and up to three
- * other changed files the finding names, since a finding about wiring often
- * rests on a second file.
+ * other changed files: the tests for the cited file when a finding comes
+ * from the tests reviewer, then the files the findings name, since a
+ * finding about wiring often rests on a second file.
  *
  * Reads `merged`, `context` and `input.workdir`. Writes `verified`. A
  * finding the verifier couldn't check, or couldn't see enough code to
@@ -55,34 +63,38 @@ export const verify =
     const model = modelFor(deps.config, "verifier");
 
     let cost = 0;
-    const verified: VerifiedFinding[] = await Promise.all(
-      merged.map(async (f) => {
-        const user = render(template, {
-          ...shared,
-          reviewer: f.reviewer,
-          severity: f.severity,
-          finding: findingText(f),
-          changed_files: ctx.files.length ? ctx.files.map((x) => `- ${x}`).join("\n") : "(none)",
-          file_diff: fileDiff(diff, f.file, 8000),
-          file_text: fileText(state.input.workdir, f.file),
-          related_files: relatedText(state.input.workdir, diff, relatedFiles(f, ctx.files)),
+    const checkGroup = async (group: MergedFinding[]): Promise<VerifiedFinding[]> => {
+      const file = group[0]!.file;
+      const related = [...new Set(group.flatMap((f) => relatedFiles(f, ctx.files)))].slice(0, MAX_RELATED);
+      const user = render(template, {
+        ...shared,
+        findings: group.map((f, i) => `### Finding ${i + 1}, from the ${f.reviewer} reviewer, rated ${f.severity}\n${findingText(f)}`).join("\n\n"),
+        changed_files: ctx.files.length ? ctx.files.map((x) => `- ${x}`).join("\n") : "(none)",
+        file_diff: fileDiff(diff, file, 8000),
+        file_text: fileText(state.input.workdir, file),
+        related_files: relatedText(state.input.workdir, diff, related),
+      });
+      try {
+        const res = await deps.model.complete({
+          tag: "review.verify",
+          model,
+          json: true,
+          system: "You check code review findings before anyone acts on them. You are skeptical and cite evidence.",
+          user,
         });
-        try {
-          const res = await deps.model.complete({
-            tag: "review.verify",
-            model,
-            json: true,
-            system: "You check code review findings before anyone acts on them. You are skeptical and cite evidence.",
-            user,
-          });
-          cost += res.costUsd ?? 0;
-          const verification = parseVerification(res.text);
-          return { ...f, suggestion: verification.fix ?? f.suggestion, verification };
-        } catch (e: any) {
-          return { ...f, verification: UNCHECKED(String(e?.message ?? e).split("\n")[0]!) };
-        }
-      }),
-    );
+        cost += res.costUsd ?? 0;
+        const verifications = parseVerifications(res.text, group.length);
+        return group.map((f, i) => ({ ...f, suggestion: verifications[i]!.fix ?? f.suggestion, verification: verifications[i]! }));
+      } catch (e: any) {
+        return group.map((f) => ({ ...f, verification: UNCHECKED(String(e?.message ?? e).split("\n")[0]!) }));
+      }
+    };
+    const groups = batchByFile(merged);
+    const checked = new Map<MergedFinding, VerifiedFinding>();
+    const results = await Promise.all(groups.map(checkGroup));
+    groups.forEach((group, g) => group.forEach((f, i) => checked.set(f, results[g]![i]!)));
+    // Back in the order aggregate gave them.
+    const verified: VerifiedFinding[] = merged.map((f) => checked.get(f)!);
 
     const count = (v: Verification["verdict"]) => verified.filter((f) => f.verification.checked && f.verification.verdict === v).length;
     // "unchecked" also covers a finding the verifier couldn't see enough code to judge.
@@ -93,7 +105,7 @@ export const verify =
         logEntry("review.verify", {
           model,
           costUsd: cost,
-          note: `${count("valid")} valid, ${count("invalid")} invalid, ${count("conflict")} conflict${unchecked ? `, ${unchecked} unchecked` : ""}`,
+          note: `${groups.length} call${groups.length === 1 ? "" : "s"}: ${count("valid")} valid, ${count("invalid")} invalid, ${count("conflict")} conflict${unchecked ? `, ${unchecked} unchecked` : ""}`,
         }),
       ],
     };
@@ -123,7 +135,26 @@ const UNSEEN = "unseen";
  * capped, so a verifier that forgets the field can't hide a real problem.
  */
 export function parseVerification(text: string): Verification {
-  const r = parseJsonReply<{ verdict?: string; evidence?: string; fix?: string; conflictsWith?: string; maxSeverity?: string; anchor?: string }>(text, {});
+  return verificationOf(parseJsonReply<Reply>(text, {}));
+}
+
+type Reply = { id?: unknown; verdict?: string; evidence?: string; fix?: string; conflictsWith?: string; maxSeverity?: string; anchor?: string };
+
+/**
+ * The verdicts from one call, in the order of its findings, matched by
+ * `id`. A finding the reply leaves out goes on unchecked. A reply to a
+ * single finding may also be the bare verdict object.
+ */
+export function parseVerifications(text: string, count: number): Verification[] {
+  const r = parseJsonReply<Reply & { verdicts?: unknown }>(text, {});
+  const list: Reply[] = Array.isArray(r.verdicts) ? r.verdicts : count === 1 && r.verdict ? [{ ...r, id: 1 }] : [];
+  return Array.from({ length: count }, (_, i) => {
+    const reply = list.find((x) => Number(x?.id) === i + 1);
+    return reply ? verificationOf(reply) : UNCHECKED("the verifier gave no verdict");
+  });
+}
+
+function verificationOf(r: Reply): Verification {
   const evidence = String(r.evidence ?? "").trim();
   if (r.verdict === UNSEEN) return UNCHECKED(`the verifier couldn't see the code it rests on${evidence ? ` (${evidence})` : ""}`);
   if (!VERDICTS.includes(r.verdict as any)) return UNCHECKED("the verifier gave no verdict");
@@ -141,6 +172,26 @@ export function parseVerification(text: string): Verification {
     anchor,
     checked: true,
   };
+}
+
+/**
+ * Findings grouped by the file they cite, in the order each file first
+ * appears, at most `max` to a group. A finding with no file goes alone.
+ */
+export function batchByFile<T extends { file?: string }>(findings: T[], max = MAX_BATCH): T[][] {
+  const open = new Map<string, T[]>();
+  const groups: T[][] = [];
+  for (const f of findings) {
+    const group = f.file ? open.get(f.file) : undefined;
+    if (group && group.length < max) {
+      group.push(f);
+      continue;
+    }
+    const next = [f];
+    groups.push(next);
+    if (f.file) open.set(f.file, next);
+  }
+  return groups;
 }
 
 /** The finding as the verifier reads it: title and place, rationale, suggestion and what it would undo. */
@@ -164,19 +215,35 @@ export function fileText(workdir: string | undefined, file: string | undefined):
 const FILE_NAME = /[\w./-]+\.[a-z]{1,5}\b/gi;
 
 /**
- * The changed files a finding names besides its own, most often in its
- * rationale: "main.ts feeds `scannedRepos`", "the check in openIpc.ts". A
- * name matches a changed file by its path, or by its last parts.
+ * The other changed files a finding rests on. For a finding from the tests
+ * reviewer, first the changed tests for the cited file: such a finding
+ * cites the code it wants tested, and without its tests the verifier can't
+ * tell whether they already cover the case. In the repo-dashboard T-016
+ * run, it left four of six findings unchecked for that reason. Then the
+ * changed files the finding names, most often in its rationale: "main.ts
+ * feeds `scannedRepos`", "the check in openIpc.ts". A name matches a
+ * changed file by its path, or by its last parts.
  */
-export function relatedFiles(f: Pick<MergedFinding, "file" | "title" | "rationale" | "suggestion">, files: string[]): string[] {
+export function relatedFiles(f: Pick<MergedFinding, "file" | "title" | "rationale" | "suggestion"> & { reviewer?: string }, files: string[]): string[] {
   const text = [f.title, f.rationale, f.suggestion ?? ""].join("\n");
-  const out: string[] = [];
+  const out: string[] = f.reviewer === "tests" && f.file ? testsFor(f.file, files).slice(0, MAX_RELATED) : [];
   for (const name of new Set(text.match(FILE_NAME) ?? [])) {
     const hit = files.find((x) => x === name || x.endsWith(`/${name.replace(/^\.?\//, "")}`));
     if (hit && hit !== f.file && !out.includes(hit)) out.push(hit);
     if (out.length >= MAX_RELATED) break;
   }
   return out;
+}
+
+/**
+ * The changed test files for a source file: a test file whose name starts
+ * with the source file's name and a dot, such as `OrphanedNotes.test.tsx`
+ * or `orchestrator.integration.test.ts`, in any folder.
+ */
+export function testsFor(file: string, files: string[]): string[] {
+  if (TEST_FILE.test(file)) return [];
+  const stem = basename(file).replace(/\.[^.]+$/, "");
+  return files.filter((x) => x !== file && TEST_FILE.test(x) && basename(x).startsWith(`${stem}.`));
 }
 
 /** Each related file as it is now, or its diff when there is no checkout. */

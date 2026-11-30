@@ -228,7 +228,7 @@ switch (command) {
       !args["diff-file"] && existsSync(worktree) ? worktreeDiff(worktree, args.base!) : loadDiff(config, diffSource);
     const last = lastDelivery(task.id);
     const runId = newRunId(`explain-${task.id}`);
-    const { walkthrough, log } = await writeWalkthrough(deps, { task, diff, runId, plan: last?.plan, review: last?.review });
+    const { walkthrough, log } = await writeWalkthrough(deps, { task, diff, runId, plan: last?.plan, review: last?.review, checks: last?.checks?.results });
     console.log(readFileSync(walkthrough.path, "utf8"));
     console.log(`\n📄 ${walkthrough.path} · cost $${(log.costUsd ?? 0).toFixed(4)}`);
     break;
@@ -240,7 +240,7 @@ switch (command) {
 }
 
 /** Plan and review from the task's latest delivery run, skipping offline runs, so a walkthrough can use them. */
-function lastDelivery(taskId: string): Pick<DeliveryState, "plan" | "review"> | undefined {
+function lastDelivery(taskId: string): Pick<DeliveryState, "plan" | "review" | "checks"> | undefined {
   const root = resolve(ENGINE_ROOT, "runs", config.project);
   if (!existsSync(root)) return undefined;
   const states = readdirSync(root)

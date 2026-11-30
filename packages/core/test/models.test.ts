@@ -100,3 +100,14 @@ test("OpenRouter: a 402 that means no credit left, and other 4xx errors, fail at
   await assert.rejects(g.client.complete({ ...req, model: "openai/gpt-5.5" }), /OpenRouter 400/);
   assert.equal(g.calls(), 1);
 });
+
+test("an @effort suffix on a Claude Code model goes to --effort", async () => {
+  const { ClaudeCodeClient, claudeCodeModel } = await import("../src");
+  let seen: string[] = [];
+  const run = async (args: string[]) => ((seen = args), JSON.stringify({ result: "{}", total_cost_usd: 0 }));
+  await new ClaudeCodeClient(run).complete({ tag: "t", model: "claude-code/opus@low", system: "s", user: "u" });
+  assert.deepEqual(seen.slice(seen.indexOf("--model"), seen.indexOf("--model") + 4), ["--model", "opus", "--effort", "low"]);
+  await new ClaudeCodeClient(run).complete({ tag: "t", model: "claude-code/opus", system: "s", user: "u" });
+  assert.equal(seen.includes("--effort"), false, "no suffix leaves the model's default");
+  assert.throws(() => claudeCodeModel("claude-code/opus@lowest"), /Unknown effort "lowest"/);
+});

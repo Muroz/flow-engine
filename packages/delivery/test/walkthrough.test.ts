@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { gistOf, howItWorksOf, journalEntry } from "../src/walkthrough";
+import { checksText, gistOf, howItWorksOf, journalEntry } from "../src/walkthrough";
 
 test("a journal entry lists the minor findings a pass left open, and nothing when there are none", () => {
   const task = { id: "T-7", title: "Worktrees", requirementIds: [], adrRefs: [], dependsOn: [], acceptanceCriteria: [], risk: "low" as const };
@@ -24,4 +24,10 @@ test("howItWorksOf takes the How it works section and swaps diagrams for a point
   const md = "## In short\nX.\n\n## How it works\nA calls B.\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\nB answers.\n\n## What changed\n| File |";
   assert.equal(howItWorksOf(md), "A calls B.\n\n(Diagram in the full text.)\n\nB answers.");
   assert.equal(howItWorksOf("## In short\nX."), undefined);
+});
+
+test("the walkthrough lists the checks the pipeline ran, so it can't claim a test runs automatically when none does", () => {
+  assert.equal(checksText([{ command: "pnpm test", status: "passed" }, { command: "pnpm run build", status: "passed" }]), "- pnpm test: passed\n- pnpm run build: passed");
+  assert.match(checksText([]), /ran no checks/);
+  assert.equal(checksText(undefined), "(not recorded)");
 });

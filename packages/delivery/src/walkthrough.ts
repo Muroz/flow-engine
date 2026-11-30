@@ -28,6 +28,12 @@ export type WalkthroughInput = {
   runId: string;
   plan?: { summary: string; steps: string[] };
   review?: { verdict: string; reason: string };
+  /**
+   * The checks the pipeline ran on this work, from `delivery.checks`. The
+   * walkthrough names them, so it can't claim a test runs on every check
+   * when no check runs it.
+   */
+  checks?: { command: string; status: string }[];
   /** Git tree of the worktree the diff comes from, so a later round can tell what changed since. */
   tree?: string;
 };
@@ -38,6 +44,12 @@ export type Walkthrough = { path: string; gist: string; howItWorks?: string; tre
 /** Diffs past this size are cut, so one huge generated file can't crowd out the rest. */
 const MAX_DIFF_CHARS = 60_000;
 const bullets = (xs: string[]) => (xs.length ? xs.map((x) => `- ${x}`).join("\n") : "(none)");
+
+/** The checks as the walkthrough prompt lists them, or a note that none ran. */
+export function checksText(checks: WalkthroughInput["checks"]): string {
+  if (!checks) return "(not recorded)";
+  return checks.length ? bullets(checks.map((c) => `${c.command}: ${c.status}`)) : "(none: the pipeline ran no checks)";
+}
 
 export async function writeWalkthrough(deps: FlowDeps, input: WalkthroughInput): Promise<{ walkthrough: Walkthrough; log: LogEntry }> {
   const { task, plan, review } = input;
@@ -52,6 +64,7 @@ export async function writeWalkthrough(deps: FlowDeps, input: WalkthroughInput):
       acceptance_criteria: bullets(task.acceptanceCriteria),
       plan: plan ? `${plan.summary}\n${bullets(plan.steps)}` : "(no plan recorded)",
       review: review ? `${review.verdict}: ${review.reason}` : "(not reviewed)",
+      checks: checksText(input.checks),
       files: bullets([...changedFiles(diff), ...skipped.map((f) => `${f} (generated, not shown)`)]),
       diff: diff.length > MAX_DIFF_CHARS ? `${diff.slice(0, MAX_DIFF_CHARS)}\n[diff cut at ${MAX_DIFF_CHARS} characters]` : diff,
     }),

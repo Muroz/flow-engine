@@ -48,6 +48,21 @@ test("rolesInUse counts the judge only when the LLM judge answers; the verifier 
   assert.deepEqual(rolesInUse(cfg, "jev").map((r) => r.role), ["planner", "reviewer", "verifier"]);
 });
 
+test("a specialist with its own model runs on it, and counts as a role", async () => {
+  const { reviewerModel } = await import("../src");
+  const cfg = project({ reviewers: { architecture: "claude-code/sonnet" } }, { review: { reviewers: ["spec", "architecture"] } as any });
+  assert.equal(reviewerModel(cfg, "architecture"), "claude-code/sonnet");
+  assert.equal(reviewerModel(cfg, "spec"), "openai/gpt-5.5", "the rest stay on models.reviewer");
+  assert.deepEqual(rolesInUse(cfg, "jev").at(-1), { role: "reviewer (architecture)", model: "claude-code/sonnet" });
+  const off = project({ reviewers: { architecture: "claude-code/sonnet" } }, { review: { reviewers: ["spec"] } as any });
+  assert.equal(rolesInUse(off, "jev").length, 3, "a specialist that doesn't run isn't a role");
+});
+
+test("--claude-code keeps a specialist's own Claude Code model and drops any other", () => {
+  const cfg = withClaudeCodeModels(project({ reviewers: { architecture: "claude-code/sonnet", docs: "openai/gpt-5.4-mini" } }));
+  assert.deepEqual(cfg.models.reviewers, { architecture: "claude-code/sonnet" });
+});
+
 test("a run with every role on Claude Code needs no OpenRouter key", () => {
   withEnv(noKeys, () => {
     const deps = createDeps(project({ default: "claude-code/sonnet", reviewer: "claude-code/opus", judge: "claude-code/haiku" }));

@@ -26,6 +26,15 @@ const t = (over: Partial<TriagedFinding>): TriagedFinding => ({
   ...over,
 });
 
+/** A batched verifier reply: `reply(title)` gives each finding's verdict, matched by the title the prompt lists. */
+const batchReply = (user: string, reply: (title: string) => object | undefined) => {
+  const verdicts = [...user.matchAll(/### Finding (\d+)[^\n]*\n(.*?) \(/g)].flatMap(([, id, title]) => {
+    const r = reply(title!);
+    return r ? [{ id: Number(id), ...r }] : [];
+  });
+  return JSON.stringify({ verdicts });
+};
+
 const policy = { minConfidence: 0.6, escalateAtSeverity: "blocker" as const };
 
 test("dedupe merges the same issue from two reviewers and keeps the higher severity", () => {
@@ -270,8 +279,7 @@ test("verify and triage: invalid findings drop, conflicts stay out of the fix li
   };
   const model = new MockModelClient().register((req) => {
     if (req.tag !== "review.verify") return undefined;
-    const title = Object.keys(replies).find((k) => req.user.includes(k));
-    return title ? JSON.stringify(replies[title]) : undefined;
+    return batchReply(req.user, (title) => replies[title]);
   });
   const judge = new MockJudge().rule((key, _q, state: any) =>
     key === "category" ? { choice: state.finding.title === "Clarify the password note" ? "docs" : "brokenRule", confidence: 0.9 } : undefined,
@@ -290,7 +298,7 @@ test("verify and triage: invalid findings drop, conflicts stay out of the fix li
   const state = { input: { diff: "", label: "t" }, context, merged, rawFindings: [], log: [] } as any;
 
   const v = await verify(deps)(state);
-  assert.equal(v.log![0]!.note, "3 valid, 1 invalid, 1 conflict");
+  assert.equal(v.log![0]!.note, "1 call: 3 valid, 1 invalid, 1 conflict", "five findings on one file take one call");
   const tr = await triage(deps)({ ...state, ...v });
   const byTitle = Object.fromEntries(tr.findings!.map((x) => [x.title, x]));
   assert.equal(byTitle["Move the client under src/lib"]!.kept, false);
@@ -444,18 +452,18 @@ test("a later round reviews only what changed, plus whoever raised the last roun
   assert.deepEqual(activeReviewers(ids, { ...base, ...withComment, prior: [], delta: testOnly } as any, "changed").map((r) => r.id), ["correctness", "security", "tests", "docs"], "a first round is never scoped");
 });
 
-test("a later code round adds architecture for a new file or import, docs for a new comment, and spec only for its own finding", () => {
+test("a later code round adds architecture for a new file or import, docs for a new comment, and always spec", () => {
   const base = { diff: "+++ b/src/a.ts\n+// note", files: ["src/a.ts"], skipped: [], standards: [], adrs: [], allAdrs: [], conventions: ["TypeScript"] };
   const ids = ["spec", "correctness", "security", "tests", "architecture", "docs"];
   const task = { id: "T-1", title: "t", requirementIds: [], adrRefs: [], dependsOn: [], acceptanceCriteria: ["works"], risk: "low" as const };
   const prior = (reviewer: string) => [{ round: 1, reviewer, severity: "major" as const, title: "a", rationale: "", status: "sent" as const }];
   const run = (delta: string, who = "correctness") => activeReviewers(ids, { ...base, task, prior: prior(who), delta } as any, "changed").map((r) => r.id);
   const file = (name: string, ...lines: string[]) => `diff --git a/${name} b/${name}\n--- a/${name}\n+++ b/${name}\n@@ -1 +1 @@\n${lines.join("\n")}\n`;
-  assert.deepEqual(run(file("src/a.ts", "+const a = 2;")), ["correctness", "security", "tests"]);
-  assert.deepEqual(run(file("src/a.ts", "+import { b } from './b';", "+const a = b;")), ["correctness", "security", "tests", "architecture"]);
-  assert.deepEqual(run(`diff --git a/src/b.ts b/src/b.ts\nnew file mode 100644\n+++ b/src/b.ts\n@@ -0,0 +1 @@\n+export const b = 1;\n`), ["correctness", "security", "tests", "architecture"]);
-  assert.deepEqual(run(file("src/a.ts", "+// why a is 2", "+const a = 2;")), ["correctness", "security", "tests", "docs"]);
-  assert.deepEqual(run(file("src/a.ts", "+const a = 2;"), "spec"), ["spec", "correctness", "security", "tests"], "spec checks its own finding");
+  assert.deepEqual(run(file("src/a.ts", "+const a = 2;")), ["spec", "correctness", "security", "tests"]);
+  assert.deepEqual(run(file("src/a.ts", "+import { b } from './b';", "+const a = b;")), ["spec", "correctness", "security", "tests", "architecture"]);
+  assert.deepEqual(run(`diff --git a/src/b.ts b/src/b.ts\nnew file mode 100644\n+++ b/src/b.ts\n@@ -0,0 +1 @@\n+export const b = 1;\n`), ["spec", "correctness", "security", "tests", "architecture"]);
+  assert.deepEqual(run(file("src/a.ts", "+// why a is 2", "+const a = 2;")), ["spec", "correctness", "security", "tests", "docs"]);
+  assert.deepEqual(run(file("src/a.ts", "+// clearer")), ["spec", "correctness", "docs"], "spec runs even on a comment-only round");
 });
 
 test("roundDiff shows a later round only the files it changed, and names the rest", async () => {
@@ -555,4 +563,55 @@ test("the report shows how sure the judge is of each severity, and marks unverif
   assert.equal(certaintyCell(t({ confidence: 1, severityCertainty: 0.62, verification: checked })), "0.62");
   assert.equal(certaintyCell(t({ confidence: 0.7, severityCertainty: 0.9, verification: { ...checked, checked: false } })), "0.90, unverified (real 0.70)");
   assert.equal(certaintyCell(t({ confidence: 1 })), "—");
+});
+
+test("batchByFile groups findings by file, at most five to a call, and a finding with no file goes alone", async () => {
+  const { batchByFile } = await import("../src/nodes");
+  const at = (file: string | undefined, n: number) => ({ file, n });
+  const groups = batchByFile([at("a.ts", 1), at("b.ts", 2), at("a.ts", 3), at(undefined, 4), at(undefined, 5), ...[6, 7, 8, 9].map((n) => at("a.ts", n))]);
+  assert.deepEqual(groups.map((g) => g.map((x) => x.n)), [[1, 3, 6, 7, 8], [2], [4], [5], [9]]);
+});
+
+test("parseVerifications matches verdicts by id, and a finding the reply leaves out goes on unchecked", async () => {
+  const { parseVerifications } = await import("../src/nodes");
+  const two = parseVerifications(JSON.stringify({ verdicts: [{ id: 2, verdict: "invalid", evidence: "handled at line 4" }] }), 2);
+  assert.equal(two[0]!.checked, false);
+  assert.match(two[0]!.evidence, /no verdict/);
+  assert.equal(two[1]!.verdict, "invalid");
+  assert.equal(parseVerifications(JSON.stringify({ verdict: "valid", evidence: "line 3" }), 1)[0]!.verdict, "valid", "a bare reply answers a single finding");
+  assert.equal(parseVerifications(JSON.stringify({ verdict: "valid", evidence: "line 3" }), 2)[0]!.checked, false, "but not two");
+});
+
+test("verify keeps the findings' order, one call per file, and a failed call leaves only its findings unchecked", async () => {
+  const { MockModelClient } = await import("@flows/core");
+  const { verify } = await import("../src/nodes");
+  let calls = 0;
+  const model = new MockModelClient().register((req) => {
+    if (req.tag !== "review.verify") return undefined;
+    calls++;
+    if (req.user.includes("Broken")) throw new Error("timeout\nstack");
+    return batchReply(req.user, () => ({ verdict: "valid", evidence: "x", anchor: "ordinary" }));
+  });
+  const deps = { config: { models: { default: "m" }, review: {} }, model } as any;
+  const merged = [
+    { ...f({ file: "a.ts", title: "One" }), alsoRaisedBy: [] },
+    { ...f({ file: "b.ts", title: "Broken" }), alsoRaisedBy: [] },
+    { ...f({ file: "a.ts", title: "Two" }), alsoRaisedBy: [] },
+  ];
+  const context = { diff: "", files: [], skipped: [], standards: [], adrs: [], allAdrs: [], prior: [], conventions: [] };
+  const v = await verify(deps)({ input: { diff: "", label: "t" }, context, merged, rawFindings: [], log: [] } as any);
+  assert.equal(calls, 2);
+  assert.deepEqual(v.verified!.map((x) => [x.title, x.verification.checked]), [["One", true], ["Broken", false], ["Two", true]]);
+  assert.equal(v.verified![1]!.verification.evidence, "Not verified: timeout");
+});
+
+test("a tests finding shows the verifier the changed tests for the code it cites", async () => {
+  const { relatedFiles, testsFor } = await import("../src/nodes");
+  const files = ["src/renderer/views/OrphanedNotes.tsx", "src/renderer/views/OrphanedNotes.test.tsx", "src/main/scan/__tests__/orchestrator.integration.test.ts", "src/main/scan/orchestrator.ts", "src/main/OrphanedNotesStore.test.ts"];
+  assert.deepEqual(testsFor("src/renderer/views/OrphanedNotes.tsx", files), ["src/renderer/views/OrphanedNotes.test.tsx"], "a name that only starts the same doesn't count");
+  assert.deepEqual(testsFor("src/main/scan/orchestrator.ts", files), ["src/main/scan/__tests__/orchestrator.integration.test.ts"]);
+  assert.deepEqual(testsFor("src/renderer/views/OrphanedNotes.test.tsx", files), [], "a test file has no tests of its own");
+  const finding = { file: "src/renderer/views/OrphanedNotes.tsx", title: "Cover reattach refusals", rationale: "The component tests check only delete." };
+  assert.deepEqual(relatedFiles({ ...finding, reviewer: "tests" }, files), ["src/renderer/views/OrphanedNotes.test.tsx"]);
+  assert.deepEqual(relatedFiles({ ...finding, reviewer: "correctness" }, files), [], "only for the tests reviewer");
 });

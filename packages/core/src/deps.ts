@@ -3,7 +3,7 @@
  * is built. Nodes never read env vars or construct clients themselves — which
  * is what makes them testable with mocks.
  */
-import { modelFor, type ProjectConfig } from "./config";
+import { modelFor, type ModelRole, type ProjectConfig } from "./config";
 import { JevJudge, LlmJudge, MockJudge, type Judge } from "./judge";
 import {
   CLAUDE_CODE_PREFIX,
@@ -79,7 +79,7 @@ export function judgeEngine(config: ProjectConfig, hasJevKey: boolean): "jev" | 
   return hasJevKey && !restricted ? "jev" : "llm";
 }
 
-type RoleModel = { role: keyof ProjectConfig["models"]; model: string };
+type RoleModel = { role: string; model: string };
 
 /**
  * The model roles a run calls through `ModelClient`. The judge only counts
@@ -87,8 +87,11 @@ type RoleModel = { role: keyof ProjectConfig["models"]; model: string };
  * agent reads it, and that agent runs on its own.
  */
 export function rolesInUse(config: ProjectConfig, engine: "jev" | "llm"): RoleModel[] {
-  const roles: RoleModel["role"][] = ["planner", "reviewer", "verifier", ...(engine === "llm" ? (["judge"] as const) : [])];
-  return roles.map((role) => ({ role, model: modelFor(config, role) }));
+  const roles: ModelRole[] = ["planner", "reviewer", "verifier", ...(engine === "llm" ? (["judge"] as const) : [])];
+  const specialists = Object.entries(config.models.reviewers ?? {})
+    .filter(([id]) => config.review?.reviewers.includes(id) ?? true)
+    .map(([id, model]) => ({ role: `reviewer (${id})`, model }));
+  return [...roles.map((role) => ({ role, model: modelFor(config, role) })), ...specialists];
 }
 
 /** Every role on local Claude Code, on `claudeCode.model` unless a role already names a Claude Code model. */
@@ -103,6 +106,8 @@ export function withClaudeCodeModels(config: ProjectConfig): ProjectConfig {
       reviewer: keep(config.models.reviewer ?? config.models.default),
       judge: keep(config.models.judge ?? config.models.default),
       verifier: keep(config.models.verifier ?? config.models.judge ?? config.models.default),
+      // A specialist keeps its own model only when that is a Claude Code one; otherwise it runs on `reviewer`.
+      reviewers: Object.fromEntries(Object.entries(config.models.reviewers ?? {}).filter(([, m]) => isClaudeCodeModel(m))),
     },
   };
 }

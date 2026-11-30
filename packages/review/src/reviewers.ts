@@ -171,7 +171,7 @@ export function activeReviewers(ids: string[], ctx: ReviewContext, laterRounds: 
 /** What a later round changed, by the reviewer whose area it is. */
 export type ChangeKind = "code" | "tests" | "comments" | "docs" | "adr";
 
-const TEST_FILE = /(^|\/)(test|tests|__tests__|spec)\/|\.(test|spec)\.[cm]?[jt]sx?$/;
+export const TEST_FILE = /(^|\/)(test|tests|__tests__|spec)\/|\.(test|spec)\.[cm]?[jt]sx?$/;
 const COMMENT_LINE = /^\s*(\/\/|\/\*|\*|#(?!!)|<!--)/;
 
 /** The kinds of change in a diff: ADR files, other doc files, comment-only edits, test code or other code. */
@@ -212,18 +212,20 @@ const IMPORT_LINE = /^[+-]\s*(import\b|export\s+(\*|\{[^}]*\})\s+from\b|(const|l
  * area the changes touch, plus each reviewer with a finding from the last
  * round, so it can check the fix.
  *
- * A code change gets correctness, security and tests. Architecture joins
- * when the round adds a file or changes an import, the changes that can
- * cross a boundary; docs joins when it adds a comment. Spec runs again only
- * to check its own finding: a fix round rarely changes which criteria the
- * work meets, and in the repo-dashboard runs neither spec nor architecture
- * found anything after round 1.
+ * Spec runs every round, since any fix can change how the work meets a
+ * criterion: in the repo-dashboard T-017 run, a third round removed the
+ * assertion a timing criterion rested on while spec sat out. On the round's
+ * part of the diff it costs little. A code change gets correctness,
+ * security and tests. Architecture joins when the round adds a file or
+ * changes an import, the changes that can cross a boundary; docs joins
+ * when it adds a comment.
  */
 export function roundScope(ctx: ReviewContext): { kinds: ChangeKind[]; reviewers: Set<string> } | undefined {
   if (!ctx.prior.length || ctx.delta === undefined) return undefined;
   const kinds = changeKinds(ctx.delta);
   const last = Math.max(...ctx.prior.map((p) => p.round));
   const reviewers = new Set([
+    "spec",
     ...[...kinds].flatMap((k) => REVIEWERS_FOR[k]),
     ...(kinds.has("code") && (NEW_FILE.test(ctx.delta) || IMPORT_LINE.test(ctx.delta)) ? ["architecture"] : []),
     ...(kinds.has("code") && ADDED_COMMENT.test(ctx.delta) ? ["docs"] : []),

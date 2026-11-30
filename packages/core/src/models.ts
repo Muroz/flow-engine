@@ -135,6 +135,22 @@ function retryAfterMs(res: Response, text: string, attempt: number): number | un
 /** Model IDs with this prefix run on the local Claude Code CLI instead of OpenRouter. */
 export const CLAUDE_CODE_PREFIX = "claude-code/";
 
+/** The effort levels `claude --effort` takes. */
+export const CLAUDE_CODE_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+
+/**
+ * A Claude Code model ID split into the `--model` alias and an optional
+ * `--effort` level: `claude-code/opus@low` is Opus at low effort. Without a
+ * level, Claude Code uses the model's own default.
+ */
+export function claudeCodeModel(model: string): { alias: string; effort?: string } {
+  const [alias = "", effort] = model.slice(CLAUDE_CODE_PREFIX.length).split("@");
+  if (effort !== undefined && !(CLAUDE_CODE_EFFORTS as readonly string[]).includes(effort)) {
+    throw new Error(`Unknown effort "${effort}" in ${model}. Use one of: ${CLAUDE_CODE_EFFORTS.join(", ")}.`);
+  }
+  return { alias, effort };
+}
+
 export function isClaudeCodeModel(model: string): boolean {
   return model.startsWith(CLAUDE_CODE_PREFIX);
 }
@@ -149,7 +165,8 @@ export type ClaudeRunner = (args: string[], input: string) => Promise<string>;
  * Each call is a fresh headless session with every tool turned off, no
  * settings files, no MCP servers and no saved session: the model sees the
  * system prompt and the user message, nothing else. The part after the
- * prefix goes to `--model` (`sonnet`, `opus` or a full model name);
+ * prefix goes to `--model` (`sonnet`, `opus` or a full model name), and a
+ * level after `@` goes to `--effort`, as in `claude-code/opus@low`;
  * `claude-code/default` leaves the choice to Claude Code. There is no
  * temperature setting, so `temperature` is ignored.
  */
@@ -157,7 +174,7 @@ export class ClaudeCodeClient implements ModelClient {
   constructor(private readonly run: ClaudeRunner = runClaudeCli) {}
 
   async complete(req: CompletionRequest): Promise<CompletionResult> {
-    const alias = req.model.slice(CLAUDE_CODE_PREFIX.length);
+    const { alias, effort } = claudeCodeModel(req.model);
     const system = req.json ? `${req.system}\n\nReply with a single JSON object and nothing else.` : req.system;
     const args = [
       "-p",
@@ -168,6 +185,7 @@ export class ClaudeCodeClient implements ModelClient {
       "--strict-mcp-config",
       "--no-session-persistence",
       ...(alias && alias !== "default" ? ["--model", alias] : []),
+      ...(effort ? ["--effort", effort] : []),
     ];
 
     const out = await this.run(args, req.user);

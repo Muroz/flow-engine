@@ -11,8 +11,8 @@ import { writeWalkthrough } from "../walkthrough";
  * the walkthrough explains what the code does, and comments don't change
  * that.
  *
- * Reads `task`, `diff`, `plan`, `review`, `walkthrough`, `workdir` and
- * `tree`. Writes `walkthrough`.
+ * Reads `task`, `diff`, `plan`, `review`, `checks`, `walkthrough`,
+ * `workdir` and `tree`. Writes `walkthrough`.
  */
 export const explainWork =
   (deps: FlowDeps) =>
@@ -26,6 +26,7 @@ export const explainWork =
       runId: s.runId,
       plan: s.plan,
       review: s.review,
+      checks: s.checks?.results,
       tree: s.tree,
     });
     return { walkthrough, log: [log] };

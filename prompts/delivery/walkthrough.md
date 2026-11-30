@@ -14,6 +14,9 @@ PLAN THE AGENT FOLLOWED:
 
 REVIEW RESULT: {{review}}
 
+CHECKS THE PIPELINE RAN BEFORE THE MERGE GATE (the only commands that run automatically on this work):
+{{checks}}
+
 FILES CHANGED:
 {{files}}
 
@@ -37,6 +40,6 @@ A table with the columns File, What it does and Change. Group related files. Des
 Numbered steps the owner can follow to see the change working: commands to run, pages to open, what they should see. If nobody can see it yet, say what can be checked instead, such as which tests to run.
 
 ## Worth knowing
-Shortcuts the agent took, open questions, limits and follow-up work. Mention review findings that were not fixed. Write "Nothing to flag." if there is none.
+Shortcuts the agent took, open questions, limits and follow-up work. Mention review findings that were not fixed. If the change adds tests that none of the checks above runs, such as a separate `test:e2e` script, say they only run by hand. Write "Nothing to flag." if there is none.
 
-Reply with the Markdown only. Base every statement on the diff. Never invent behaviour the diff doesn't show.
+Reply with the Markdown only. Base every statement on the diff and the checks above. Never invent behaviour the diff doesn't show, and never say a test runs automatically unless one of the checks above runs it.
