@@ -47,7 +47,7 @@ The flow has three gates: the plan, only when it is risky; an escalation, only w
 | `runReview` | Subgraph | Runs the review flow on the diff and the task, and maps back only the verdict, findings and report. Each finding becomes a note for the next attempt, with the reviewer's reason. |
 | `escalate` | Gate | See [When the flow gets stuck](#when-the-flow-gets-stuck). |
 | `explainWork` | Generative | Writes `walkthrough.md`, a plain-language account of the work. See [Walkthroughs](#walkthroughs). |
-| `approveMerge` | Gate | Shows the walkthrough's summary, each check's result, the review verdict and the open review comments, numbered. Options: `merge`, `fix` or `reject`. `merge` commits the worktree on `flows/<task>`, fast-forwards the base to it, then removes the worktree and deletes the branch. If the fast-forward fails, both stay so you can finish the merge yourself. `reject` keeps them too. See [Fixing comments before you merge](#fixing-comments-before-you-merge). |
+| `approveMerge` | Gate | Shows the walkthrough's summary, each check's result, the review verdict and the open review comments, numbered. Options: `merge`, `fix` or `reject`. `merge` sets the task's `status` to `done` in `plan/tasks.yaml`, commits the worktree on `flows/<task>`, fast-forwards the base to it, then removes the worktree and deletes the branch. If the fast-forward fails, both stay so you can finish the merge yourself. `reject` keeps them too. See [Fixing comments before you merge](#fixing-comments-before-you-merge). |
 
 ## Routing
 

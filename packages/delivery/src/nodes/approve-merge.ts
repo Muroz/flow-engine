@@ -1,4 +1,6 @@
-import { logEntry, totalCost, type FlowDeps } from "@flows/core";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { isAbsolute, join, relative } from "node:path";
+import { logEntry, setTaskStatusText, tasksPath, totalCost, type FlowDeps } from "@flows/core";
 import type { LangGraphRunnableConfig } from "@langchain/langgraph";
 import { mergeWorktree, removeWorktree } from "../agents/claude-code";
 import type { DeliveryState, DeliveryUpdate } from "../state";
@@ -67,6 +69,9 @@ export const approveMerge =
     const merged = d.decision === "merge";
     const notes = [d.decision];
     let landed = merged && !deps.offline;
+    // A plan inside the repo gets the status in the merge commit itself.
+    const statusFile = landed && s.workdir ? taskStatusFile(deps, s.workdir) : undefined;
+    if (statusFile?.inRepo && markDone(statusFile.path, s.task.id)) notes.push(`marked ${s.task.id} done`);
     if (landed && s.workdir) {
       const r = mergeWorktree(deps.config.repoDir, s.workdir, s.task.id, s.base, `${s.task.id}: ${s.task.title}`);
       landed = r.merged;
@@ -86,6 +91,7 @@ export const approveMerge =
       }
     }
     const followUps = (s.review?.findings ?? []).map((f) => `${findingLabel(f)} ${f.title}${f.file ? ` (\`${f.file}${f.line ? `:${f.line}` : ""}\`)` : ""}`);
+    if (landed && statusFile && !statusFile.inRepo && markDone(statusFile.path, s.task.id)) notes.push(`marked ${s.task.id} done`);
     if (landed) {
       const after = await runAfterMerge(deps.config.delivery.afterMerge, deps.config.repoDir, (line) => say(config, `      ${line}`));
       if (after) notes.push(after);
@@ -97,6 +103,28 @@ export const approveMerge =
       log: [logEntry("delivery.approveMerge", { note: notes.join(", ") })],
     };
   };
+
+/**
+ * Where the merged task's status goes: the worktree's copy of
+ * `plan/tasks.yaml` when the plan lives in the repo, so the merge commit
+ * carries it, or the separate artifacts folder after the merge lands.
+ */
+export function taskStatusFile(deps: FlowDeps, workdir: string): { path: string; inRepo: boolean } {
+  const rel = relative(deps.config.repoDir, deps.config.artifactsDir);
+  const inRepo = !rel.startsWith("..") && !isAbsolute(rel);
+  return { path: inRepo ? join(workdir, rel, "plan", "tasks.yaml") : tasksPath(deps.config), inRepo };
+}
+
+/** Sets the task's status to done. False when the file or the task isn't there. */
+export function markDone(path: string, taskId: string): boolean {
+  if (!existsSync(path)) return false;
+  try {
+    writeFileSync(path, setTaskStatusText(readFileSync(path, "utf8"), taskId, "done"));
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Runs `delivery.afterMerge` in the repo, in order, and stops at the first

@@ -306,3 +306,26 @@ export function adrTemplateGuide(): string {
     consequences: "<what becomes easier or harder>",
   });
 }
+
+// ── Editing ADR files ───────────────────────────────────────────────────────
+
+/** Replaces the text under `## Status`, such as "Accepted" or "Superseded by [ADR-0017](0017-x.md)". */
+export function setAdrStatusText(text: string, status: string): string {
+  return text.replace(/(^##\s+Status\s*\n)([\s\S]*?)(?=\n##\s)/m, (_m, head: string) => `${head}${status}\n`);
+}
+
+/** Adds one line, such as "- Amended by [ADR-0017](0017-x.md) clause 2", under `## Relations`, replacing "None.". */
+export function addRelationText(text: string, line: string): string {
+  return text.replace(/(^##\s+Relations\s*\n)([\s\S]*?)(?=\n##\s)/m, (_m, head: string, body: string) => {
+    const kept = body.trim() === "None." || !body.trim() ? "" : `${body.replace(/\s+$/, "")}\n`;
+    return `${head}${kept}${line}\n`;
+  });
+}
+
+/** The ADRs a diff creates, from their `docs/adr/NNNN-*.md` file names, such as "ADR-0011". */
+export function adrsAddedBy(diff: string): string[] {
+  return [...diff.matchAll(/^--- \/dev\/null\n\+\+\+ b\/(.+)$/gm)].flatMap((m) => {
+    const id = /(?:^|\/)docs\/adr\/(\d{4})-[^/]*\.md$/.exec(m[1]!)?.[1];
+    return id ? [`ADR-${id}`] : [];
+  });
+}

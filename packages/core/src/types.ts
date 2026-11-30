@@ -22,7 +22,12 @@ export type PlannedTask = {
   outOfScope?: string[];
   risk: Risk;
   estimate?: "S" | "M" | "L";
+  /** `todo` until delivery merges it (`done`) or an amendment drops it (`dropped`). A task with no status is `todo`. */
+  status?: TaskStatus;
 };
+
+export const TASK_STATUSES = ["todo", "done", "dropped"] as const;
+export type TaskStatus = (typeof TASK_STATUSES)[number];
 
 export type Risk = "low" | "medium" | "high";
 

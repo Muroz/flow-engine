@@ -1,4 +1,4 @@
-import { addedFiles, changedFiles, filterDiff, loadAdrs, loadStandards, logEntry, reviewIgnore, type FlowDeps } from "@flows/core";
+import { adrsAddedBy, changedFiles, filterDiff, loadAdrs, loadStandards, logEntry, reviewIgnore, type FlowDeps } from "@flows/core";
 import { REVIEWERS, roundDiff, roundScope } from "../reviewers";
 import type { ReviewContext, ReviewState, ReviewUpdate } from "../state";
 
@@ -26,7 +26,7 @@ export const loadContext =
     const allAdrs = loadAdrs(deps.config);
     const files = changedFiles(diff);
     const standards = loadStandards(deps.config);
-    const newAdrs = addedAdrs(state.input.diff);
+    const newAdrs = adrsAddedBy(state.input.diff);
     const whole: ReviewContext = { diff, files, skipped, task, adrs, allAdrs, newAdrs, conventions: deps.config.conventions, standards, prior, delta };
     const scope = deps.config.review.laterRounds === "changed" ? roundScope(whole) : undefined;
     const shown = scope ? roundDiff(diff, delta) : diff;
@@ -46,10 +46,5 @@ export const loadContext =
     };
   };
 
-/** The ids of the ADRs a diff creates, from their `docs/adr/NNNN-*.md` file names. */
-export function addedAdrs(diff: string): string[] {
-  return addedFiles(diff).flatMap((f) => {
-    const m = /(?:^|\/)docs\/adr\/(\d{4})-[^/]*\.md$/.exec(f);
-    return m ? [`ADR-${m[1]}`] : [];
-  });
-}
+/** The ids of the ADRs a diff creates. See `adrsAddedBy` in @flows/core. */
+export const addedAdrs = adrsAddedBy;

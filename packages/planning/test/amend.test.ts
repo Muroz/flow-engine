@@ -1,0 +1,284 @@
+/**
+ * Amend mode: reading the plan, numbering, building the files, the checks,
+ * the routing and one offline run through both gates.
+ */
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { ENGINE_ROOT, MockJudge, MockModelClient, renderAdr, type FlowDeps, type PlannedTask, type ProjectConfig } from "@flows/core";
+import { Command } from "@langchain/langgraph";
+import {
+  afterCheck,
+  buildAmendGraph,
+  buildFiles,
+  checkAmend,
+  findCycle,
+  loadCurrentPlan,
+  numbering,
+  parseAdrVerdicts,
+  parseRequirements,
+  registerPlanningMocks,
+  renumber,
+  type AmendInput,
+  type AmendState,
+  type CurrentPlan,
+} from "../src";
+
+const PRD = `# PRD
+
+## Requirements
+- R-1: The list shows every item.
+- R-2: Items can be edited.
+
+## Later
+- R-3 (now R-9, as export): Export the list.
+
+## Architecture
+One page.
+`;
+
+const TASKS = `tasks:
+  - id: T-001
+    status: done
+    title: List items
+    requirementIds:
+      - R-1
+    adrRefs:
+      - ADR-0001
+    dependsOn: []
+    acceptanceCriteria:
+      - Shows every item
+    risk: low
+  - id: T-002
+    title: Edit items
+    requirementIds:
+      - R-2
+    adrRefs: []
+    dependsOn:
+      - T-001
+    acceptanceCriteria:
+      - Saves an edit
+    risk: low
+  - id: T-003
+    title: "Search items, a title long enough that the YAML writer would fold it onto
+      a second line"
+    requirementIds:
+      - R-1
+    adrRefs: []
+    dependsOn:
+      - T-001
+    acceptanceCriteria:
+      - Filters by name
+    risk: low
+`;
+
+const adr = (id: string, title: string, clauses: string[]) =>
+  renderAdr({ id, title, date: "2026-11-01", context: "Why.", clauses, consequences: "What follows." });
+
+const project = `amend-test-${process.pid}`;
+const journalDir = join(ENGINE_ROOT, "runs", project);
+const dirs: string[] = [];
+after(() => {
+  for (const d of [...dirs, journalDir]) rmSync(d, { recursive: true, force: true });
+});
+
+/** A project with T-001 done, T-002 merged per the journal but unmarked, T-003 todo, and ADR-0002 written by T-002's delivery. */
+function fixture(): { config: ProjectConfig; runsDir: string } {
+  const root = mkdtempSync(join(tmpdir(), "amend-"));
+  dirs.push(root);
+  mkdirSync(join(root, "docs", "adr"), { recursive: true });
+  mkdirSync(join(root, "plan"), { recursive: true });
+  writeFileSync(join(root, "docs", "prd.md"), PRD);
+  writeFileSync(join(root, "plan", "tasks.yaml"), TASKS);
+  writeFileSync(join(root, "docs", "adr", "0001-items-live-in-one-json-file.md"), adr("ADR-0001", "Items live in one JSON file", ["Items are saved to items.json.", "Writes are atomic."]));
+  writeFileSync(join(root, "docs", "adr", "0002-edits-are-debounced.md"), adr("ADR-0002", "Edits are debounced", ["An edit saves 500 ms after typing stops."]));
+  mkdirSync(journalDir, { recursive: true });
+  writeFileSync(join(journalDir, "journal.md"), "# journal\n\n## T-001: List items (2026-11-02)\n\nDone.\n\n## T-002: Edit items (2026-11-03)\n\nDone.\n\nFollow-ups the review left open:\n\n- [docs: minor] Reword the save comment\n");
+  const runsDir = join(root, "runs");
+  const run = join(runsDir, "2026-11-03T10-00-00-000Z-deliver-T-002");
+  mkdirSync(run, { recursive: true });
+  const diff = "diff --git a/docs/adr/0002-edits-are-debounced.md b/docs/adr/0002-edits-are-debounced.md\nnew file mode 100644\n--- /dev/null\n+++ b/docs/adr/0002-edits-are-debounced.md\n+# ADR-0002\n";
+  writeFileSync(join(run, "state.json"), JSON.stringify({ outcome: "merged", diff }));
+  const config = { project, repoDir: root, artifactsDir: root, models: { default: "m" }, conventions: [], standards: [] } as unknown as ProjectConfig;
+  return { config, runsDir };
+}
+
+const task = (over: Partial<PlannedTask>): PlannedTask => ({
+  id: "T-new-1",
+  title: "Overdue label",
+  requirementIds: ["R-new-1"],
+  adrRefs: [],
+  dependsOn: ["T-002"],
+  acceptanceCriteria: ["An item due yesterday shows Overdue"],
+  outOfScope: ["Export: R-9"],
+  risk: "low",
+  ...over,
+});
+
+function input(plan: CurrentPlan, over: Partial<AmendInput> = {}): AmendInput {
+  const reqs = { added: [{ id: "R-new-1", text: "Overdue items show a label." }], reworded: [{ id: "R-2", text: "Items can be edited and deleted." }], superseded: [{ id: "R-1", by: "R-new-1", note: "with labels" }] };
+  const adrs = [{ id: "ADR-new-1", title: "Overdue uses the due date", context: "R-new-1.", clauses: ["Overdue compares the due date with today."], consequences: "None.", relations: [{ kind: "Amends" as const, id: "ADR-0001", clauses: [1] }] }];
+  const tasks = { added: [task({})], updated: [], dropped: [], feedbackMap: [{ item: 1, answeredBy: ["R-new-1", "T-new-1"] }] };
+  const ids = numbering(plan, reqs, adrs, tasks);
+  return {
+    plan,
+    reqs: renumber(reqs, ids),
+    adrs: renumber(adrs, ids),
+    tasks: renumber(tasks, ids),
+    verdicts: [{ id: "ADR-0002", verdict: "reject" }],
+    section: "From feedback.md, 2026-11-30",
+    date: "2026-11-30",
+    ...over,
+  };
+}
+
+test("parseRequirements reads plain and superseded requirements", () => {
+  assert.deepEqual(parseRequirements(PRD), [
+    { id: "R-1", text: "The list shows every item." },
+    { id: "R-2", text: "Items can be edited." },
+    { id: "R-3", text: "Export the list.", supersededBy: "R-9" },
+  ]);
+});
+
+test("loadCurrentPlan marks journal tasks done and finds the ADRs delivery wrote", () => {
+  const { config, runsDir } = fixture();
+  const plan = loadCurrentPlan(config, runsDir);
+  assert.deepEqual(plan.tasks.map((t) => [t.id, t.status]), [["T-001", "done"], ["T-002", "done"], ["T-003", "todo"]]);
+  assert.deepEqual(plan.unmarkedDone, ["T-002"]);
+  assert.deepEqual(plan.born, [{ id: "ADR-0002", taskId: "T-002" }]);
+  assert.deepEqual(plan.followUps, [{ taskId: "T-002", text: "[docs: minor] Reword the save comment" }]);
+});
+
+test("numbering continues after the highest id the plan uses", () => {
+  const { config, runsDir } = fixture();
+  const x = input(loadCurrentPlan(config, runsDir));
+  assert.equal(x.reqs.added[0]!.id, "R-10", "R-9 is named in a superseded marker, so R-10 comes next");
+  assert.equal(x.adrs[0]!.id, "ADR-0003");
+  assert.equal(x.tasks.added[0]!.id, "T-004");
+  assert.deepEqual(x.tasks.added[0]!.requirementIds, ["R-10"]);
+  assert.deepEqual(x.tasks.feedbackMap[0]!.answeredBy, ["R-10", "T-004"]);
+});
+
+test("buildFiles edits the plan in place and leaves everything else byte for byte", () => {
+  const { config, runsDir } = fixture();
+  const plan = loadCurrentPlan(config, runsDir);
+  const x = input(plan);
+  const built = buildFiles(x);
+
+  assert.match(built.prd, /^- R-1 \(now R-10, with labels\): The list shows every item\.$/m);
+  assert.match(built.prd, /^- R-2: Items can be edited and deleted\.$/m);
+  assert.match(built.prd, /## From feedback\.md, 2026-11-30\n- R-10: Overdue items show a label\.\n\n## Later/);
+
+  assert.match(built.tasksText, /  - id: T-002\n    status: done\n    title: Edit items/);
+  assert.ok(built.tasksText.includes(TASKS.slice(TASKS.indexOf("  - id: T-003"))), "T-003 is untouched, folded title and all");
+  assert.match(built.tasksText, /  - id: T-004\n    status: todo\n    title: Overdue label/);
+
+  const files = [...built.adrFiles.keys()].sort();
+  assert.deepEqual(files, ["0001-items-live-in-one-json-file.md", "0002-edits-are-debounced.md", "0003-overdue-uses-the-due-date.md"]);
+  const first = built.adrFiles.get("0001-items-live-in-one-json-file.md")!;
+  assert.match(first, /## Status\nAccepted\n/, "a planned ADR a done task follows is accepted");
+  assert.match(first, /- Amended by \[ADR-0003\]\(0003-overdue-uses-the-due-date\.md\) clause 1/);
+  assert.ok(!first.includes("None."), "the Relations placeholder goes");
+  assert.match(built.adrFiles.get("0002-edits-are-debounced.md")!, /## Status\nDeprecated\n/);
+  assert.match(built.adrFiles.get("0003-overdue-uses-the-due-date.md")!, /- Amends \[ADR-0001\]\(0001-items-live-in-one-json-file\.md\) clause 1/);
+
+  assert.deepEqual(checkAmend(x, built, 1), []);
+});
+
+test("a superseding ADR marks the old one superseded on both sides", () => {
+  const { config, runsDir } = fixture();
+  const plan = loadCurrentPlan(config, runsDir);
+  const x = input(plan, {
+    adrs: [{ id: "ADR-0003", title: "Edits save at once", context: "Owner's note.", clauses: ["An edit saves immediately."], consequences: "More writes.", relations: [{ kind: "Supersedes", id: "ADR-0002" }] }],
+    verdicts: [{ id: "ADR-0002", verdict: "rework", note: "save at once" }],
+  });
+  const built = buildFiles(x);
+  assert.match(built.adrFiles.get("0002-edits-are-debounced.md")!, /## Status\nSuperseded by \[ADR-0003\]\(0003-edits-save-at-once\.md\)\n/);
+  assert.deepEqual(checkAmend(x, built, 1).filter((p) => p.node === "adrs"), []);
+});
+
+test("checkAmend catches edits to done tasks, missing fields, bad ids, cycles and unanswered feedback", () => {
+  const { config, runsDir } = fixture();
+  const plan = loadCurrentPlan(config, runsDir);
+  const x = input(plan, {
+    tasks: {
+      added: [task({ id: "T-004", outOfScope: [], dependsOn: ["T-005"] }), task({ id: "T-005", requirementIds: ["R-10"], dependsOn: ["T-004"] })],
+      updated: [{ ...plan.tasks[0]!, title: "Changed" }],
+      dropped: [],
+      feedbackMap: [{ item: 1, answeredBy: ["T-099"] }],
+    },
+  });
+  const texts = checkAmend(x, buildFiles(x), 2).map((p) => p.text);
+  const has = (re: RegExp) => assert.ok(texts.some((t) => re.test(t)), `expected ${re} in:\n${texts.join("\n")}`);
+  has(/T-001 is done; only a todo task can be updated or dropped/);
+  has(/T-004 \(Overdue label\) has no out-of-scope list/);
+  has(/dependency cycle: T-004 → T-005 → T-004|dependency cycle: T-005 → T-004 → T-005/);
+  has(/feedback item 1 is answered by T-099, which doesn't exist/);
+  has(/feedback item 2 has no answer/);
+});
+
+test("findCycle ignores tasks outside the list and finds a loop", () => {
+  assert.equal(findCycle([task({ id: "A", dependsOn: ["Z"] })]), undefined);
+  assert.deepEqual(findCycle([task({ id: "A", dependsOn: ["B"] }), task({ id: "B", dependsOn: ["A"] })]), ["A", "B", "A"]);
+});
+
+test("parseAdrVerdicts reads your notes and accepts every ADR you don't name", () => {
+  const born = [{ id: "ADR-0011", taskId: "T-024" }, { id: "ADR-0012", taskId: "T-024" }, { id: "ADR-0013", taskId: "T-025" }];
+  assert.deepEqual(parseAdrVerdicts("Fetch stays opt-in.\nADR-0012: reject, the env var is enough\nadr-0013 - rework: drop clause 2", born), [
+    { id: "ADR-0011", verdict: "accept" },
+    { id: "ADR-0012", verdict: "reject", note: "the env var is enough" },
+    { id: "ADR-0013", verdict: "rework", note: "drop clause 2" },
+  ]);
+});
+
+test("problems go back to the earliest draft that caused one, at most twice", () => {
+  const s = (over: Partial<AmendState>) => ({ problems: [], fixRounds: 1, ...over }) as AmendState;
+  assert.equal(afterCheck(s({})), "approveAmend");
+  assert.equal(afterCheck(s({ problems: [{ node: "tasks", text: "x" }] })), "amendTasks");
+  assert.equal(afterCheck(s({ problems: [{ node: "tasks", text: "x" }, { node: "adrs", text: "y" }] })), "amendAdrs");
+  assert.equal(afterCheck(s({ problems: [{ node: "adrs", text: "y" }, { node: "requirements", text: "z" }] })), "amendRequirements");
+  assert.equal(afterCheck(s({ problems: [{ node: "tasks", text: "x" }], fixRounds: 2 })), "approveAmend");
+});
+
+test("an offline amend runs both gates, fixes its own draft once and writes the proposal", async () => {
+  const { config, runsDir } = fixture();
+  const deps = { config, model: new MockModelClient(), judge: new MockJudge() } as unknown as FlowDeps;
+  registerPlanningMocks(deps);
+  const out = mkdtempSync(join(tmpdir(), "amend-out-"));
+  dirs.push(out);
+  const feedback = join(config.artifactsDir, "feedback.md");
+  writeFileSync(feedback, "- Show which items are overdue\n- Let me export the list\n");
+  const graph = buildAmendGraph(deps, { outDir: join(out, "proposed"), detailDir: out, runsDir });
+  const thread = { configurable: { thread_id: "amend-test" } };
+  const gates: string[] = [];
+  let state: any = await graph.invoke({ feedbackPath: feedback, includeFollowUps: false }, thread);
+  while (state.__interrupt__?.length) {
+    const gate = state.__interrupt__[0].value.gate as string;
+    gates.push(gate);
+    const resume = gate === "amend-settle" ? { decision: "continue", notes: "Use the due date.\nADR-0002: reject, edits save at once" } : { decision: "approve" };
+    state = await graph.invoke(new Command({ resume }), thread);
+  }
+  assert.deepEqual(gates, ["amend-settle", "amend-approve"]);
+  assert.equal(state.fixRounds, 2, "the first task draft had no out-of-scope list");
+  assert.deepEqual(state.problems, []);
+  const tasks = readFileSync(join(out, "proposed", "plan", "tasks.yaml"), "utf8");
+  assert.match(tasks, /  - id: T-004\n    status: todo\n    title: Overdue label on list items/);
+  assert.match(readFileSync(join(out, "proposed", "docs", "prd.md"), "utf8"), /- R-10: An item past its due date shows an Overdue label\./);
+  assert.match(readFileSync(join(out, "proposed", "docs", "adr", "0002-edits-are-debounced.md"), "utf8"), /## Status\nDeprecated/);
+  assert.match(readFileSync(join(out, "changes.md"), "utf8"), /Deprecated ADR-0002: edits save at once/);
+  assert.match(readFileSync(join(out, "proposed", "plan", `feedback-${new Date().toLocaleDateString("en-CA")}.md`), "utf8"), /\| Let me export the list \| R-11 \|/);
+});
+
+test("a link only one ADR records gets its other side, and old problems don't send the draft back", () => {
+  const { config, runsDir } = fixture();
+  const path = join(config.artifactsDir, "docs", "adr", "0002-edits-are-debounced.md");
+  writeFileSync(path, readFileSync(path, "utf8").replace("## Relations\nNone.", "## Relations\n- Related to [ADR-0001](0001-items-live-in-one-json-file.md)"));
+  const plan = loadCurrentPlan(config, runsDir);
+  const x = input(plan);
+  const built = buildFiles(x);
+  assert.deepEqual(built.repaired, ["ADR-0001: Related to ADR-0002"]);
+  assert.match(built.adrFiles.get("0001-items-live-in-one-json-file.md")!, /- Related to \[ADR-0002\]\(0002-edits-are-debounced\.md\)/);
+  assert.deepEqual(checkAmend(x, built, 1), []);
+});

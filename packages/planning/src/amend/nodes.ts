@@ -1,0 +1,390 @@
+/**
+ * The amend graph's nodes. Generative nodes draft with placeholder ids;
+ * `numberAndCheck` gives them real ids and checks the result in code.
+ */
+import { readFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import {
+  adrBrief,
+  adrHeading,
+  loadPrompt,
+  logEntry,
+  modelFor,
+  parseJsonReply,
+  render,
+  writeRunFile,
+  type FlowDeps,
+  type GateDecision,
+  type GateRequest,
+  type LogEntry,
+  type PlannedTask,
+  type RelationKind,
+} from "@flows/core";
+import { interrupt } from "@langchain/langgraph";
+import YAML from "yaml";
+import { asClauses } from "../nodes/write-adrs";
+import {
+  buildFiles,
+  changesText,
+  checkAmend,
+  feedbackMapText,
+  loadCurrentPlan,
+  numbering,
+  parseAdrVerdicts,
+  renumber,
+  type AdrDraft,
+  type AdrVerdict,
+  type AmendInput,
+  type CurrentPlan,
+  type Problem,
+  type RequirementDraft,
+  type TaskDraft,
+} from "./plan";
+
+export type AmendState = {
+  feedbackPath: string;
+  includeFollowUps: boolean;
+  plan?: CurrentPlan;
+  feedback?: string;
+  items: string[];
+  questions: string[];
+  /** The questions asked, your answers and any revise notes, as the drafting prompts read them. */
+  answers: string;
+  verdicts: AdrVerdict[];
+  reqs?: RequirementDraft;
+  adrs: AdrDraft[];
+  tasks?: TaskDraft;
+  problems: Problem[];
+  fixRounds: number;
+  decision?: "approve" | "revise" | "discard";
+  emitted: string[];
+  log: LogEntry[];
+};
+
+export type AmendUpdate = Partial<AmendState>;
+
+const gate = (req: GateRequest) => interrupt(req) as GateDecision;
+const numbered = (xs: string[]) => xs.map((x, i) => `${i + 1}. ${x}`).join("\n") || "(none)";
+const problemsText = (s: AmendState, node: Problem["node"]) => {
+  const mine = s.problems.filter((p) => p.node === node);
+  return mine.length ? `PROBLEMS IN YOUR LAST DRAFT, FIX THESE:\n${mine.map((p) => `- ${p.text}`).join("\n")}` : "";
+};
+const reqLines = (plan: CurrentPlan) => plan.requirements.map((r) => `- ${r.id}${r.supersededBy ? ` (now ${r.supersededBy})` : ""}: ${r.text}`).join("\n");
+const draftReqs = (r?: RequirementDraft) =>
+  [
+    ...(r?.added ?? []).map((x) => `- New ${x.id}${x.priority === "later" ? " (later)" : ""}: ${x.text}`),
+    ...(r?.reworded ?? []).map((x) => `- Reworded ${x.id}: ${x.text}`),
+    ...(r?.superseded ?? []).map((x) => `- ${x.id} superseded by ${x.by}`),
+  ].join("\n") || "(none)";
+const proposed = (plan: CurrentPlan, id: string) => plan.adrs.find((a) => a.ref.id === id);
+
+/** Deterministic. Reads the feedback file and the plan as it stands. */
+export const loadPlan =
+  (runsDir?: string) =>
+  (deps: FlowDeps) =>
+  async (s: AmendState): Promise<AmendUpdate> => {
+    const plan = loadCurrentPlan(deps.config, runsDir);
+    let feedback = readFileSync(s.feedbackPath, "utf8");
+    if (s.includeFollowUps && plan.followUps.length) {
+      feedback += `\n\n## Follow-ups the reviews left open\n${plan.followUps.map((f) => `- ${f.taskId}: ${f.text}`).join("\n")}`;
+    }
+    const done = plan.tasks.filter((t) => t.status === "done").length;
+    return {
+      plan,
+      feedback,
+      log: [
+        logEntry("amend.loadPlan", {
+          note: `${plan.requirements.length} requirements, ${plan.tasks.length} tasks (${done} done), ${plan.adrs.length} ADRs, ${plan.born.length} written during delivery`,
+        }),
+      ],
+    };
+  };
+
+/** Generative. Splits the feedback into items, maps each to the plan, and drafts the questions for you. */
+export const triageFeedback =
+  (deps: FlowDeps) =>
+  async (s: AmendState): Promise<AmendUpdate> => {
+    const plan = s.plan!;
+    const res = await deps.model.complete({
+      tag: "amend.triage",
+      model: modelFor(deps.config, "planner"),
+      json: true,
+      system: "You are a product-minded senior engineer reading feedback on a delivered app against its plan.",
+      user: render(loadPrompt("planning/amend-triage"), {
+        feedback: s.feedback ?? "",
+        requirements: reqLines(plan),
+        tasks: plan.tasks.map((t) => `- ${t.id} [${t.status}] ${t.title}`).join("\n"),
+        adrs: plan.adrs.map((a) => `- ${adrHeading(a.ref)} [${a.ref.status}]`).join("\n"),
+      }),
+    });
+    const r = parseJsonReply<{ items?: { text?: unknown; touches?: unknown }[]; questions?: unknown[] }>(res.text, {});
+    const items = (r.items ?? []).map((i) => String(i.text ?? "").trim()).filter(Boolean);
+    const questions = (r.questions ?? []).map(String).filter(Boolean);
+    return { items, questions, log: [logEntry("amend.triage", { model: res.model, costUsd: res.costUsd, note: `${items.length} items, ${questions.length} questions` })] };
+  };
+
+/**
+ * Human gate. Shows the feedback items, the questions and the ADRs delivery
+ * wrote. Your notes answer the questions; a line such as
+ * "ADR-0012: reject, the env var is enough" or "ADR-0013: rework: ..."
+ * decides one ADR, and every ADR you don't name is accepted.
+ */
+export const settle =
+  (detailDir: string) =>
+  async (s: AmendState): Promise<AmendUpdate> => {
+    const plan = s.plan!;
+    const born = plan.born.map((b) => `- ${b.id} (written by ${b.taskId}): ${proposed(plan, b.id)?.ref.title ?? ""}`);
+    const detailPath = writeRunFile(
+      detailDir,
+      "amend-questions.md",
+      [
+        "# Before the plan changes",
+        "",
+        "## Feedback items",
+        numbered(s.items),
+        "",
+        "## Questions",
+        numbered(s.questions),
+        "",
+        "## ADRs written during delivery",
+        ...(plan.born.length ? plan.born.map((b) => `### ${b.id}, written by ${b.taskId}\n\n${proposed(plan, b.id)?.text ?? ""}`) : ["(none)"]),
+      ].join("\n"),
+    );
+    const d = gate({
+      gate: "amend-settle",
+      title: `Answer ${s.questions.length} question(s) and decide ${plan.born.length} ADR(s)`,
+      summary: [
+        `${s.items.length} feedback item(s):`,
+        numbered(s.items),
+        "",
+        "Questions (answer in your notes):",
+        numbered(s.questions),
+        "",
+        ...(born.length
+          ? ["ADRs written during delivery. Each is accepted unless your notes say \"ADR-0012: reject, <why>\" or \"ADR-0012: rework: <what to change>\":", ...born]
+          : ["No ADRs were written during delivery."]),
+      ].join("\n"),
+      options: ["continue", "discard"],
+      detailPath,
+    });
+    if (d.decision === "discard") return { decision: "discard", log: [logEntry("amend.settle", { note: "discard" })] };
+    const answers = [
+      "Questions asked:",
+      numbered(s.questions),
+      "",
+      "Owner's answers:",
+      d.notes?.trim() || "(none given: make reasonable assumptions and say which in the task descriptions)",
+    ].join("\n");
+    const verdicts = parseAdrVerdicts(d.notes, plan.born);
+    const counts = (v: AdrVerdict["verdict"]) => verdicts.filter((x) => x.verdict === v).length;
+    return {
+      answers,
+      verdicts,
+      log: [logEntry("amend.settle", { note: `continue; ADRs: ${counts("accept")} accepted, ${counts("reject")} rejected, ${counts("rework")} to rework` })],
+    };
+  };
+
+/** Generative. New, reworded and superseded requirements, with placeholder ids. */
+export const amendRequirements =
+  (deps: FlowDeps) =>
+  async (s: AmendState): Promise<AmendUpdate> => {
+    const plan = s.plan!;
+    const res = await deps.model.complete({
+      tag: "amend.requirements",
+      model: modelFor(deps.config, "planner"),
+      json: true,
+      system: "You are a product-minded senior engineer writing crisp, testable requirements.",
+      user: render(loadPrompt("planning/amend-requirements"), {
+        items: numbered(s.items),
+        answers: s.answers,
+        requirements: reqLines(plan),
+        adrs: plan.adrs.map((a) => `- ${adrHeading(a.ref)} [${a.ref.status}]`).join("\n"),
+        problems: problemsText(s, "requirements"),
+      }),
+    });
+    const r = parseJsonReply<Partial<Record<keyof RequirementDraft, any[]>>>(res.text, {});
+    const reqs: RequirementDraft = {
+      added: (r.added ?? []).map((x, i) => ({
+        id: /^R-new-\d+$/.test(String(x?.id)) ? String(x.id) : `R-new-${i + 1}`,
+        title: String(x?.title ?? ""),
+        text: String(x?.text ?? "").trim(),
+        area: String(x?.area ?? "General"),
+        priority: x?.priority === "later" ? "later" : "mvp",
+      })),
+      reworded: (r.reworded ?? []).map((x) => ({ id: String(x?.id), text: String(x?.text ?? "").trim() })).filter((x) => x.text),
+      superseded: (r.superseded ?? []).map((x) => ({ id: String(x?.id), by: String(x?.by), ...(x?.note ? { note: String(x.note) } : {}) })),
+    };
+    return {
+      reqs,
+      log: [logEntry("amend.requirements", { model: res.model, costUsd: res.costUsd, note: `${reqs.added.length} new, ${reqs.reworded.length} reworded, ${reqs.superseded.length} superseded` })],
+    };
+  };
+
+/** Generative. New ADRs that amend, supersede or relate to existing ones, with placeholder ids. */
+export const amendAdrs =
+  (deps: FlowDeps) =>
+  async (s: AmendState): Promise<AmendUpdate> => {
+    const plan = s.plan!;
+    const rework = s.verdicts.filter((v) => v.verdict === "rework");
+    const res = await deps.model.complete({
+      tag: "amend.adrs",
+      model: modelFor(deps.config, "planner"),
+      json: true,
+      system: "You write short Architecture Decision Records.",
+      user: render(loadPrompt("planning/amend-adrs"), {
+        requirements: draftReqs(s.reqs),
+        items: numbered(s.items),
+        answers: s.answers,
+        rework: rework.length ? rework.map((v) => `- ${v.id}: ${v.note ?? "(no note)"}`).join("\n") : "(none)",
+        adrs: plan.adrs.map((a) => `${adrBrief(a.ref)}\nStatus: ${a.ref.status}`).join("\n\n"),
+        problems: problemsText(s, "adrs"),
+      }),
+    });
+    const r = parseJsonReply<{ adrs?: any[] }>(res.text, {});
+    const adrs: AdrDraft[] = (r.adrs ?? []).map((a, i) => ({
+      id: /^ADR-new-\d+$/.test(String(a?.id)) ? String(a.id) : `ADR-new-${i + 1}`,
+      title: String(a?.title ?? "").trim(),
+      context: String(a?.context ?? "").trim(),
+      clauses: asClauses(a?.clauses),
+      consequences: String(a?.consequences ?? "").trim(),
+      relations: (Array.isArray(a?.relations) ? a.relations : []).map((x: any) => ({
+        kind: String(x?.kind ?? "Related to") as RelationKind,
+        id: String(x?.id ?? ""),
+        ...(Array.isArray(x?.clauses) && x.clauses.length ? { clauses: x.clauses.map(Number).filter(Number.isFinite) } : {}),
+      })),
+    }));
+    return { adrs, log: [logEntry("amend.adrs", { model: res.model, costUsd: res.costUsd, note: `${adrs.length} new ADRs` })] };
+  };
+
+/** Generative. New, updated and dropped tasks, and the answer to each feedback item. */
+export const amendTasks =
+  (deps: FlowDeps) =>
+  async (s: AmendState): Promise<AmendUpdate> => {
+    const plan = s.plan!;
+    const rejected = s.verdicts.filter((v) => v.verdict === "reject");
+    const res = await deps.model.complete({
+      tag: "amend.tasks",
+      model: modelFor(deps.config, "planner"),
+      json: true,
+      system: "You break work into small, independently reviewable tasks with explicit dependencies.",
+      user: render(loadPrompt("planning/amend-tasks"), {
+        items: numbered(s.items),
+        answers: s.answers,
+        requirements: draftReqs(s.reqs),
+        new_adrs: s.adrs.length ? s.adrs.map((a) => [`${a.id}: ${a.title}`, ...a.clauses.map((c, i) => `  ${i + 1}. ${c}`)].join("\n")).join("\n") : "(none)",
+        rejected: rejected.length ? rejected.map((v) => `- ${v.id}: ${proposed(plan, v.id)?.ref.title ?? ""}${v.note ? ` (owner: ${v.note})` : ""}`).join("\n") : "(none)",
+        done: plan.tasks.filter((t) => t.status === "done").map((t) => `- ${t.id}: ${t.title}`).join("\n") || "(none)",
+        todo: YAML.stringify(plan.tasks.filter((t) => t.status === "todo")) || "(none)",
+        problems: problemsText(s, "tasks"),
+      }),
+    });
+    const r = parseJsonReply<{ added?: any[]; updated?: any[]; dropped?: any[]; feedbackMap?: any[] }>(res.text, {});
+    const tasks: TaskDraft = {
+      added: (r.added ?? []).map((t, i) => asTask(t, /^T-new-\d+$/.test(String(t?.id)) ? String(t.id) : `T-new-${i + 1}`)),
+      updated: (r.updated ?? []).map((t) => asTask(t, String(t?.id))),
+      dropped: (r.dropped ?? []).map((d) => ({ id: String(d?.id), ...(d?.reason ? { reason: String(d.reason) } : {}) })),
+      feedbackMap: (r.feedbackMap ?? []).map((m) => ({
+        item: Number(m?.item),
+        answeredBy: Array.isArray(m?.answeredBy) ? m.answeredBy.map(String) : [],
+        ...(m?.note ? { note: String(m.note) } : {}),
+      })),
+    };
+    return {
+      tasks,
+      log: [logEntry("amend.tasks", { model: res.model, costUsd: res.costUsd, note: `${tasks.added.length} new, ${tasks.updated.length} updated, ${tasks.dropped.length} dropped` })],
+    };
+  };
+
+/** Models leave fields out or give the wrong type; fill them so checks and files never see "undefined". */
+export function asTask(t: any, id: string): PlannedTask {
+  const list = (v: unknown) => (Array.isArray(v) ? v.map(String).filter(Boolean) : []);
+  return {
+    id,
+    title: String(t?.title ?? "").trim(),
+    ...(t?.description ? { description: String(t.description).trim() } : {}),
+    requirementIds: list(t?.requirementIds),
+    adrRefs: list(t?.adrRefs),
+    dependsOn: list(t?.dependsOn),
+    acceptanceCriteria: list(t?.acceptanceCriteria),
+    outOfScope: list(t?.outOfScope),
+    risk: t?.risk === "high" || t?.risk === "low" ? t.risk : "medium",
+    ...(t?.estimate === "S" || t?.estimate === "M" || t?.estimate === "L" ? { estimate: t.estimate } : {}),
+  };
+}
+
+/** The drafts with real ids, ready for `buildFiles`. */
+export function amendInput(s: AmendState, date: string): AmendInput {
+  const plan = s.plan!;
+  const reqs = s.reqs ?? { added: [], reworded: [], superseded: [] };
+  const tasks = s.tasks ?? { added: [], updated: [], dropped: [], feedbackMap: [] };
+  const ids = numbering(plan, reqs, s.adrs, tasks);
+  return {
+    plan,
+    reqs: renumber(reqs, ids),
+    adrs: renumber(s.adrs, ids),
+    tasks: renumber(tasks, ids),
+    verdicts: s.verdicts,
+    section: `From ${basename(s.feedbackPath)}, ${date}`,
+    date,
+  };
+}
+
+const today = () => new Date().toLocaleDateString("en-CA");
+
+/** Deterministic. Gives the drafts real ids, builds the files in memory and checks them. */
+export const numberAndCheck = async (s: AmendState): Promise<AmendUpdate> => {
+  const x = amendInput(s, today());
+  const problems = checkAmend(x, buildFiles(x), s.items.length);
+  return {
+    problems,
+    fixRounds: s.fixRounds + 1,
+    log: [logEntry("amend.numberAndCheck", { note: problems.length ? `${problems.length} problem(s): ${problems.map((p) => p.text).join("; ").slice(0, 300)}` : "all checks pass" })],
+  };
+};
+
+/** Human gate. Shows `changes.md`; approve writes the files, revise sends your notes back to the requirements. */
+export const approveAmend =
+  (detailDir: string) =>
+  async (s: AmendState): Promise<AmendUpdate> => {
+    const x = amendInput(s, today());
+    const built = buildFiles(x);
+    const detailPath = writeRunFile(detailDir, "changes.md", changesText(x, built, s.items, s.problems));
+    const d = gate({
+      gate: "amend-approve",
+      title: `Approve amendment: ${x.reqs.added.length} requirement(s), ${x.adrs.length} ADR(s), ${x.tasks.added.length} new and ${x.tasks.updated.length} updated task(s)`,
+      summary: [
+        ...(s.problems.length ? [`${s.problems.length} problem(s) left after ${s.fixRounds} round(s):`, ...s.problems.map((p) => `  ✗ ${p.text}`), ""] : []),
+        ...x.tasks.added.map((t) => `+ ${t.id} [${t.risk}] ${t.title}  ← ${t.dependsOn.join(", ") || "—"}`),
+        ...x.tasks.updated.map((t) => `~ ${t.id} ${t.title}`),
+        ...x.tasks.dropped.map((t) => `- ${t.id} dropped${t.reason ? `: ${t.reason}` : ""}`),
+        ...x.adrs.map((a) => `+ ${a.id} ${a.title}`),
+        "",
+        "revise sends your notes back to the requirements step.",
+      ].join("\n"),
+      options: ["approve", "revise", "discard"],
+      detailPath,
+    });
+    const decision = d.decision as AmendState["decision"];
+    return {
+      decision,
+      ...(decision === "revise" ? { answers: `${s.answers}\n\nOwner's notes on the last draft:\n${d.notes ?? "(none)"}`, fixRounds: 0, problems: [] } : {}),
+      log: [logEntry("amend.approve", { note: d.decision })],
+    };
+  };
+
+/** Deterministic. Writes the PRD, tasks, changed ADRs and the feedback map to `outDir`. */
+export const emitAmend =
+  (outDir: string, detailDir: string) =>
+  async (s: AmendState): Promise<AmendUpdate> => {
+    const date = today();
+    const x = amendInput(s, date);
+    const built = buildFiles(x);
+    const files = [
+      writeRunFile(outDir, "docs/prd.md", built.prd),
+      writeRunFile(outDir, "plan/tasks.yaml", built.tasksText),
+      ...[...built.adrFiles].map(([file, text]) => writeRunFile(outDir, join("docs/adr", file), text)),
+      writeRunFile(outDir, `plan/feedback-${date}.md`, `# Feedback, ${date}\n\nFrom ${basename(s.feedbackPath)}: each item and what answers it.\n\n${feedbackMapText(s.items, x.tasks.feedbackMap)}\n`),
+    ];
+    writeRunFile(detailDir, "changes.md", changesText(x, built, s.items, s.problems));
+    return { emitted: files, log: [logEntry("amend.emit", { note: `${files.length} files → ${outDir}` })] };
+  };

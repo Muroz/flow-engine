@@ -281,3 +281,21 @@ test("the agent may decline a note whatever its label says, and it still matches
     assert.equal(d!.title, "Reword the cache comment", label);
   }
 });
+
+test("a merge marks its task done in the plan the repo carries", async () => {
+  const { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { markDone, taskStatusFile } = await import("../src/nodes/approve-merge");
+  const repo = mkdtempSync(join(tmpdir(), "status-"));
+  const work = join(repo, "worktree");
+  mkdirSync(join(work, "plan"), { recursive: true });
+  writeFileSync(join(work, "plan", "tasks.yaml"), "tasks:\n  - id: T-001\n    title: One\n");
+  const inRepo = taskStatusFile({ config: { repoDir: repo, artifactsDir: repo } } as any, work);
+  assert.deepEqual(inRepo, { path: join(work, "plan", "tasks.yaml"), inRepo: true });
+  assert.equal(markDone(inRepo.path, "T-001"), true);
+  assert.match(readFileSync(inRepo.path, "utf8"), /  - id: T-001\n    status: done\n/);
+  assert.equal(markDone(inRepo.path, "T-009"), false, "a task the plan doesn't list is left alone");
+  assert.equal(taskStatusFile({ config: { repoDir: repo, artifactsDir: join(tmpdir(), "elsewhere") } } as any, work).inRepo, false);
+  rmSync(repo, { recursive: true, force: true });
+});

@@ -5,6 +5,7 @@ export * from "./models";
 export * from "./judge";
 export * from "./artifacts";
 export * from "./adrs";
+export * from "./plan-files";
 export * from "./prompts";
 export * from "./log";
 export * from "./deps";

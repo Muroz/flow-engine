@@ -1,0 +1,103 @@
+/**
+ * The amend graph: feedback on a delivered plan becomes new requirements,
+ * ADRs and tasks, written into the existing plan.
+ *
+ *   START → loadPlan → triageFeedback → settle 🙋 ─(discard)─► END
+ *                                          │ continue
+ *                                          ▼
+ *            ┌──────────────► amendRequirements → amendAdrs → amendTasks
+ *            │                      ▲                ▲            │
+ *            │                      └── problems ────┴────────────┤ numberAndCheck
+ *            │ revise                  (at most 2 rounds)          ▼
+ *            └──────────────────────────────────────────── approveAmend 🙋 → emitAmend → END
+ */
+import type { FlowDeps, LogEntry } from "@flows/core";
+import { Annotation, END, MemorySaver, START, StateGraph, type BaseCheckpointSaver } from "@langchain/langgraph";
+import {
+  amendAdrs,
+  amendRequirements,
+  amendTasks,
+  approveAmend,
+  emitAmend,
+  loadPlan,
+  numberAndCheck,
+  settle,
+  triageFeedback,
+  type AmendState,
+} from "./nodes";
+import type { AdrDraft, AdrVerdict, CurrentPlan, Problem, RequirementDraft, TaskDraft } from "./plan";
+
+const last = <T>(_a: T, b: T): T => b;
+const concat = <T>(a: T[], b: T[]): T[] => a.concat(b);
+
+export const AmendAnnotation = Annotation.Root({
+  feedbackPath: Annotation<string>,
+  includeFollowUps: Annotation<boolean>({ reducer: last, default: () => false }),
+  plan: Annotation<CurrentPlan | undefined>,
+  feedback: Annotation<string | undefined>,
+  items: Annotation<string[]>({ reducer: last, default: () => [] }),
+  questions: Annotation<string[]>({ reducer: last, default: () => [] }),
+  answers: Annotation<string>({ reducer: last, default: () => "" }),
+  verdicts: Annotation<AdrVerdict[]>({ reducer: last, default: () => [] }),
+  reqs: Annotation<RequirementDraft | undefined>,
+  adrs: Annotation<AdrDraft[]>({ reducer: last, default: () => [] }),
+  tasks: Annotation<TaskDraft | undefined>,
+  problems: Annotation<Problem[]>({ reducer: last, default: () => [] }),
+  fixRounds: Annotation<number>({ reducer: last, default: () => 0 }),
+  decision: Annotation<AmendState["decision"]>,
+  emitted: Annotation<string[]>({ reducer: last, default: () => [] }),
+  log: Annotation<LogEntry[]>({ reducer: concat, default: () => [] }),
+});
+
+/** Most rounds `numberAndCheck` sends back before the gate shows what's left. */
+export const MAX_FIX_ROUNDS = 2;
+
+/** discard ends the run; continue drafts the requirements. */
+export const afterSettle = (s: AmendState) => (s.decision === "discard" ? END : "amendRequirements");
+
+/**
+ * Problems go back to the earliest draft that caused one, while rounds last:
+ * a requirement problem redrafts everything after it too. Then the gate.
+ */
+export const afterCheck = (s: AmendState) => {
+  if (!s.problems.length || s.fixRounds >= MAX_FIX_ROUNDS) return "approveAmend";
+  if (s.problems.some((p) => p.node === "requirements")) return "amendRequirements";
+  return s.problems.some((p) => p.node === "adrs") ? "amendAdrs" : "amendTasks";
+};
+
+/** approve writes the files, revise redrafts from the requirements, discard ends the run. */
+export const afterApprove = (s: AmendState) => (s.decision === "approve" ? "emitAmend" : s.decision === "revise" ? "amendRequirements" : END);
+
+export type AmendGraphOptions = {
+  /** Where `emitAmend` writes: a proposal folder, or the artifacts folder with --write. */
+  outDir: string;
+  /** Where the gates write their detail files and `changes.md`. */
+  detailDir: string;
+  /** Where the delivery run folders live; defaults to `runs/<project>` in the engine. */
+  runsDir?: string;
+  checkpointer?: BaseCheckpointSaver;
+};
+
+export function buildAmendGraph(deps: FlowDeps, opts: AmendGraphOptions) {
+  return new StateGraph(AmendAnnotation)
+    .addNode("loadPlan", loadPlan(opts.runsDir)(deps))
+    .addNode("triageFeedback", triageFeedback(deps))
+    .addNode("settle", settle(opts.detailDir))
+    .addNode("amendRequirements", amendRequirements(deps))
+    .addNode("amendAdrs", amendAdrs(deps))
+    .addNode("amendTasks", amendTasks(deps))
+    .addNode("numberAndCheck", numberAndCheck)
+    .addNode("approveAmend", approveAmend(opts.detailDir))
+    .addNode("emitAmend", emitAmend(opts.outDir, opts.detailDir))
+    .addEdge(START, "loadPlan")
+    .addEdge("loadPlan", "triageFeedback")
+    .addEdge("triageFeedback", "settle")
+    .addConditionalEdges("settle", afterSettle, ["amendRequirements", END])
+    .addEdge("amendRequirements", "amendAdrs")
+    .addEdge("amendAdrs", "amendTasks")
+    .addEdge("amendTasks", "numberAndCheck")
+    .addConditionalEdges("numberAndCheck", afterCheck, ["amendRequirements", "amendAdrs", "amendTasks", "approveAmend"])
+    .addConditionalEdges("approveAmend", afterApprove, ["emitAmend", "amendRequirements", END])
+    .addEdge("emitAmend", END)
+    .compile({ checkpointer: opts.checkpointer ?? new MemorySaver() });
+}

@@ -15,7 +15,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import YAML from "yaml";
 import type { ProjectConfig, StandardRef } from "./config";
-import type { PlannedTask } from "./types";
+import { TASK_STATUSES, type PlannedTask, type TaskStatus } from "./types";
 
 // ── Tasks ───────────────────────────────────────────────────────────────────
 
@@ -35,16 +35,23 @@ export function loadTasks(config: ProjectConfig): PlannedTask[] {
     ...(Array.isArray(t.outOfScope) && t.outOfScope.length ? { outOfScope: t.outOfScope.map(String) } : {}),
     risk: t.risk ?? "medium",
     estimate: t.estimate,
+    status: TASK_STATUSES.includes(t.status) ? (t.status as TaskStatus) : "todo",
   }));
 }
+
+export const tasksPath = (config: ProjectConfig) => join(config.artifactsDir, "plan", "tasks.yaml");
 
 export function findTask(config: ProjectConfig, id: string): PlannedTask | undefined {
   return loadTasks(config).find((t) => t.id === id);
 }
 
-/** Tasks whose dependencies are all in `done` — i.e. what delivery can pick up next. */
-export function readyTasks(tasks: PlannedTask[], done: Set<string>): PlannedTask[] {
-  return tasks.filter((t) => !done.has(t.id) && t.dependsOn.every((d) => done.has(d)));
+/**
+ * Tasks delivery can pick up next: `todo`, with every dependency done. A
+ * task counts as done when its status says so or `done` names it.
+ */
+export function readyTasks(tasks: PlannedTask[], done: Set<string> = new Set()): PlannedTask[] {
+  const finished = new Set([...done, ...tasks.filter((t) => t.status === "done").map((t) => t.id)]);
+  return tasks.filter((t) => t.status !== "dropped" && !finished.has(t.id) && t.dependsOn.every((d) => finished.has(d)));
 }
 
 // ── Standards & PRD ──────────────────────────────────────────────────────────────

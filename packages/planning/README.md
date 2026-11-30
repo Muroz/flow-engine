@@ -122,6 +122,23 @@ The coding agent builds a task from its text alone, and six reviewers check the 
 
 > **Warning:** `--write` writes straight into the artifacts folder and replaces `docs/prd.md`, `plan/tasks.yaml` and any ADR files with the same names.
 
+## Amending a delivered plan
+
+`flows plan --amend <feedback.md>` turns feedback on a delivered app into the next release, written into the existing plan rather than beside it. The graph lives in `src/amend/`:
+
+```
+loadPlan → triageFeedback → settle 🙋 → amendRequirements → amendAdrs → amendTasks → numberAndCheck → approveAmend 🙋 → emitAmend
+```
+
+1. **Read the plan.** `loadPlan` reads the PRD, `plan/tasks.yaml`, every ADR and the delivery journal. A task the journal shows as merged but `tasks.yaml` doesn't mark gets `status: done`. It also finds the ADRs each merged delivery wrote, from the diff saved in that run's `state.json`.
+2. **Triage.** A model splits the feedback into items, maps each to the requirements and tasks it touches, and drafts the questions you need to answer.
+3. **Settle.** The first gate shows the items, the questions and the ADRs delivery wrote. Your notes answer the questions. A line such as `ADR-0012: reject, the env var is enough` deprecates that ADR and adds a task to change the code that follows it; `ADR-0013: rework: drop clause 2` asks for a new ADR that supersedes it. Every delivery-born ADR you don't name is accepted, together with every proposed ADR a done task follows.
+4. **Draft.** Three model calls draft new, reworded and superseded requirements, new ADRs, and new, updated and dropped tasks, with placeholder ids such as `T-new-1`. The tasks call also maps each feedback item to what answers it.
+5. **Number and check.** Code gives each placeholder the next free id, builds the files in memory and checks them: ids that exist, no dependency cycle, done tasks untouched, every new or updated task with criteria and an out-of-scope list, every feedback item answered, and `checkAdrs`. A problem goes back to the draft that caused it, at most twice. Code also adds the other side of any ADR link only one side records, and doesn't count an ADR problem the plan already had.
+6. **Approve.** The second gate shows `changes.md`. `approve` writes the files, `revise` sends your notes back to the requirements step and `discard` ends the run.
+
+The files change in place: the PRD gains a section of new requirements and marks superseded ones as `- R-33 (now R-44, ...)`; `tasks.yaml` keeps every untouched task byte for byte; an existing ADR changes only in its Status and Relations sections. `plan/feedback-<date>.md` maps each feedback item to what answers it. `--include-follow-ups` adds the minors the journal's reviews left open as feedback items.
+
 ## Tests
 
-`test/routing.test.ts` covers the discovery and coverage loops. `test/summaries.test.ts` covers the gate summaries, the scope diff, the `adjust` notes, ADR clauses and `taskWarnings`. Run it with `pnpm test` from the engine root.
+`test/routing.test.ts` covers the discovery and coverage loops. `test/summaries.test.ts` covers the gate summaries, the scope diff, the `adjust` notes, ADR clauses and `taskWarnings`. `test/amend.test.ts` covers reading the plan, numbering, building the files, the checks, the routing and an offline amend through both gates. Run them with `pnpm test` from the engine root.

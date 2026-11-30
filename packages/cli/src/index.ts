@@ -5,7 +5,8 @@
  *   flows review  --repo <dir> [--diff-file f | --base main --head HEAD] [--task T-002]
  *   flows deliver --repo <dir> --task T-002 [--diff-file f] [--base main]
  *   flows plan    --repo <dir> --brief brief.md [--write]
- *   flows tasks   --repo <dir> [--done T-001,T-002]
+ *   flows plan    --repo <dir> --amend feedback.md [--include-follow-ups] [--write]
+ *   flows tasks   --repo <dir> [--done T-001,T-002] [--sync]
  *   flows explain --repo <dir> --task T-002 [--diff-file f | --base main --head HEAD]
  *   flows adrs    --repo <dir>            ADR statuses and links, with broken links
  *   flows runs    [--repo <dir>]          paused runs
@@ -17,7 +18,7 @@
  * Relative paths resolve against the directory you ran the command from, even
  * through `pnpm --dir <engine> flows …` (pnpm sets INIT_CWD to that directory).
  */
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
@@ -30,8 +31,11 @@ import {
   findTask,
   loadConfig,
   loadDiff,
+  loadJournal,
   loadTasks,
   newRunId,
+  setTaskStatusText,
+  tasksPath,
   readyTasks,
   runDir,
   totalCost,
@@ -47,7 +51,7 @@ import {
   writeWalkthrough,
   type DeliveryState,
 } from "@flows/delivery";
-import { buildPlanningGraph, registerPlanningMocks, type PlanningState } from "@flows/planning";
+import { buildAmendGraph, buildPlanningGraph, registerPlanningMocks, type AmendState, type PlanningState } from "@flows/planning";
 import { buildReviewGraph, registerReviewMocks, type ReviewState } from "@flows/review";
 import { drive, runWithProgress, type DriveResult } from "./drive";
 import { checkpointer, findRun, openRuns, saveRun, type RunRecord } from "./runs";
@@ -67,6 +71,9 @@ const { positionals, values: args } = parseArgs({
     task: { type: "string" },
     brief: { type: "string" },
     done: { type: "string" },
+    amend: { type: "string" },
+    "include-follow-ups": { type: "boolean", default: false },
+    sync: { type: "boolean", default: false },
     write: { type: "boolean", default: false },
     offline: { type: "boolean", default: false },
     "claude-code": { type: "boolean", default: false },
@@ -125,10 +132,21 @@ if (command === "adrs") {
 
 if (command === "tasks") {
   // No models needed: just show the task DAG and what's ready to pick up.
+  if (args.sync) {
+    // Marks done every task the journal shows as merged, for plans written before tasks had a status.
+    const file = tasksPath(config);
+    const marked = new Set(loadTasks(config).filter((t) => t.status === "done").map((t) => t.id));
+    const missing = loadJournal(config).map((j) => j.taskId).filter((id, i, all) => all.indexOf(id) === i && !marked.has(id));
+    let text = readFileSync(file, "utf8");
+    for (const id of missing) text = setTaskStatusText(text, id, "done");
+    writeFileSync(file, text);
+    console.log(missing.length ? `Marked done from the journal: ${missing.join(", ")}\n` : "Every merged task is already marked done.\n");
+  }
   const done = new Set((args.done ?? "").split(",").filter(Boolean));
   const all = loadTasks(config);
   const ready = new Set(readyTasks(all, done).map((t) => t.id));
-  for (const t of all) console.log(`${done.has(t.id) ? "✔" : ready.has(t.id) ? "▶" : "·"} ${t.id} [${t.risk}] ${t.title}  ← ${t.dependsOn.join(", ") || "—"}`);
+  const mark = (t: (typeof all)[number]) => (t.status === "done" || done.has(t.id) ? "✔" : t.status === "dropped" ? "✗" : ready.has(t.id) ? "▶" : "·");
+  for (const t of all) console.log(`${mark(t)} ${t.id} [${t.risk}] ${t.title}  ← ${t.dependsOn.join(", ") || "—"}`);
   process.exit(0);
 }
 
@@ -141,6 +159,10 @@ const diffSource: DiffSource = args["diff-file"] ? { diffFile: abs(args["diff-fi
 const task = args.task ? findTask(config, args.task) : undefined;
 if (args.task && !task) {
   console.error(`Task ${args.task} not found in ${config.artifactsDir}/plan/tasks.yaml`);
+  process.exit(1);
+}
+if (command === "deliver" && !resumed && task && task.status !== "todo") {
+  console.error(`${task.id} is ${task.status} in plan/tasks.yaml, so there is nothing to deliver.`);
   process.exit(1);
 }
 
@@ -205,7 +227,23 @@ switch (command) {
   }
 
   case "plan": {
-    if (!args.brief) throw new Error("plan needs --brief <file>");
+    if (args.amend && args.brief) throw new Error("plan takes --brief or --amend, not both");
+    if (args.amend) {
+      const runId = resumed?.runId ?? newRunId("amend");
+      const graph = buildAmendGraph(deps, {
+        outDir: args.write ? config.artifactsDir : resolve(runDir(config, runId), "proposed"),
+        detailDir: runDir(config, runId),
+        checkpointer: checkpointer(),
+      });
+      const final = await runGated<AmendState>(graph, { feedbackPath: abs(args.amend)!, includeFollowUps: args["include-follow-ups"]! }, runId);
+      if (!final) break;
+      const { plan: _plan, ...kept } = final;
+      writeRunFile(runDir(config, runId), "state.json", JSON.stringify(kept, null, 2));
+      console.log(`\n■ amend ${final.emitted?.length ? "emitted" : "stopped"} · cost $${totalCost(final.log).toFixed(4)}`);
+      for (const p of final.emitted ?? []) console.log(`  📄 ${p}`);
+      break;
+    }
+    if (!args.brief) throw new Error("plan needs --brief <file> or --amend <file>");
     const runId = resumed?.runId ?? newRunId("plan");
     const graph = buildPlanningGraph(deps, {
       outDir: args.write ? config.artifactsDir : resolve(runDir(config, runId), "proposed"),

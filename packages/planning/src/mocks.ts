@@ -75,6 +75,48 @@ export function registerPlanningMocks(deps: FlowDeps): void {
             tasks.push(t("T-004", "Support review queue: approve/reject", ["R-4"], ["T-002"], ["Staff see pending returns", "Approve/reject is audited"]));
           return JSON.stringify({ tasks });
         }
+        case "amend.triage":
+          return JSON.stringify({
+            items: [{ text: "Show which items are overdue", touches: [] }, { text: "Let me export the list", touches: [] }],
+            questions: ["Item 1: should overdue use the due date or the last update? Options: due date (recommended) or last update."],
+          });
+        case "amend.requirements":
+          return JSON.stringify({
+            added: [
+              { id: "R-new-1", title: "Overdue items stand out", text: "An item past its due date shows an Overdue label.", area: "List", priority: "mvp" },
+              { id: "R-new-2", title: "Export the list", text: "The user can export the list as CSV.", area: "List", priority: "later" },
+            ],
+            reworded: [],
+            superseded: [],
+          });
+        case "amend.adrs":
+          return JSON.stringify({ adrs: [] });
+        case "amend.tasks": {
+          // The first draft leaves out the out-of-scope list, so the check loop has something to catch.
+          const fixed = req.user.includes("PROBLEMS IN YOUR LAST DRAFT");
+          return JSON.stringify({
+            added: [
+              {
+                id: "T-new-1",
+                title: "Overdue label on list items",
+                description: "Marks items past their due date.",
+                requirementIds: ["R-new-1"],
+                adrRefs: [],
+                dependsOn: [],
+                acceptanceCriteria: ["An item due yesterday shows Overdue", "An item due today does not"],
+                ...(fixed ? { outOfScope: ["Export (R-new-2, later)"] } : {}),
+                risk: "low",
+                estimate: "S",
+              },
+            ],
+            updated: [],
+            dropped: [],
+            feedbackMap: [
+              { item: 1, answeredBy: ["R-new-1", "T-new-1"] },
+              { item: 2, answeredBy: ["R-new-2"] },
+            ],
+          });
+        }
       }
       return undefined;
     });
