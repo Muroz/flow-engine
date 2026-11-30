@@ -1,4 +1,4 @@
-import { totalCost, type TriagedFinding } from "@flows/core";
+import { totalCost, type Anchor, type TriagedFinding } from "@flows/core";
 import type { ReviewState, ReviewUpdate } from "../state";
 import { conflictWith, isConflict, isInvalid } from "./decide";
 import { rank } from "./shared";
@@ -50,7 +50,8 @@ export const report = async (state: ReviewState): Promise<ReviewUpdate> => {
     ...kept.map(
       (f) =>
         `### ${f.title}\n${f.rationale}${f.suggestion ? `\n\n**Suggestion:** ${f.suggestion}` : ""}` +
-        (f.verification?.anchor === "none" ? "\n\n_Beyond the task: no criterion, ADR or standard asks for this, so it is minor at most._" : ""),
+        (f.verification?.anchor === "none" ? "\n\n_Beyond the task: no criterion, ADR or standard asks for this, so it is minor at most._" : "") +
+        verificationLine(f),
     ),
     "",
     ...(conflicts.length
@@ -76,6 +77,28 @@ export const report = async (state: ReviewState): Promise<ReviewUpdate> => {
 
   return { report: md };
 };
+
+/** What anchors each kind of finding, as the report names it. */
+const ANCHOR_TEXT: Record<Anchor, string> = {
+  criterion: "an acceptance criterion",
+  rule: "an ADR clause or standard",
+  regression: "a regression",
+  ordinary: "a failure in ordinary use",
+  none: "nothing in the task",
+};
+
+/**
+ * The verifier's answer under a kept finding: why it went unchecked, or what
+ * anchors it and the evidence. Neither was recorded before, so a run's
+ * report couldn't show why an unverified finding forced a round.
+ */
+export function verificationLine(f: TriagedFinding): string {
+  const v = f.verification;
+  if (!v) return "";
+  if (!v.checked) return `\n\n_${v.evidence}._`.replace(/\.\._$/, "._");
+  const anchor = v.anchor ? `, anchored by ${ANCHOR_TEXT[v.anchor]}` : ", no anchor given";
+  return v.evidence ? `\n\n_Verified${anchor}: ${v.evidence}_` : `\n\n_Verified${anchor}._`;
+}
 
 /**
  * The report's certainty cell. Every finding the verifier upheld has

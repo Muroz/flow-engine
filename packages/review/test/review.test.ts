@@ -71,7 +71,7 @@ test("verdict: dropped findings don't block", () => {
 });
 
 test("spec reviewer only runs when there's a task with criteria", () => {
-  const ctx = { diff: "", files: [], skipped: [], standards: [], adrs: [], allAdrs: [], prior: [], conventions: [] };
+  const ctx = { diff: "", files: [], skipped: [], standards: [], adrs: [], allAdrs: [], newAdrs: [], prior: [], conventions: [] };
   const ids = ["spec", "security", "architecture"];
   assert.deepEqual(activeReviewers(ids, ctx).map((r) => r.id), ["security"]);
   const withTask = {
@@ -88,7 +88,7 @@ test("fileDiff returns only the requested file's section", () => {
 });
 
 test("docs reviewer runs only when the diff touches docs or adds comments", () => {
-  const ctx = (files: string[], diff: string) => ({ diff, files, skipped: [], standards: [], adrs: [], allAdrs: [], prior: [], conventions: [] });
+  const ctx = (files: string[], diff: string) => ({ diff, files, skipped: [], standards: [], adrs: [], allAdrs: [], newAdrs: [], prior: [], conventions: [] });
   const ids = (c: ReturnType<typeof ctx>) => activeReviewers(["docs"], c).map((r) => r.id);
   assert.deepEqual(ids(ctx(["README.md"], "+Some text")), ["docs"]);
   assert.deepEqual(ids(ctx(["src/a.ts"], "+++ b/src/a.ts\n+  // explain the retry limit\n+const x = 1;")), ["docs"]);
@@ -114,7 +114,7 @@ test("each reviewer gets only the standards listed for it", async () => {
     files: [],
     skipped: [],
     adrs: [],
-    allAdrs: [],
+    allAdrs: [], newAdrs: [],
     prior: [],
     conventions: [],
     standards: [
@@ -183,7 +183,7 @@ test("scope gate: a bug beyond the task's scope can't make the verdict fix", asy
     judge,
   } as any;
   const merged = [{ ...f({ title: "Guard against bind-mount loops", reviewer: "correctness", severity: "major" }), alsoRaisedBy: [] }];
-  const context = { diff: "", files: [], skipped: [], standards: [], adrs: [], allAdrs: [], prior: [], conventions: [] };
+  const context = { diff: "", files: [], skipped: [], standards: [], adrs: [], allAdrs: [], newAdrs: [], prior: [], conventions: [] };
   const state = { input: { diff: "", label: "t" }, context, merged, rawFindings: [], log: [] } as any;
   const v = await verify(deps)(state);
   const tr = await triage(deps)({ ...state, ...v });
@@ -294,7 +294,7 @@ test("verify and triage: invalid findings drop, conflicts stay out of the fix li
     reverses: title === "Use a concrete example password" ? "Remove committed database passwords" : undefined,
     alsoRaisedBy: [],
   }));
-  const context = { diff: "", files: [], skipped: [], standards: [], adrs: [], allAdrs: [], prior: [], conventions: [] };
+  const context = { diff: "", files: [], skipped: [], standards: [], adrs: [], allAdrs: [], newAdrs: [], prior: [], conventions: [] };
   const state = { input: { diff: "", label: "t" }, context, merged, rawFindings: [], log: [] } as any;
 
   const v = await verify(deps)(state);
@@ -324,7 +324,7 @@ test("the verifier sees the writing rules the docs reviewer judges by", async ()
   });
   const deps = { config: { models: { default: "m" }, review: {} }, model } as any;
   const merged = [{ ...f({ title: "Put names in code font", reviewer: "docs", severity: "minor" }), alsoRaisedBy: [] }];
-  const context = { diff: "", files: [], skipped: [], standards: [], adrs: [], allAdrs: [], prior: [], conventions: [] };
+  const context = { diff: "", files: [], skipped: [], standards: [], adrs: [], allAdrs: [], newAdrs: [], prior: [], conventions: [] };
   await verify(deps)({ input: { diff: "", label: "t" }, context, merged, rawFindings: [], log: [] } as any);
   assert.match(prompts[0]!, /WRITING RULES[\s\S]*Code font for file names/);
 });
@@ -355,7 +355,7 @@ test("the spec reviewer sees the ADRs its criteria name", async () => {
 
 test("later rounds get earlier findings and what changed; a first round gets nothing extra", async () => {
   const { laterRound } = await import("../src/reviewers");
-  const base = { diff: "", files: [], skipped: [], standards: [], adrs: [], allAdrs: [], conventions: [] };
+  const base = { diff: "", files: [], skipped: [], standards: [], adrs: [], allAdrs: [], newAdrs: [], conventions: [] };
   const tpl = "PRIOR:\n{{prior}}\nDELTA:\n{{delta}}";
   assert.equal(laterRound({ ...base, prior: [] }, tpl), "");
   const prior = [{ round: 3, reviewer: "security", severity: "minor" as const, title: "Remove committed passwords", rationale: "A password is in git.", status: "sent" as const }];
@@ -431,7 +431,7 @@ test("changeKinds sorts a diff into code, tests, comment-only edits, docs and AD
 });
 
 test("a later round reviews only what changed, plus whoever raised the last round's findings", () => {
-  const base = { diff: "", files: [], skipped: [], standards: [], adrs: [], allAdrs: [], conventions: [] };
+  const base = { diff: "", files: [], skipped: [], standards: [], adrs: [], allAdrs: [], newAdrs: [], conventions: [] };
   const ids = ["spec", "correctness", "security", "tests", "architecture", "docs"];
   const prior = [
     { round: 1, reviewer: "security", severity: "major" as const, title: "a", rationale: "", status: "sent" as const },
@@ -453,7 +453,7 @@ test("a later round reviews only what changed, plus whoever raised the last roun
 });
 
 test("a later code round adds architecture for a new file or import, docs for a new comment, and always spec", () => {
-  const base = { diff: "+++ b/src/a.ts\n+// note", files: ["src/a.ts"], skipped: [], standards: [], adrs: [], allAdrs: [], conventions: ["TypeScript"] };
+  const base = { diff: "+++ b/src/a.ts\n+// note", files: ["src/a.ts"], skipped: [], standards: [], adrs: [], allAdrs: [], newAdrs: [], conventions: ["TypeScript"] };
   const ids = ["spec", "correctness", "security", "tests", "architecture", "docs"];
   const task = { id: "T-1", title: "t", requirementIds: [], adrRefs: [], dependsOn: [], acceptanceCriteria: ["works"], risk: "low" as const };
   const prior = (reviewer: string) => [{ round: 1, reviewer, severity: "major" as const, title: "a", rationale: "", status: "sent" as const }];
@@ -495,7 +495,7 @@ test("loadContext narrows a scoped later round's diff and keeps the whole one fo
 test("the docs reviewer's later-round rule reports only wrong comments, not their wording", async () => {
   const { laterRound, REVIEWERS } = await import("../src/reviewers");
   const prior = [{ round: 1, reviewer: "docs", severity: "minor" as const, title: "Reword", rationale: "", status: "sent" as const }];
-  const ctx = { diff: "", files: [], skipped: [], standards: [], adrs: [], allAdrs: [], conventions: [], prior, delta: "+// x" } as any;
+  const ctx = { diff: "", files: [], skipped: [], standards: [], adrs: [], allAdrs: [], newAdrs: [], conventions: [], prior, delta: "+// x" } as any;
   assert.match(laterRound(ctx, "RULES:\n- shared", REVIEWERS.docs!.laterRoundRule), /- shared\n- Report a comment only when it is wrong/);
   assert.equal(laterRound({ ...ctx, prior: [] }, "RULES", REVIEWERS.docs!.laterRoundRule), "");
 });
@@ -538,7 +538,7 @@ test("the verifier sees every changed file and the other changed files a finding
     });
     const deps = { config: { models: { default: "m" }, review: {} }, model } as any;
     const merged = [{ ...f({ file: "src/a.ts", title: "Test the wiring", rationale: "main.ts feeds the index, and no test covers it." }), alsoRaisedBy: [] }];
-    const context = { diff: "partial", fullDiff: "whole", files: ["src/a.ts", "src/main.ts"], skipped: [], standards: [], adrs: [], allAdrs: [], prior: [], conventions: [] };
+    const context = { diff: "partial", fullDiff: "whole", files: ["src/a.ts", "src/main.ts"], skipped: [], standards: [], adrs: [], allAdrs: [], newAdrs: [], prior: [], conventions: [] };
     await verify(deps)({ input: { diff: "", label: "t", workdir: dir }, context, merged, rawFindings: [], log: [] } as any);
     assert.match(prompts[0]!, /EVERY FILE THIS DIFF CHANGES:\n- src\/a\.ts\n- src\/main\.ts/);
     assert.match(prompts[0]!, /### src\/main\.ts\nscanIndexes\.observe\(event\);/);
@@ -598,7 +598,7 @@ test("verify keeps the findings' order, one call per file, and a failed call lea
     { ...f({ file: "b.ts", title: "Broken" }), alsoRaisedBy: [] },
     { ...f({ file: "a.ts", title: "Two" }), alsoRaisedBy: [] },
   ];
-  const context = { diff: "", files: [], skipped: [], standards: [], adrs: [], allAdrs: [], prior: [], conventions: [] };
+  const context = { diff: "", files: [], skipped: [], standards: [], adrs: [], allAdrs: [], newAdrs: [], prior: [], conventions: [] };
   const v = await verify(deps)({ input: { diff: "", label: "t" }, context, merged, rawFindings: [], log: [] } as any);
   assert.equal(calls, 2);
   assert.deepEqual(v.verified!.map((x) => [x.title, x.verification.checked]), [["One", true], ["Broken", false], ["Two", true]]);
@@ -614,4 +614,67 @@ test("a tests finding shows the verifier the changed tests for the code it cites
   const finding = { file: "src/renderer/views/OrphanedNotes.tsx", title: "Cover reattach refusals", rationale: "The component tests check only delete." };
   assert.deepEqual(relatedFiles({ ...finding, reviewer: "tests" }, files), ["src/renderer/views/OrphanedNotes.test.tsx"]);
   assert.deepEqual(relatedFiles({ ...finding, reviewer: "correctness" }, files), [], "only for the tests reviewer");
+});
+
+test("addedAdrs names the ADRs a diff creates, not the ones it edits", async () => {
+  const { addedAdrs } = await import("../src/nodes");
+  const diff = [
+    "diff --git a/docs/adr/0011-runs.md b/docs/adr/0011-runs.md",
+    "new file mode 100644",
+    "--- /dev/null",
+    "+++ b/docs/adr/0011-runs.md",
+    "+# ADR-0011",
+    "diff --git a/docs/adr/0006-untrusted.md b/docs/adr/0006-untrusted.md",
+    "--- a/docs/adr/0006-untrusted.md",
+    "+++ b/docs/adr/0006-untrusted.md",
+    "+- Amended by ADR-0011",
+    "diff --git a/src/new.ts b/src/new.ts",
+    "--- /dev/null",
+    "+++ b/src/new.ts",
+    "+export {};",
+  ].join("\n");
+  assert.deepEqual(addedAdrs(diff), ["ADR-0011"]);
+});
+
+test("a rule anchor that rests only on an ADR the diff adds is beyond the task", async () => {
+  const { withoutNewAdrAnchor } = await import("../src/nodes");
+  const v = (evidence: string, extra = {}) => ({ verdict: "valid" as const, evidence, anchor: "rule" as const, checked: true, ...extra });
+  const capped = withoutNewAdrAnchor(v("ADR-0012 clause 2 keeps the protocol options for older git"), ["ADR-0011", "ADR-0012"]);
+  assert.equal(capped.anchor, "none");
+  assert.equal(capped.maxSeverity, "minor");
+  assert.equal(withoutNewAdrAnchor(v("ADR-0012 clause 1", { maxSeverity: "nit" }), ["ADR-0012"]).maxSeverity, "nit", "a lower cap stays");
+  assert.equal(withoutNewAdrAnchor(v("ADR-0006 clause 2 and ADR-0012 clause 1"), ["ADR-0012"]).anchor, "rule", "an older ADR still anchors it");
+  assert.equal(withoutNewAdrAnchor(v("standards/testing.md: every branch has a test"), ["ADR-0012"]).anchor, "rule", "a standard still anchors it");
+  assert.equal(withoutNewAdrAnchor(v("ADR-0012 clause 1"), []).anchor, "rule", "no new ADRs, no change");
+  assert.equal(withoutNewAdrAnchor({ ...v("ADR-0012 clause 1"), anchor: "ordinary" as const }, ["ADR-0012"]).anchor, "ordinary");
+});
+
+test("verify tells the verifier which ADRs the diff adds and caps findings that rest on them", async () => {
+  const { MockModelClient } = await import("@flows/core");
+  const { verify } = await import("../src/nodes");
+  let prompt = "";
+  const model = new MockModelClient().register((req) => {
+    prompt = req.user;
+    return JSON.stringify({ verdicts: [{ id: 1, verdict: "valid", evidence: "ADR-0012 clause 2 requires it", anchor: "rule" }] });
+  });
+  const finding = { reviewer: "tests", severity: "major", title: "Test each block alone", rationale: "r", file: "test/a.test.ts", alsoRaisedBy: [] };
+  const context = { diff: "", files: [], skipped: [], standards: [], adrs: [], allAdrs: [], newAdrs: ["ADR-0012"], prior: [], conventions: [] };
+  const out = await verify({ config: { models: { default: "m" }, conventions: [] }, model } as any)({ input: { diff: "", label: "t" }, merged: [finding], context } as any);
+  assert.match(prompt, /ADRs this diff adds: ADR-0012\./);
+  assert.equal(out.verified![0]!.verification.anchor, "none");
+  assert.equal(out.verified![0]!.verification.maxSeverity, "minor");
+});
+
+test("the report says why a finding went unchecked, and what anchors a verified one", async () => {
+  const { verificationLine } = await import("../src/nodes");
+  assert.equal(
+    verificationLine(t({ verification: { verdict: "valid", evidence: "Not verified: the verifier gave no verdict", checked: false } })),
+    "\n\n_Not verified: the verifier gave no verdict._",
+  );
+  assert.equal(
+    verificationLine(t({ verification: { verdict: "valid", evidence: "ADR-0006 clause 2: git never runs a program the repo names.", anchor: "rule", checked: true } })),
+    "\n\n_Verified, anchored by an ADR clause or standard: ADR-0006 clause 2: git never runs a program the repo names._",
+  );
+  assert.equal(verificationLine(t({ verification: { verdict: "valid", evidence: "line 4", checked: true } })), "\n\n_Verified, no anchor given: line 4_");
+  assert.equal(verificationLine(t({})), "");
 });

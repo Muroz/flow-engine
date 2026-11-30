@@ -37,6 +37,11 @@ export type ReviewContext = {
   adrs: AdrRef[];
   /** Every ADR in force, for the verifier. `adrs` holds only the ones the task names. */
   allAdrs: AdrRef[];
+  /**
+   * ADRs this diff itself adds, such as "ADR-0011". No plan or person has
+   * accepted them yet, so they don't put a finding in the task's scope.
+   */
+  newAdrs: string[];
   conventions: string[];
   prior: PriorFinding[];
   delta?: string;

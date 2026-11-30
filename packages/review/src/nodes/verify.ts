@@ -46,6 +46,7 @@ export const verify =
     const ctx = state.context;
     if (!merged.length || !ctx) return { verified: merged.map((f) => ({ ...f, verification: UNCHECKED("no context") })) };
 
+    const newAdrs = ctx.newAdrs ?? [];
     const shared = {
       decisions: decisionsText(ctx.allAdrs),
       standards: ctx.standards.length ? ctx.standards.map((s) => `### ${s.path}\n${s.text.trim()}`).join("\n\n") : "(none)",
@@ -53,6 +54,7 @@ export const verify =
       acceptance_criteria: ctx.task?.acceptanceCriteria.length ? ctx.task.acceptanceCriteria.map((c) => `- ${c}`).join("\n") : "(none)",
       out_of_scope: ctx.task?.outOfScope?.length ? ctx.task.outOfScope.map((c) => `- ${c}`).join("\n") : "(none listed)",
       prior: priorText(ctx.prior),
+      new_adrs: newAdrs.length ? newAdrs.join(", ") : "none",
       // The docs reviewer judges comments by these rules, so the verifier
       // must see them too, or it drops those findings as preferences.
       writing_rules: writingRules("developer"),
@@ -83,7 +85,7 @@ export const verify =
           user,
         });
         cost += res.costUsd ?? 0;
-        const verifications = parseVerifications(res.text, group.length);
+        const verifications = parseVerifications(res.text, group.length).map((v) => withoutNewAdrAnchor(v, newAdrs));
         return group.map((f, i) => ({ ...f, suggestion: verifications[i]!.fix ?? f.suggestion, verification: verifications[i]! }));
       } catch (e: any) {
         return group.map((f) => ({ ...f, verification: UNCHECKED(String(e?.message ?? e).split("\n")[0]!) }));
@@ -152,6 +154,22 @@ export function parseVerifications(text: string, count: number): Verification[] 
     const reply = list.find((x) => Number(x?.id) === i + 1);
     return reply ? verificationOf(reply) : UNCHECKED("the verifier gave no verdict");
   });
+}
+
+/**
+ * The scope gate for ADRs the diff under review adds. In T-024 of
+ * repo-dashboard the agent wrote ADR-0011 and ADR-0012 to answer a finding,
+ * and the next rounds raised majors that cited them, so the delivery
+ * justified its own growth. A "rule" anchor whose evidence cites ADRs, all
+ * of them new, becomes `none`, which caps the finding at minor. Evidence
+ * that also cites an older ADR, or names no ADR (a standard), keeps it.
+ */
+export function withoutNewAdrAnchor(v: Verification, newAdrs: string[]): Verification {
+  if (v.anchor !== "rule" || !newAdrs.length) return v;
+  const cited = [...new Set(v.evidence.match(/ADR-\d{4}/g) ?? [])];
+  if (!cited.length || !cited.every((id) => newAdrs.includes(id))) return v;
+  const maxSeverity = v.maxSeverity && rank(v.maxSeverity) < rank("minor") ? v.maxSeverity : "minor";
+  return { ...v, anchor: "none", maxSeverity };
 }
 
 function verificationOf(r: Reply): Verification {

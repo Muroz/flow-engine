@@ -118,6 +118,11 @@ export function changedFiles(diff: string): string[] {
   return [...diff.matchAll(/^\+\+\+ b\/(.+)$/gm)].map((m) => m[1]!).filter((f) => f !== "/dev/null");
 }
 
+/** The files a unified diff creates: those whose old side is `/dev/null`. */
+export function addedFiles(diff: string): string[] {
+  return [...diff.matchAll(/^--- \/dev\/null\n\+\+\+ b\/(.+)$/gm)].map((m) => m[1]!);
+}
+
 // ── Run outputs ─────────────────────────────────────────────────────────────
 
 /** Root of this engine checkout (…/flow-engine). */

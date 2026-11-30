@@ -52,7 +52,7 @@ Also set `maxSeverity` when an ADR clause or standard above caps this kind of fi
 
 For a valid finding, also set `anchor`: what puts the problem in this task's scope. A real problem can still be outside it, and a finding with anchor "none" can't block the merge. Pick the first that holds:
 - "criterion": an acceptance criterion above, or a requirement the task names, covers this case. The criterion must name the case or the input, not only a goal you could stretch to cover it. "A fixture with a symlink loop completes" anchors a symlink loop. It doesn't anchor a loop through a bind mount, a FUSE mount or reused inode numbers.
-- "rule": the problem breaks an ADR clause or a project standard above. Quote the clause in `evidence`.
+- "rule": the problem breaks an ADR clause or a project standard above. Quote the clause in `evidence`. An ADR this diff itself adds doesn't count, because no plan or person has accepted it yet: a finding that rests only on one of these takes another anchor or "none". ADRs this diff adds: {{new_adrs}}.
 - "regression": the change breaks behaviour that worked before it, or undoes what an earlier round fixed.
 - "ordinary": the changed code crashes, loses data, opens a security hole or gives a wrong result on input it will meet in ordinary use, on the platforms and setups the task targets.
 - "none": none of the above. The problem shows up only on unusual filesystems, platforms, setups or races that nothing above names, or it is hardening the task doesn't ask for.
