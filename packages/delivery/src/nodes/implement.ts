@@ -128,7 +128,7 @@ function resultText(resultLine: string): string {
 export function parseDeclines(text: string, ledger: PriorFinding[], round: number): PriorFinding[] {
   const out: PriorFinding[] = [];
   for (const m of text.matchAll(/^\W*Declined:\s*(.+?)\s+(?:—|–|--|-)\s+(.+)$/gm)) {
-    const title = m[1]!.replace(/^\[\w+\]\s*/, "").replace(/[*`]/g, "").trim();
+    const title = m[1]!.replace(/^\[[^\]]*\]\s*/, "").replace(/[*`]/g, "").trim();
     const reason = m[2]!.trim();
     const sent = [...ledger].reverse().find((p) => p.status === "sent" && sameTitle(p.title, title));
     out.push(

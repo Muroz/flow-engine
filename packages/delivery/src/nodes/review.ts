@@ -16,8 +16,18 @@ export function findingNote(f: TriagedFinding): string {
   const where = f.file ? ` (${f.file}${f.line ? `:${f.line}` : ""})` : "";
   const why = f.rationale ? `: ${f.rationale.split(/(?<=\.)\s/)[0]}` : "";
   const fix = f.verification?.fix ? ` Fix: ${f.verification.fix}` : f.suggestion ? ` Suggestion: ${f.suggestion}` : "";
+  return `${findingLabel(f)} ${f.title}${where}${why}${fix}`;
+}
+
+/**
+ * A finding's label wherever delivery lists it: the reviewer that raised it
+ * and its severity, such as `[docs: minor]` or `[tests: major, beyond the
+ * task]`. The reviewer says where to look; the report's table also gives the
+ * judge's kind and every reviewer that raised it.
+ */
+export function findingLabel(f: Pick<TriagedFinding, "reviewer" | "judgedSeverity" | "verification">): string {
   const beyond = f.verification?.anchor === "none" ? ", beyond the task" : "";
-  return `[${f.judgedSeverity}${beyond}] ${f.title}${where}${why}${fix}`;
+  return `[${f.reviewer}: ${f.judgedSeverity}${beyond}]`;
 }
 
 /**
@@ -58,7 +68,7 @@ export const review =
         logEntry("delivery.review", {
           note: `${out.verdict}: ${out.verdictReason}`,
           details: [
-            ...kept.map((f) => `[${f.judgedSeverity}] ${f.title}${f.file ? ` (${f.file})` : ""}`),
+            ...kept.map((f) => `${findingLabel(f)} ${f.title}${f.file ? ` (${f.file})` : ""}`),
             ...conflicts.map((f) => `conflict: ${f.title} vs ${conflictWith(f)}`),
           ],
         }),

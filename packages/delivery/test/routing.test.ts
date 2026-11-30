@@ -156,18 +156,18 @@ test("a follow-up round tells the agent how to decline a note", async () => {
 test("a finding note carries the verifier's fix when the reviewer's own would break a rule", async () => {
   const { findingNote } = await import("../src/nodes");
   const base = { reviewer: "correctness", title: "Move SQL out of the route", file: "src/a.ts", line: 3, severity: "major" as const, rationale: "The route runs SQL. It owns a pool.", judgedSeverity: "major" as const, confidence: 1, kept: true };
-  assert.equal(findingNote(base), "[major] Move SQL out of the route (src/a.ts:3): The route runs SQL.");
+  assert.equal(findingNote(base), "[correctness: major] Move SQL out of the route (src/a.ts:3): The route runs SQL.");
   const fixed = { ...base, verification: { verdict: "valid" as const, evidence: "line 3", fix: "Put the query in src/db/repository.ts.", checked: true } };
-  assert.equal(findingNote(fixed), "[major] Move SQL out of the route (src/a.ts:3): The route runs SQL. Fix: Put the query in src/db/repository.ts.");
+  assert.equal(findingNote(fixed), "[correctness: major] Move SQL out of the route (src/a.ts:3): The route runs SQL. Fix: Put the query in src/db/repository.ts.");
 });
 
 test("a finding note carries the whole suggestion, and marks a finding beyond the task", async () => {
   const { findingNote } = await import("../src/nodes");
   const base = { reviewer: "correctness", title: "Stop bind-mount loops", file: "src/w.ts", severity: "major" as const, rationale: "It recurses.", judgedSeverity: "minor" as const, confidence: 1, kept: true };
   const suggested = { ...base, suggestion: "Dedupe by dev:ino, or add a depth cap." };
-  assert.equal(findingNote(suggested), "[minor] Stop bind-mount loops (src/w.ts): It recurses. Suggestion: Dedupe by dev:ino, or add a depth cap.");
+  assert.equal(findingNote(suggested), "[correctness: minor] Stop bind-mount loops (src/w.ts): It recurses. Suggestion: Dedupe by dev:ino, or add a depth cap.");
   const beyond = { ...suggested, verification: { verdict: "valid" as const, evidence: "x", anchor: "none" as const, checked: true } };
-  assert.match(findingNote(beyond), /^\[minor, beyond the task\] Stop bind-mount loops/);
+  assert.match(findingNote(beyond), /^\[correctness: minor, beyond the task\] Stop bind-mount loops/);
 });
 
 test("the agent reports blocked work on Blocked lines, and denied commands come from Claude Code's result", async () => {
@@ -258,4 +258,14 @@ test("the agent re-runs every check after its last edit and tests the wiring", a
   assert.match(prompt, /Run every check again after your last edit, including the type checker/);
   assert.match(prompt, /Test the wiring too/);
   assert.match(prompt, /fails when any one term is dropped/);
+});
+
+test("the agent may decline a note whatever its label says, and it still matches the ledger", async () => {
+  const { parseDeclines } = await import("../src/nodes");
+  const ledger = [{ round: 2, reviewer: "docs", severity: "minor" as const, title: "Reword the cache comment", rationale: "", status: "sent" as const }];
+  for (const label of ["[docs: minor]", "[docs: minor, beyond the task]", "[minor, beyond the task]", "[minor]"]) {
+    const [d] = parseDeclines(`Declined: ${label} Reword the cache comment — it is accurate`, ledger, 3);
+    assert.equal(d!.reviewer, "docs", label);
+    assert.equal(d!.title, "Reword the cache comment", label);
+  }
 });

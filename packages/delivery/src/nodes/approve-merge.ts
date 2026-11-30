@@ -3,7 +3,7 @@ import type { LangGraphRunnableConfig } from "@langchain/langgraph";
 import { mergeWorktree, removeWorktree } from "../agents/claude-code";
 import type { DeliveryState, DeliveryUpdate } from "../state";
 import { appendJournal } from "../walkthrough";
-import { decisionNote, findingNote, openItems } from "./review";
+import { decisionNote, findingLabel, findingNote, openItems } from "./review";
 import { describeCheck, runCommand } from "./run-checks";
 import { gate, raisedLimit, roundOf, say } from "./shared";
 
@@ -85,7 +85,7 @@ export const approveMerge =
         notes.push(cleanup);
       }
     }
-    const followUps = (s.review?.findings ?? []).map((f) => `[${f.judgedSeverity}] ${f.title}${f.file ? ` (\`${f.file}${f.line ? `:${f.line}` : ""}\`)` : ""}`);
+    const followUps = (s.review?.findings ?? []).map((f) => `${findingLabel(f)} ${f.title}${f.file ? ` (\`${f.file}${f.line ? `:${f.line}` : ""}\`)` : ""}`);
     if (landed) {
       const after = await runAfterMerge(deps.config.delivery.afterMerge, deps.config.repoDir, (line) => say(config, `      ${line}`));
       if (after) notes.push(after);
