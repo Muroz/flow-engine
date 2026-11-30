@@ -74,8 +74,8 @@ const OTHER_CAP: Severity = "major";
  * gets the "is it real?" question and the `minConfidence` cut.
  *
  * Reads `verified`, or `merged` when verify didn't run. Writes `findings`,
- * each with a category, a judged severity, a confidence and whether it is
- * kept.
+ * each with a category, a judged severity, a confidence that it is real, a
+ * certainty about its severity and whether it is kept.
  */
 export const triage =
   (deps: FlowDeps) =>
@@ -129,6 +129,7 @@ export const triage =
           category: kind,
           judgedSeverity,
           confidence,
+          severityCertainty: certainty,
           // A finding that would undo an earlier round goes to a person, not the agent.
           kept: !f.reverses && confidence >= minConfidence && !dropSeverities.includes(judgedSeverity),
         };

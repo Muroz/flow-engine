@@ -21,7 +21,7 @@ export const reviewer =
     const user = render(template, {
       ...spec.view(state.context),
       standards: standardsFor(spec.id, state.context),
-      output_format: laterRound(state.context, loadPrompt("review/_later_round")) + loadPrompt("review/_output"),
+      output_format: laterRound(state.context, loadPrompt("review/_later_round"), spec.laterRoundRule) + loadPrompt("review/_output"),
     });
 
     const res = await deps.model.complete({

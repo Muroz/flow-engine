@@ -15,7 +15,7 @@ import type { LangGraphRunnableConfig } from "@langchain/langgraph";
 import { agentModel, agentTools, commandsBrief, ensureWorktree, runClaudeCode, snapshotTree, worktreeDiff } from "../agents/claude-code";
 import { replayDiff } from "../agents/diff-file";
 import type { DeliveryState, DeliveryUpdate } from "../state";
-import { bullets, roundOf, say } from "./shared";
+import { attemptLimit, bullets, roundOf, say } from "./shared";
 
 /**
  * Generative. Writes the change in the task's worktree. With the diff-file
@@ -33,7 +33,7 @@ export const implement =
   async (s: DeliveryState, config?: LangGraphRunnableConfig): Promise<DeliveryUpdate> => {
     const attempt = s.attempts + 1;
     const round = roundOf(s) + 1;
-    const max = deps.config.delivery.maxAttempts;
+    const max = attemptLimit(deps, s);
     const addressing = s.fixNotes.length ? `, addressing ${s.fixNotes.length} note(s)` : "";
     const details = s.fixNotes.map((n) => `addressing: ${n.split("\n")[0]}`);
 
@@ -232,7 +232,12 @@ export function agentPrompt(s: DeliveryState, deps: FlowDeps): string {
     "Build only what the acceptance criteria, the ADRs and the standards ask for. Add or update tests. Do not commit.",
     "Before you finish, check your own work the way the reviewers will. Go through each acceptance criterion and name the test that shows it holds. " +
       "Go through each error path and branch you added, such as a failed git call or an event that arrives early or late, and make sure a test reaches it. " +
+      "For a condition built from several terms, such as `a === 0 && b === 0`, make sure some test fails when any one term is dropped. " +
+      "Test the wiring too: the code that connects your parts, such as a main entry point that passes events to a new module, or a bridge that maps calls to channel names. " +
+      "A test that builds that wiring itself proves nothing about the real one, so test the real code or move it into a function the test can call. " +
       "Check each ADR clause above against the code you wrote, in particular what it says about trusting repo contents or paths. Fix any gap before you reply.",
+    "Run every check again after your last edit, including the type checker, even when the edit only touched a test. " +
+      "Report only what that last run printed; the flow runs the same checks after you, and a stale result costs a round.",
     `Any documentation or code comments you write follow these rules:\n\n${writingRules("developer")}`,
   ]
     .filter(Boolean)

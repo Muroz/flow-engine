@@ -28,10 +28,12 @@ export type WalkthroughInput = {
   runId: string;
   plan?: { summary: string; steps: string[] };
   review?: { verdict: string; reason: string };
+  /** Git tree of the worktree the diff comes from, so a later round can tell what changed since. */
+  tree?: string;
 };
 
-/** `howItWorks` is missing on runs saved before the merge gate showed it. */
-export type Walkthrough = { path: string; gist: string; howItWorks?: string };
+/** `howItWorks` is missing on runs saved before the merge gate showed it. `tree` is the worktree it explains, when there is one. */
+export type Walkthrough = { path: string; gist: string; howItWorks?: string; tree?: string };
 
 /** Diffs past this size are cut, so one huge generated file can't crowd out the rest. */
 const MAX_DIFF_CHARS = 60_000;
@@ -58,7 +60,7 @@ export async function writeWalkthrough(deps: FlowDeps, input: WalkthroughInput):
   const body = res.text.trim();
   const path = writeRunFile(runDir(deps.config, input.runId), "walkthrough.md", `# ${task.id}: ${task.title}\n\n${body}\n`);
   return {
-    walkthrough: { path, gist: gistOf(body), howItWorks: howItWorksOf(body) },
+    walkthrough: { path, gist: gistOf(body), howItWorks: howItWorksOf(body), tree: input.tree },
     log: logEntry("delivery.walkthrough", { model: res.model, costUsd: res.costUsd }),
   };
 }

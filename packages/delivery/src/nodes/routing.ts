@@ -6,7 +6,7 @@
 import type { FlowDeps } from "@flows/core";
 import { END } from "@langchain/langgraph";
 import type { DeliveryState } from "../state";
-import { overBudget } from "./shared";
+import { attemptsLeft, overBudget } from "./shared";
 
 const riskRank = (r: string) => ["none", "low", "medium", "high"].indexOf(r);
 
@@ -27,7 +27,7 @@ export const afterImplement = (deps: FlowDeps) => (s: DeliveryState) => (!deps.o
 /** Passing checks go to review. Failing ones retry while attempts and budget last, then escalate. */
 export const afterChecks = (deps: FlowDeps) => (s: DeliveryState) => {
   if (s.checks?.passed) return "runReview";
-  return s.attempts < deps.config.delivery.maxAttempts && !overBudget(deps, s) ? "implement" : "escalate";
+  return attemptsLeft(deps, s) && !overBudget(deps, s) ? "implement" : "escalate";
 };
 
 /**
@@ -39,7 +39,7 @@ export const afterReview = (deps: FlowDeps) => (s: DeliveryState) => {
   const v = s.review?.verdict;
   if (v === "pass") return "explainWork";
   if (s.blocked?.items.length) return "escalate";
-  if (v === "fix" && s.attempts < deps.config.delivery.maxAttempts && !overBudget(deps, s)) return "implement";
+  if (v === "fix" && attemptsLeft(deps, s) && !overBudget(deps, s)) return "implement";
   return "escalate";
 };
 

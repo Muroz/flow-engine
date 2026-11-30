@@ -2,7 +2,7 @@ import { logEntry, totalCost, type FlowDeps, type TriagedFinding } from "@flows/
 import { rank } from "@flows/review";
 import type { DeliveryState, DeliveryUpdate } from "../state";
 import { decisionNote, findingNote, openItems } from "./review";
-import { gate, overBudget, spentSince } from "./shared";
+import { attemptLimit, attemptsLeft, gate, overBudget, raisedLimit, spentSince } from "./shared";
 
 /** One line per review round so far, such as "round 2: fix, 2 major/blocker finding(s)". */
 export function roundHistory(s: DeliveryState): string[] {
@@ -20,12 +20,12 @@ const blocking = (f: TriagedFinding) => rank(f.judgedSeverity) >= rank("major");
  * walkthrough; abort ends the run.
  *
  * Reads `diff`, `review`, `checks`, `blocked`, `ledger`, `attempts` and `log`. Writes
- * `escalation`, `attempts`, `budgetFrom` and `fixNotes`, or `outcome`.
+ * `escalation`, `attemptLimit`, `budgetFrom` and `fixNotes`, or `outcome`.
  */
 export const escalate =
   (deps: FlowDeps) =>
   async (s: DeliveryState): Promise<DeliveryUpdate> => {
-    const { maxAttempts, maxCostUsd, retryAttempts } = deps.config.delivery;
+    const { maxCostUsd, retryAttempts } = deps.config.delivery;
     const spent = spentSince(s);
     const empty = !s.diff?.trim();
     const blocked = s.blocked?.items ?? [];
@@ -35,8 +35,8 @@ export const escalate =
       ? `Cost limit: $${spent.toFixed(2)} spent, limit $${maxCostUsd.toFixed(2)} (delivery.maxCostUsd).`
       : blocked.length
       ? "The agent couldn't finish this work, because a command it needed was denied:"
-      : s.attempts >= maxAttempts
-        ? `Out of attempts: ${s.attempts} of ${maxAttempts} used and still not passing.`
+      : !attemptsLeft(deps, s)
+        ? `Out of attempts: ${s.attempts} of ${attemptLimit(deps, s)} used and still not passing.`
         : `The reviewer wants a person to look: ${s.review?.reason ?? "unknown"}`;
     const findings = s.review?.findings ?? [];
     const open = openItems(s.ledger ?? []);
@@ -72,7 +72,7 @@ export const escalate =
     if (d.decision === "retry") {
       return {
         escalation: "retry",
-        attempts: Math.max(0, maxAttempts - retryAttempts),
+        attemptLimit: raisedLimit(deps, s),
         budgetFrom: totalCost(s.log),
         fixNotes: [...s.fixNotes, ...(d.notes?.trim() ? [decisionNote(s.ledger ?? [], d.notes.trim())] : [])],
         log: [logEntry("delivery.escalate", { note: "retry" })],

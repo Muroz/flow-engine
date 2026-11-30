@@ -74,7 +74,9 @@ export type TriagedFinding = Finding & {
   judgedSeverity: Severity;
   /** The kind of problem the judge said this is, which sets `judgedSeverity`. */
   category?: string;
-  confidence: number; // 0..1 — how sure the judge is this is a real problem
+  confidence: number; // 0..1 — how sure the judge is this is a real problem; 1 once the verifier upheld it
+  /** 0..1, how sure the judge is of the severity its kind sets (see `severityCertainty`). Missing for findings that skipped the judge. */
+  severityCertainty?: number;
   kept: boolean; // false = filtered as noise
   alsoRaisedBy?: string[]; // other reviewers that flagged the same thing
   verification?: Verification;

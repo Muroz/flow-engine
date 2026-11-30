@@ -21,6 +21,8 @@ export type ReviewerSpec = {
   appliesTo?: (ctx: ReviewContext) => boolean;
   /** The slice of context this reviewer is allowed to see. */
   view: (ctx: ReviewContext) => Record<string, string>;
+  /** An extra rule for this reviewer in a later round, after the shared ones. */
+  laterRoundRule?: string;
 };
 
 const bullets = (xs: string[]) => (xs.length ? xs.map((x) => `- ${x}`).join("\n") : "(none)");
@@ -76,6 +78,11 @@ export const REVIEWERS: Record<string, ReviewerSpec> = {
     prompt: "review/docs",
     appliesTo: (ctx) => touchesDocs(ctx),
     view: (ctx) => ({ writing_rules: writingRules("developer"), diff: docsDiff(ctx.diff) }),
+    // Without this, each reworded comment draws a finding about the new
+    // wording, and the rounds never settle on prose.
+    laterRoundRule:
+      "Report a comment only when it is wrong: it says something the code doesn't do, names something that doesn't exist, or contradicts another comment or doc. " +
+      "Don't report the wording, length or voice of a comment an earlier round asked to change.",
   },
 };
 
@@ -112,10 +119,11 @@ export function priorText(prior: PriorFinding[]): string {
     .join("\n");
 }
 
-/** The later-round rules, or nothing on a first round. */
-export function laterRound(ctx: ReviewContext, template: string): string {
+/** The later-round rules, with the reviewer's own rule when it has one, or nothing on a first round. */
+export function laterRound(ctx: ReviewContext, template: string, extraRule?: string): string {
   if (!ctx.prior.length) return "";
-  return render(template, { prior: priorText(ctx.prior), delta: ctx.delta?.trim() || "(the agent changed nothing since the last round)" }) + "\n";
+  const rules = render(template, { prior: priorText(ctx.prior), delta: ctx.delta?.trim() || "(the agent changed nothing since the last round)" });
+  return `${rules.trimEnd()}${extraRule ? `\n- ${extraRule}` : ""}\n\n`;
 }
 
 const DOC_FILE = /\.(md|mdx|txt|rst)$/i;
@@ -186,29 +194,61 @@ export function changeKinds(diff: string): Set<ChangeKind> {
   return kinds;
 }
 
-/** Who reviews each kind of change in a later round. Code can break anything, so it gets everyone. */
-const REVIEWERS_FOR: Record<ChangeKind, string[] | "all"> = {
-  code: "all",
+/** Who reviews each kind of change in a later round, beyond the reviewers with a finding from the last round. */
+const REVIEWERS_FOR: Record<ChangeKind, string[]> = {
+  code: ["correctness", "security", "tests"],
   tests: ["tests"],
   comments: ["docs"],
   docs: ["docs"],
   adr: ["architecture", "docs"],
 };
 
+const NEW_FILE = /^new file mode /m;
+const IMPORT_LINE = /^[+-]\s*(import\b|export\s+(\*|\{[^}]*\})\s+from\b|(const|let|var)\s+.+=\s*require\()/m;
+
 /**
  * Which reviewers a later round needs, or undefined on a first round or when
  * the change since the last round is unknown. They are the reviewers whose
  * area the changes touch, plus each reviewer with a finding from the last
  * round, so it can check the fix.
+ *
+ * A code change gets correctness, security and tests. Architecture joins
+ * when the round adds a file or changes an import, the changes that can
+ * cross a boundary; docs joins when it adds a comment. Spec runs again only
+ * to check its own finding: a fix round rarely changes which criteria the
+ * work meets, and in the repo-dashboard runs neither spec nor architecture
+ * found anything after round 1.
  */
 export function roundScope(ctx: ReviewContext): { kinds: ChangeKind[]; reviewers: Set<string> } | undefined {
   if (!ctx.prior.length || ctx.delta === undefined) return undefined;
   const kinds = changeKinds(ctx.delta);
-  if (kinds.has("code")) return { kinds: [...kinds], reviewers: new Set(Object.keys(REVIEWERS)) };
   const last = Math.max(...ctx.prior.map((p) => p.round));
   const reviewers = new Set([
-    ...[...kinds].flatMap((k) => REVIEWERS_FOR[k] as string[]),
+    ...[...kinds].flatMap((k) => REVIEWERS_FOR[k]),
+    ...(kinds.has("code") && (NEW_FILE.test(ctx.delta) || IMPORT_LINE.test(ctx.delta)) ? ["architecture"] : []),
+    ...(kinds.has("code") && ADDED_COMMENT.test(ctx.delta) ? ["docs"] : []),
     ...ctx.prior.filter((p) => p.round === last && p.status !== "escalated").map((p) => p.reviewer),
   ]);
   return { kinds: [...kinds], reviewers };
+}
+
+/**
+ * The part of the task's diff a later round shows its reviewers: the files
+ * the round changed, in full, under a line naming the files earlier rounds
+ * reviewed and the agent left alone since. Reviewers still see each changed
+ * file's whole change, so a fix reads in place, without paying to re-read
+ * the files nobody touched. A first round, or an unknown change, gets the
+ * whole diff.
+ */
+export function roundDiff(diff: string, delta: string | undefined): string {
+  if (delta === undefined) return diff;
+  const touched = new Set(splitDiff(delta).map((p) => p.file));
+  const parts = splitDiff(diff);
+  const kept = parts.filter((p) => touched.has(p.file));
+  const left = parts.filter((p) => !touched.has(p.file)).map((p) => p.file);
+  if (!left.length) return diff;
+  const start = diff.search(/^diff --git /m);
+  const head = start > 0 ? diff.slice(0, start) : "";
+  const note = `Files earlier rounds reviewed and this round left alone, not shown: ${left.join(", ")}\n\n`;
+  return `${head}${note}${kept.map((p) => p.text).join("")}`;
 }

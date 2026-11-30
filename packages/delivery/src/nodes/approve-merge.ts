@@ -5,7 +5,7 @@ import type { DeliveryState, DeliveryUpdate } from "../state";
 import { appendJournal } from "../walkthrough";
 import { decisionNote, findingNote, openItems } from "./review";
 import { describeCheck, runCommand } from "./run-checks";
-import { gate, roundOf, say } from "./shared";
+import { gate, raisedLimit, roundOf, say } from "./shared";
 
 /**
  * Which open comments a "fix" at the merge gate sends back. No notes: all of
@@ -28,7 +28,7 @@ export function pickComments(comments: string[], notes: string | undefined, asNo
  * `delivery.retryAttempts` more attempts; reject ends the run.
  *
  * Reads `walkthrough`, `review`, `checks`, `ledger`, `workdir` and `log`.
- * Writes `outcome`, or `attempts`, `budgetFrom` and `fixNotes` on a fix.
+ * Writes `outcome`, or `attemptLimit`, `budgetFrom` and `fixNotes` on a fix.
  */
 export const approveMerge =
   (deps: FlowDeps) =>
@@ -55,10 +55,10 @@ export const approveMerge =
     });
     if (d.decision === "fix") {
       return {
-        attempts: Math.max(0, deps.config.delivery.maxAttempts - deps.config.delivery.retryAttempts),
+        attemptLimit: raisedLimit(deps, s),
         budgetFrom: totalCost(s.log),
         fixNotes: pickComments(comments, d.notes, (t) => decisionNote(s.ledger ?? [], t)),
-        walkthrough: undefined,
+        // Kept, so explainWork can reuse it when the fix only touches comments.
         log: [logEntry("delivery.approveMerge", { note: "fix" })],
       };
     }

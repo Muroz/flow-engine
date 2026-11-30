@@ -56,6 +56,7 @@ export const DeliveryAnnotation = Annotation.Root({
   runId: Annotation<string>,
   plan: Annotation<DeliveryPlan | undefined>,
   attempts: Annotation<number>({ reducer: (_a, b) => b, default: () => 0 }),
+  attemptLimit: Annotation<number>({ reducer: (_a, b) => b, default: () => 0 }),
   diff: Annotation<string | undefined>,
   agentNote: Annotation<string | undefined>,
   blocked: Annotation<DeliveryState["blocked"]>,

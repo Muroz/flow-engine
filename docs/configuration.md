@@ -79,7 +79,7 @@ Each role can use either backend, and one run can mix them.
 | `models.implementer` | `models.default` | The Claude Code agent, when `delivery.agent` is `claude-code`. A `claude-code/<model>` ID sets its `--model`. With an OpenRouter slug, the agent uses `claudeCode.model`. |
 | `models.reviewer` | `openai/gpt-5.5` | The review specialists and planning's `compareOptions`. Keep it on a different vendor from the implementer, so the checker isn't grading its own work. |
 | `models.judge` | `openai/gpt-5.4-mini` | The LLM judge. Only used when Jev isn't. |
-| `models.verifier` | `models.judge` | Checks each review finding before the agent sees it. It reads the whole file, every ADR and standard, and earlier rounds' findings, then calls the finding valid, invalid or a conflict. It always calls this model, even when Jev is the judge. |
+| `models.verifier` | `models.judge` | Checks each review finding before the agent sees it. It reads the whole file, every ADR and standard, and earlier rounds' findings, then calls the finding valid, invalid, a conflict or unseen. An unseen finding rests on code the verifier wasn't shown, and goes on unchecked. It always calls this model, even when Jev is the judge. |
 
 `createDeps` in `packages/core/src/deps.ts` checks the roles a run will call before it starts. It fails with the list of roles that need `OPENROUTER_API_KEY` when the key is missing. With `--claude-code`, or `FLOWS_CLAUDE_CODE=1`, it moves every role that isn't already on `claude-code/` to `claude-code/<claudeCode.model>`, which is `claude-code/opus` unless you set `claudeCode.model`. That includes the judge and the verifier.
 
@@ -105,7 +105,7 @@ Jev calls go straight to TypeSafe, not through OpenRouter, so `openrouter.provid
 | `review.escalateAtSeverity` | `blocker` | A finding this severe that the judge is unsure of goes to you instead of being dropped, and so does a conflict with a rule this severe. `major` makes the flow ask you more often. Findings the verifier ruled out never count as unsure. |
 | `review.dropSeverities` | `[nit]` | Severities that never reach you. Add `minor` to see only blocking issues. |
 | `review.categories` | The built-in table | Changes to the triage table, the kinds of problem the judge picks from and the severity each sets. A severity alone, such as `missingTests: minor`, changes a built-in kind. `{ description, severity }` adds a kind, or replaces a built-in one; the judge reads the description. `other` is reserved. Loading the config fails on a bad entry and names it, and every run prints a warning when the table has more than 15 kinds. See [Severity](../packages/review/README.md#severity). |
-| `review.laterRounds` | `changed` | Which reviewers run after a task's first review round. `changed` runs the reviewers whose area the round's changes touch, plus each reviewer with a finding from the last round. A change to code gets every reviewer; a change to tests only gets `tests`; a change to docs or comments only gets `docs`; a new or edited ADR gets `architecture` and `docs`. `all` runs every reviewer every round. |
+| `review.laterRounds` | `changed` | Which reviewers run after a task's first review round. `changed` runs the reviewers whose area the round's changes touch, plus each reviewer with a finding from the last round. A change to code gets `correctness`, `security` and `tests`, plus `architecture` for a new file or a changed import and `docs` for a new comment; a change to tests only gets `tests`; a change to docs or comments only gets `docs`; a new or edited ADR gets `architecture` and `docs`. `changed` also shows those reviewers only the files the round changed. `all` runs every reviewer on the whole diff every round. |
 | `review.ignore` | `[]` | File patterns that review and walkthroughs skip, added to the built-in list of lockfiles, build output, source maps and snapshots. A pattern without a slash matches the file name in any folder, such as `*.generated.ts`. `**` matches any number of folders. |
 
 ### Delivery
@@ -120,7 +120,7 @@ Jev calls go straight to TypeSafe, not through OpenRouter, so `openrouter.provid
 | `delivery.maxAttempts` | `3` | The stop rule. After this many failed attempts, the flow asks you. |
 | `delivery.autoApproveRisk` | `low` | Plans at or below this risk skip the plan gate, unless a criterion needs a command the agent can't run. `none` shows you every plan. `medium` only stops for high-risk plans. |
 | `delivery.maxCostUsd` | `10` | Model spend in US dollars after which a run stops and asks you. It counts every call at list price, the Claude Code agent's included, even when your Claude plan covers it. A two-round task costs about $4.50 to $6.50. A `retry` or `fix` starts the count again. `0` turns the limit off. |
-| `delivery.retryAttempts` | `1` | Extra attempts you get when you choose `retry` at the escalate gate or `fix` at the merge gate. |
+| `delivery.retryAttempts` | `1` | Extra attempts you get when you choose `retry` at the escalate gate or `fix` at the merge gate. It raises the attempt limit; the count keeps going. |
 
 ### Claude Code
 

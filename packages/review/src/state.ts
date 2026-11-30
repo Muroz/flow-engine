@@ -24,8 +24,10 @@ export type ReviewInput = {
 
 /** Loaded once by `loadContext`; each reviewer receives only a view of it. */
 export type ReviewContext = {
-  /** The diff without generated files. */
+  /** The diff reviewers read: without generated files and, in a scoped later round, only the files the round changed (see `roundDiff`). */
   diff: string;
+  /** The task's whole diff without generated files, when `diff` holds only part of it. The verifier reads from this. */
+  fullDiff?: string;
   files: string[];
   /** Generated files left out of the review, such as lockfiles. */
   skipped: string[];

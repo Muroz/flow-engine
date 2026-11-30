@@ -40,9 +40,28 @@ export function dedupeFindings(findings: Finding[]): MergedFinding[] {
   return out;
 }
 
-/** Shared words longer than three letters, as a share of all such words in either title. */
-function titleOverlap(a: string, b: string): number {
-  const words = (s: string) => new Set(s.toLowerCase().split(/\W+/).filter((w) => w.length > 3));
+/** Words that say nothing about which problem a title names. */
+const FILLER = new Set(["into", "when", "with", "from", "that", "this", "them", "than", "then", "instead", "before", "after", "only", "also"]);
+
+/**
+ * A crude stem, so "change", "changes" and "changed" count as one word. In
+ * T-011, spec and correctness titled one problem "Merge saved prefs into
+ * fields the user hasn't changed when an early change happens" and "Merge
+ * saved list prefs with early user changes instead of dropping them"; on
+ * whole words they overlapped 0.28 and both reached the agent.
+ */
+const stem = (w: string) => w.replace(/(ing|ed|es|e|s)$/, "");
+
+/** Shared word stems longer than three letters, filler left out, as a share of all such stems in either title. */
+export function titleOverlap(a: string, b: string): number {
+  const words = (s: string) =>
+    new Set(
+      s
+        .toLowerCase()
+        .split(/\W+/)
+        .filter((w) => w.length > 3 && !FILLER.has(w))
+        .map(stem),
+    );
   const A = words(a);
   const B = words(b);
   if (!A.size || !B.size) return 0;

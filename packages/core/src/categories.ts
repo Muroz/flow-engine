@@ -26,7 +26,15 @@ export const DEFAULT_CATEGORIES: CategoryTable = {
     description: "hardening or work beyond what the task, the ADRs and the standards ask for, such as something a later task builds, or an unusual way around a rule",
     severity: "minor",
   },
-  docs: { description: "documentation or code comments", severity: "minor" },
+  docs: {
+    description: "documentation or a code comment that misleads: it says something the code doesn't do, gives wrong steps or leaves out a term or step a reader needs",
+    severity: "minor",
+  },
+  // A nit, so the default `review.dropSeverities` keeps it from the agent: rewording a comment draws a finding about the new wording, round after round.
+  wording: {
+    description: "the wording of a doc or comment that is already correct, such as voice, sentence length, word choice or an ambiguity the context resolves",
+    severity: "nit",
+  },
   taste: { description: "style or taste, with no effect on behaviour", severity: "nit" },
 };
 

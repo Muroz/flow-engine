@@ -24,17 +24,24 @@ EARLIER ROUNDS (what earlier reviews asked the agent to change, and what happene
 FINDING (from the {{reviewer}} reviewer, rated {{severity}}):
 {{finding}}
 
-THE FILE'S CHANGES IN THIS DIFF:
+EVERY FILE THIS DIFF CHANGES:
+{{changed_files}}
+
+THE CITED FILE'S CHANGES IN THIS DIFF:
 {{file_diff}}
 
-THE FILE AS IT IS NOW:
+THE CITED FILE AS IT IS NOW:
 {{file_text}}
+
+OTHER CHANGED FILES THE FINDING NAMES, AS THEY ARE NOW:
+{{related_files}}
 
 Judge the problem the finding names, not the fix it suggests. A finding has two parts: the problem (what is wrong in the code) and the suggestion (how to fix it). Reviewers often name a real problem and suggest a fix that breaks a rule they never saw. That finding is valid, with a better fix.
 
-Answer with one of three verdicts:
+Answer with one of four verdicts:
 - "valid": the problem is in the code now. `evidence` quotes the line, or the rule's own words, that proves it. If the suggestion would break an ADR, a standard, an acceptance criterion or an earlier round's request, also set `fix` to a fix that keeps to all of them.
-- "invalid": the code already handles it, the cited rule doesn't say what the finding claims, the claim rests on code outside the diff, it asks for something the task lists as out of scope, or it is a preference no rule above asks for. `evidence` says which.
+- "invalid": the code already handles it, the cited rule doesn't say what the finding claims, it asks for something the task lists as out of scope, or it is a preference no rule above asks for. `evidence` says which. A file in the list of changed files is part of this diff, even when its text isn't shown above.
+- "unseen": the finding rests on code you weren't shown, so you can neither prove nor refute it. `evidence` names the file or code you would need. Not seeing code is no evidence the finding is wrong, so never answer "invalid" for that reason alone.
 - "conflict": the problem itself is something a rule or an earlier round asks for, so every fix, not only the suggested one, would break that rule or undo that round. `conflictsWith` names it, such as "ADR-0007 clause 2" or "round 3: Remove committed database passwords". This is rare. If the rule and the finding want the same outcome, it is not a conflict.
 
 Two examples:
@@ -54,4 +61,4 @@ A missing-test finding takes the anchor of the code it would test. Code an earli
 
 Reply with a single JSON object and nothing else:
 
-{"verdict": "valid|invalid|conflict", "evidence": "one or two sentences, quoting the line or rule", "fix": "only for a valid finding whose suggestion breaks a rule", "conflictsWith": "only for a conflict", "maxSeverity": "nit|minor|major|blocker, only when a rule caps it", "anchor": "criterion|rule|regression|ordinary|none, only for a valid finding"}
+{"verdict": "valid|invalid|conflict|unseen", "evidence": "one or two sentences, quoting the line or rule", "fix": "only for a valid finding whose suggestion breaks a rule", "conflictsWith": "only for a conflict", "maxSeverity": "nit|minor|major|blocker, only when a rule caps it", "anchor": "criterion|rule|regression|ordinary|none, only for a valid finding"}

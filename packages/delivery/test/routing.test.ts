@@ -226,3 +226,36 @@ test("after-merge commands run in order, stop at the first failure and never und
   assert.deepEqual(ran, ["pnpm install", "pnpm run build"]);
   assert.equal(note, "after merge, pnpm run build failed (exit 1): error: stylex failed; run it in /repo");
 });
+
+test("a retry or fix raises the attempt limit and the count keeps going", async () => {
+  const { attemptLimit, raisedLimit } = await import("../src/nodes/shared");
+  const fixDeps = { ...deps, config: { ...deps.config, delivery: { ...deps.config.delivery, retryAttempts: 2 } } } as FlowDeps;
+  const used = s({ attempts: 3 });
+  assert.equal(attemptLimit(fixDeps, used), 3, "maxAttempts until a retry or fix");
+  assert.equal(raisedLimit(fixDeps, used), 5);
+  const after = s({ attempts: 4, attemptLimit: 5, review: { verdict: "fix", reason: "", findings: [], report: "" } });
+  assert.equal(afterReview(fixDeps)(after), "implement", "attempt 4 of 5 leaves one more");
+  assert.equal(afterReview(fixDeps)({ ...after, attempts: 5 }), "escalate");
+  assert.equal(afterChecks(fixDeps)({ ...after, attempts: 5, checks: { passed: false, output: "", results: [] } }), "escalate");
+});
+
+test("the walkthrough is kept when nothing but comments changed since it was written", async () => {
+  const { onlyCommentsSince } = await import("../src/nodes");
+  const at = (tree: string) => ({ walkthrough: { path: "w.md", gist: "g", tree: "t1" }, workdir: "/w", tree });
+  const file = (...lines: string[]) => `diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n${lines.join("\n")}\n`;
+  assert.equal(onlyCommentsSince(at("t2"), () => file("-// old", "+// new")), true);
+  assert.equal(onlyCommentsSince(at("t2"), () => file("-const a = 1;", "+const a = 2;")), false);
+  assert.equal(onlyCommentsSince(at("t1"), () => ""), true, "nothing changed");
+  assert.equal(onlyCommentsSince({ ...at("t2"), walkthrough: { path: "w.md", gist: "g" } }, () => ""), false, "an old walkthrough without a tree is written again");
+  assert.equal(onlyCommentsSince(at("t2"), () => { throw new Error("gone"); }), false);
+});
+
+test("the agent re-runs every check after its last edit and tests the wiring", async () => {
+  const { agentPrompt } = await import("../src/nodes");
+  const cfg = { ...deps.config, standards: [], conventions: [], repoDir: "/r", artifactsDir: "/r", delivery: { ...deps.config.delivery, checks: ["pnpm test"] } };
+  const task = { id: "T-1", title: "t", requirementIds: [], adrRefs: [], dependsOn: [], acceptanceCriteria: ["works"], risk: "low" as const };
+  const prompt = agentPrompt(s({ task }), { ...deps, config: cfg } as FlowDeps);
+  assert.match(prompt, /Run every check again after your last edit, including the type checker/);
+  assert.match(prompt, /Test the wiring too/);
+  assert.match(prompt, /fails when any one term is dropped/);
+});

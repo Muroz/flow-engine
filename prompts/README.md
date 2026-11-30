@@ -15,7 +15,7 @@ Each generative node has one Markdown prompt here, so you can read, diff and tes
 | `review/tests.md` | `reviewer` (tests) | `changed_files`, `acceptance_criteria`, `standards`, `diff`, `output_format` |
 | `review/architecture.md` | `reviewer` (architecture) | `decisions`, `conventions`, `standards`, `diff`, `output_format` |
 | `review/docs.md` | `reviewer` (docs) | `writing_rules`, `standards`, `diff`, `output_format` |
-| `review/verify.md` | `verify` | `reviewer`, `severity`, `finding`, `file_diff`, `file_text`, `decisions`, `standards`, `conventions`, `acceptance_criteria`, `out_of_scope`, `prior` |
+| `review/verify.md` | `verify` | `reviewer`, `severity`, `finding`, `changed_files`, `file_diff`, `file_text`, `related_files`, `decisions`, `standards`, `conventions`, `acceptance_criteria`, `out_of_scope`, `prior` |
 | `delivery/plan.md` | `makePlan` | `task`, `acceptance_criteria`, `out_of_scope`, `adrs`, `feedback` |
 | `delivery/walkthrough.md` | `explainWork` and `flows explain` | `writing_rules`, `task`, `acceptance_criteria`, `plan`, `review`, `files`, `diff` |
 | `planning/questions.md` | `askQuestions` | `brief` |

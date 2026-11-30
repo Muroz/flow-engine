@@ -26,7 +26,9 @@ export type DeliveryState = {
   plan?: DeliveryPlan;
   /** Your notes from "revise" at the plan gate, for the next plan. */
   planFeedback?: string;
-  attempts: number; // stop rule counter
+  attempts: number; // stop rule counter, across the whole run
+  /** The attempt count the stop rule allows. 0 means `delivery.maxAttempts`; a retry or fix raises it by `delivery.retryAttempts`. */
+  attemptLimit: number;
   diff?: string;
   /** The agent's final message from the last round. It explains an empty diff. */
   agentNote?: string;
@@ -62,7 +64,7 @@ export type DeliveryState = {
   /** Spend at the last retry or fix. The cost limit counts from here. */
   budgetFrom: number;
   /** Plain-language explanation of the work, written before the merge gate. */
-  walkthrough?: { path: string; gist: string; howItWorks?: string };
+  walkthrough?: { path: string; gist: string; howItWorks?: string; tree?: string };
 
   // ── result ──
   outcome?: "merged" | "rejected" | "escalated";

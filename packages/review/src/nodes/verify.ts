@@ -8,6 +8,10 @@ import { fileDiff, rank, UNCHECKED } from "./shared";
 /** How much of a file the verifier reads. Big enough for most source files. */
 const FILE_LIMIT = 30_000;
 
+/** How much of each other file a finding names the verifier reads, and how many such files. */
+const RELATED_LIMIT = 12_000;
+const MAX_RELATED = 3;
+
 /**
  * Generative. One call per finding, in parallel. The verifier sees what a
  * reviewer doesn't: the whole file, every ADR and standard, and earlier
@@ -16,8 +20,13 @@ const FILE_LIMIT = 30_000;
  * go first in the prompt so the provider's prefix cache covers them across
  * calls.
  *
+ * Besides the cited file, it sees the list of changed files and up to three
+ * other changed files the finding names, since a finding about wiring often
+ * rests on a second file.
+ *
  * Reads `merged`, `context` and `input.workdir`. Writes `verified`. A
- * finding the verifier couldn't check stays valid and unchecked. When the
+ * finding the verifier couldn't check, or couldn't see enough code to
+ * judge, stays valid and unchecked. When the
  * verifier gives a fix that keeps to the rules, it replaces the reviewer's
  * suggestion. A valid finding that nothing in the task's scope asks for is
  * capped at minor (see `parseVerification`).
@@ -40,6 +49,8 @@ export const verify =
       // must see them too, or it drops those findings as preferences.
       writing_rules: writingRules("developer"),
     };
+    // A scoped later round shows reviewers part of the diff; the verifier needs all of it.
+    const diff = ctx.fullDiff ?? ctx.diff;
     const template = loadPrompt("review/verify");
     const model = modelFor(deps.config, "verifier");
 
@@ -51,8 +62,10 @@ export const verify =
           reviewer: f.reviewer,
           severity: f.severity,
           finding: findingText(f),
-          file_diff: fileDiff(ctx.diff, f.file, 8000),
+          changed_files: ctx.files.length ? ctx.files.map((x) => `- ${x}`).join("\n") : "(none)",
+          file_diff: fileDiff(diff, f.file, 8000),
           file_text: fileText(state.input.workdir, f.file),
+          related_files: relatedText(state.input.workdir, diff, relatedFiles(f, ctx.files)),
         });
         try {
           const res = await deps.model.complete({
@@ -72,6 +85,7 @@ export const verify =
     );
 
     const count = (v: Verification["verdict"]) => verified.filter((f) => f.verification.checked && f.verification.verdict === v).length;
+    // "unchecked" also covers a finding the verifier couldn't see enough code to judge.
     const unchecked = verified.filter((f) => !f.verification.checked).length;
     return {
       verified,
@@ -88,6 +102,15 @@ export const verify =
 const VERDICTS = ["valid", "invalid", "conflict"] as const;
 
 /**
+ * The verifier's answer when the finding rests on code it wasn't shown. Not
+ * seeing the code is no evidence against the finding: in the repo-dashboard
+ * runs, six of nine findings the verifier ruled out "because the code is
+ * outside the diff" named files that were in it. Such a finding goes on
+ * unchecked, so triage asks whether it is real and applies `minConfidence`.
+ */
+const UNSEEN = "unseen";
+
+/**
  * The verifier's reply. A "valid" that quotes nothing counts as invalid; an
  * unreadable reply leaves the finding unchecked. Only a valid finding keeps
  * a `fix` and an `anchor`.
@@ -101,8 +124,9 @@ const VERDICTS = ["valid", "invalid", "conflict"] as const;
  */
 export function parseVerification(text: string): Verification {
   const r = parseJsonReply<{ verdict?: string; evidence?: string; fix?: string; conflictsWith?: string; maxSeverity?: string; anchor?: string }>(text, {});
-  if (!VERDICTS.includes(r.verdict as any)) return UNCHECKED("the verifier gave no verdict");
   const evidence = String(r.evidence ?? "").trim();
+  if (r.verdict === UNSEEN) return UNCHECKED(`the verifier couldn't see the code it rests on${evidence ? ` (${evidence})` : ""}`);
+  if (!VERDICTS.includes(r.verdict as any)) return UNCHECKED("the verifier gave no verdict");
   if (r.verdict === "valid" && !evidence) return { verdict: "invalid", evidence: "The verifier found no line or rule that shows the problem.", checked: true };
   const anchor = r.verdict === "valid" && ANCHORS.includes(r.anchor as Anchor) ? (r.anchor as Anchor) : undefined;
   const ruleCap = SEVERITIES.includes(r.maxSeverity as Severity) ? (r.maxSeverity as Severity) : undefined;
@@ -134,4 +158,35 @@ export function fileText(workdir: string | undefined, file: string | undefined):
   if (!path.startsWith(join(workdir, "/")) || !existsSync(path)) return "(not in the checkout; use the diff above)";
   const text = readFileSync(path, "utf8");
   return text.length > FILE_LIMIT ? `${text.slice(0, FILE_LIMIT)}\n… (cut at ${FILE_LIMIT} characters)` : text;
+}
+
+/** A file path or file name, such as `src/main/openIpc.ts` or `EntryNote.test.tsx`. */
+const FILE_NAME = /[\w./-]+\.[a-z]{1,5}\b/gi;
+
+/**
+ * The changed files a finding names besides its own, most often in its
+ * rationale: "main.ts feeds `scannedRepos`", "the check in openIpc.ts". A
+ * name matches a changed file by its path, or by its last parts.
+ */
+export function relatedFiles(f: Pick<MergedFinding, "file" | "title" | "rationale" | "suggestion">, files: string[]): string[] {
+  const text = [f.title, f.rationale, f.suggestion ?? ""].join("\n");
+  const out: string[] = [];
+  for (const name of new Set(text.match(FILE_NAME) ?? [])) {
+    const hit = files.find((x) => x === name || x.endsWith(`/${name.replace(/^\.?\//, "")}`));
+    if (hit && hit !== f.file && !out.includes(hit)) out.push(hit);
+    if (out.length >= MAX_RELATED) break;
+  }
+  return out;
+}
+
+/** Each related file as it is now, or its diff when there is no checkout. */
+function relatedText(workdir: string | undefined, diff: string, files: string[]): string {
+  if (!files.length) return "(none)";
+  return files
+    .map((file) => {
+      const now = workdir ? fileText(workdir, file) : "";
+      const body = now && !now.startsWith("(not") ? now : fileDiff(diff, file, RELATED_LIMIT);
+      return `### ${file}\n${body.length > RELATED_LIMIT ? `${body.slice(0, RELATED_LIMIT)}\n… (cut at ${RELATED_LIMIT} characters)` : body}`;
+    })
+    .join("\n\n");
 }

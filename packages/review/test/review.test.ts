@@ -438,8 +438,121 @@ test("a later round reviews only what changed, plus whoever raised the last roun
   const withComment = { diff: "+++ b/src/a.ts\n+// note", files: ["src/a.ts"] };
   assert.deepEqual(run({ ...withComment, delta: testOnly }), ["correctness", "tests"], "the tests reviewer, and correctness to check its round-2 finding");
   assert.deepEqual(run({ ...withComment, delta: commentOnly }), ["correctness", "docs"]);
-  assert.deepEqual(run({ ...withComment, delta: code }), ["correctness", "security", "tests", "docs"], "code gets everyone that applies");
+  assert.deepEqual(run({ ...withComment, delta: code }), ["correctness", "security", "tests"], "code gets correctness, security and tests");
   assert.deepEqual(run({ ...withComment, delta: testOnly }, "all"), ["correctness", "security", "tests", "docs"]);
   assert.deepEqual(run({ ...withComment, delta: undefined }), ["correctness", "security", "tests", "docs"], "unknown change: everyone");
   assert.deepEqual(activeReviewers(ids, { ...base, ...withComment, prior: [], delta: testOnly } as any, "changed").map((r) => r.id), ["correctness", "security", "tests", "docs"], "a first round is never scoped");
+});
+
+test("a later code round adds architecture for a new file or import, docs for a new comment, and spec only for its own finding", () => {
+  const base = { diff: "+++ b/src/a.ts\n+// note", files: ["src/a.ts"], skipped: [], standards: [], adrs: [], allAdrs: [], conventions: ["TypeScript"] };
+  const ids = ["spec", "correctness", "security", "tests", "architecture", "docs"];
+  const task = { id: "T-1", title: "t", requirementIds: [], adrRefs: [], dependsOn: [], acceptanceCriteria: ["works"], risk: "low" as const };
+  const prior = (reviewer: string) => [{ round: 1, reviewer, severity: "major" as const, title: "a", rationale: "", status: "sent" as const }];
+  const run = (delta: string, who = "correctness") => activeReviewers(ids, { ...base, task, prior: prior(who), delta } as any, "changed").map((r) => r.id);
+  const file = (name: string, ...lines: string[]) => `diff --git a/${name} b/${name}\n--- a/${name}\n+++ b/${name}\n@@ -1 +1 @@\n${lines.join("\n")}\n`;
+  assert.deepEqual(run(file("src/a.ts", "+const a = 2;")), ["correctness", "security", "tests"]);
+  assert.deepEqual(run(file("src/a.ts", "+import { b } from './b';", "+const a = b;")), ["correctness", "security", "tests", "architecture"]);
+  assert.deepEqual(run(`diff --git a/src/b.ts b/src/b.ts\nnew file mode 100644\n+++ b/src/b.ts\n@@ -0,0 +1 @@\n+export const b = 1;\n`), ["correctness", "security", "tests", "architecture"]);
+  assert.deepEqual(run(file("src/a.ts", "+// why a is 2", "+const a = 2;")), ["correctness", "security", "tests", "docs"]);
+  assert.deepEqual(run(file("src/a.ts", "+const a = 2;"), "spec"), ["spec", "correctness", "security", "tests"], "spec checks its own finding");
+});
+
+test("roundDiff shows a later round only the files it changed, and names the rest", async () => {
+  const { roundDiff } = await import("../src/reviewers");
+  const part = (name: string, line: string) => `diff --git a/${name} b/${name}\n+++ b/${name}\n${line}\n`;
+  const diff = `Generated files this change also adds or edits, left out to save space: pnpm-lock.yaml\n\n${part("src/a.ts", "+a")}${part("src/b.ts", "+b")}`;
+  const out = roundDiff(diff, part("src/b.ts", "+b2"));
+  assert.match(out, /^Generated files/, "the note about generated files stays");
+  assert.match(out, /left alone, not shown: src\/a\.ts/);
+  assert.doesNotMatch(out, /\+a\n/);
+  assert.match(out, /\+b\n/, "the changed file shows its whole change, not only the round's");
+  assert.equal(roundDiff(diff, undefined), diff);
+  assert.equal(roundDiff(diff, part("src/a.ts", "+x") + part("src/b.ts", "+y")), diff, "every file changed: the whole diff");
+});
+
+test("loadContext narrows a scoped later round's diff and keeps the whole one for the verifier", async () => {
+  const { loadContext } = await import("../src/nodes");
+  const part = (name: string, line: string) => `diff --git a/${name} b/${name}\n+++ b/${name}\n${line}\n`;
+  const diff = part("src/a.ts", "+a") + part("src/b.ts", "+b");
+  const prior = [{ round: 1, reviewer: "correctness", severity: "major" as const, title: "x", rationale: "", status: "sent" as const }];
+  const deps = { config: { repoDir: "/nowhere", artifactsDir: "/nowhere", conventions: [], standards: [], review: { laterRounds: "changed", ignore: [] } } } as any;
+  const out = await loadContext(deps)({ input: { diff, label: "t", prior, delta: part("src/b.ts", "+b") }, rawFindings: [], log: [] } as any);
+  assert.doesNotMatch(out.context!.diff, /\+a\n/);
+  assert.equal(out.context!.fullDiff, diff);
+  assert.deepEqual(out.context!.files, ["src/a.ts", "src/b.ts"], "reviewers still see every changed file's name");
+  assert.match(out.log![0]!.note!, /reviewers read the .* this round touched/);
+});
+
+test("the docs reviewer's later-round rule reports only wrong comments, not their wording", async () => {
+  const { laterRound, REVIEWERS } = await import("../src/reviewers");
+  const prior = [{ round: 1, reviewer: "docs", severity: "minor" as const, title: "Reword", rationale: "", status: "sent" as const }];
+  const ctx = { diff: "", files: [], skipped: [], standards: [], adrs: [], allAdrs: [], conventions: [], prior, delta: "+// x" } as any;
+  assert.match(laterRound(ctx, "RULES:\n- shared", REVIEWERS.docs!.laterRoundRule), /- shared\n- Report a comment only when it is wrong/);
+  assert.equal(laterRound({ ...ctx, prior: [] }, "RULES", REVIEWERS.docs!.laterRoundRule), "");
+});
+
+test("verifier: a finding resting on code it wasn't shown goes on unchecked, not invalid", async () => {
+  const { parseVerification } = await import("../src/nodes");
+  const v = parseVerification(JSON.stringify({ verdict: "unseen", evidence: "needs src/main/openIpc.ts" }));
+  assert.equal(v.checked, false);
+  assert.equal(v.verdict, "valid");
+  assert.match(v.evidence, /couldn't see the code it rests on \(needs src\/main\/openIpc\.ts\)/);
+});
+
+test("relatedFiles finds the other changed files a finding names, by path or by name", async () => {
+  const { relatedFiles } = await import("../src/nodes");
+  const files = ["src/main/main.ts", "src/main/openIpc.ts", "src/renderer/components/EntryNote.test.tsx", "src/shared/types.ts"];
+  const finding = {
+    file: "src/shared/types.ts",
+    title: "Document every case that returns FAILED",
+    rationale: "`notesHandlers.ts` isn't changed, but openIpc.ts returns FAILED and main.ts wires it; see src/renderer/components/EntryNote.test.tsx and types.ts.",
+  };
+  assert.deepEqual(relatedFiles(finding, files), ["src/main/openIpc.ts", "src/main/main.ts", "src/renderer/components/EntryNote.test.tsx"], "the cited file and unchanged files stay out");
+});
+
+test("the verifier sees every changed file and the other changed files a finding names", async () => {
+  const { MockModelClient } = await import("@flows/core");
+  const { verify } = await import("../src/nodes");
+  const { mkdtempSync, writeFileSync, mkdirSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "flows-verify-"));
+  try {
+    mkdirSync(join(dir, "src"));
+    writeFileSync(join(dir, "src/main.ts"), "scanIndexes.observe(event);\n");
+    writeFileSync(join(dir, "src/a.ts"), "export const a = 1;\n");
+    const prompts: string[] = [];
+    const model = new MockModelClient().register((req) => {
+      if (req.tag !== "review.verify") return undefined;
+      prompts.push(req.user);
+      return JSON.stringify({ verdict: "valid", evidence: "x", anchor: "ordinary" });
+    });
+    const deps = { config: { models: { default: "m" }, review: {} }, model } as any;
+    const merged = [{ ...f({ file: "src/a.ts", title: "Test the wiring", rationale: "main.ts feeds the index, and no test covers it." }), alsoRaisedBy: [] }];
+    const context = { diff: "partial", fullDiff: "whole", files: ["src/a.ts", "src/main.ts"], skipped: [], standards: [], adrs: [], allAdrs: [], prior: [], conventions: [] };
+    await verify(deps)({ input: { diff: "", label: "t", workdir: dir }, context, merged, rawFindings: [], log: [] } as any);
+    assert.match(prompts[0]!, /EVERY FILE THIS DIFF CHANGES:\n- src\/a\.ts\n- src\/main\.ts/);
+    assert.match(prompts[0]!, /### src\/main\.ts\nscanIndexes\.observe\(event\);/);
+    assert.match(prompts[0]!, /whole/, "the verifier reads the whole diff, not a later round's part");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("dedupe merges two titles for one problem that differ only in word forms and filler", () => {
+  const merged = dedupeFindings([
+    f({ reviewer: "spec", file: "src/renderer/hooks/useListPrefs.ts", line: 21, severity: "minor", title: "Merge saved prefs into fields the user hasn't changed when an early change happens" }),
+    f({ reviewer: "correctness", file: "src/renderer/hooks/useListPrefs.ts", line: 21, severity: "minor", title: "Merge saved list prefs with early user changes instead of dropping them" }),
+  ]);
+  assert.equal(merged.length, 1);
+  assert.deepEqual(merged[0]!.alsoRaisedBy, ["correctness"]);
+});
+
+test("the report shows how sure the judge is of each severity, and marks unverified findings", async () => {
+  const { certaintyCell } = await import("../src/nodes");
+  const checked = { verdict: "valid" as const, evidence: "x", checked: true };
+  assert.equal(certaintyCell(t({ confidence: 1, severityCertainty: 0.62, verification: checked })), "0.62");
+  assert.equal(certaintyCell(t({ confidence: 0.7, severityCertainty: 0.9, verification: { ...checked, checked: false } })), "0.90, unverified (real 0.70)");
+  assert.equal(certaintyCell(t({ confidence: 1 })), "—");
 });

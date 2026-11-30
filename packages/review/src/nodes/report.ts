@@ -5,7 +5,7 @@ import { rank } from "./shared";
 
 /**
  * Deterministic. The one-screen Markdown digest for you: the verdict, a table
- * of kept findings, conflicts for you to decide, findings verification
+ * of kept findings with how sure the judge is of each severity, conflicts for you to decide, findings verification
  * dropped, and which node did what at what cost. The graph names this node
  * `writeReport`, because `report` is also a state key.
  *
@@ -19,7 +19,7 @@ export const report = async (state: ReviewState): Promise<ReviewUpdate> => {
 
   const rows = kept.map(
     (f) =>
-      `| ${f.judgedSeverity}${f.category ? ` (${f.category})` : ""} | ${f.title} | ${f.file ? `${f.file}${f.line ? `:${f.line}` : ""}` : "—"} | ${[f.reviewer, ...(f.alsoRaisedBy ?? [])].join(", ")} | ${f.confidence.toFixed(2)} |`,
+      `| ${f.judgedSeverity}${f.category ? ` (${f.category})` : ""} | ${f.title} | ${f.file ? `${f.file}${f.line ? `:${f.line}` : ""}` : "—"} | ${[f.reviewer, ...(f.alsoRaisedBy ?? [])].join(", ")} | ${certaintyCell(f)} |`,
   );
 
   const conflicts = findings.filter(isConflict);
@@ -32,7 +32,14 @@ export const report = async (state: ReviewState): Promise<ReviewUpdate> => {
     `**Verdict:** ${icon} ${state.verdict} — ${state.verdictReason}`,
     "",
     kept.length
-      ? ["| Severity | Finding | Where | Raised by | Confidence |", "|---|---|---|---|---|", ...rows].join("\n")
+      ? [
+          "| Severity | Finding | Where | Raised by | Sure of severity |",
+          "|---|---|---|---|---|",
+          ...rows,
+          "",
+          "<sub>Sure of severity: how sure the judge is of the severity the finding's kind sets. Below 0.5, the finding also goes in triage-gaps.md. " +
+            "Unverified: the verifier couldn't check it, so the judge's chance that it is real decided whether it stayed.</sub>",
+        ].join("\n")
       : "_No findings worth your time._",
     "",
     dropped - conflicts.length - invalid.length > 0
@@ -69,3 +76,14 @@ export const report = async (state: ReviewState): Promise<ReviewUpdate> => {
 
   return { report: md };
 };
+
+/**
+ * The report's certainty cell. Every finding the verifier upheld has
+ * confidence 1, so that column said nothing; how sure the judge is of the
+ * severity does vary. A finding nobody verified also shows the judge's
+ * chance that it is real.
+ */
+export function certaintyCell(f: TriagedFinding): string {
+  const sure = f.severityCertainty === undefined ? "—" : f.severityCertainty.toFixed(2);
+  return f.verification && !f.verification.checked ? `${sure}, unverified (real ${f.confidence.toFixed(2)})` : sure;
+}

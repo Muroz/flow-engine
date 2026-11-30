@@ -1,12 +1,13 @@
 import { changedFiles, filterDiff, loadAdrs, loadStandards, logEntry, reviewIgnore, type FlowDeps } from "@flows/core";
-import { REVIEWERS, roundScope } from "../reviewers";
+import { REVIEWERS, roundDiff, roundScope } from "../reviewers";
 import type { ReviewContext, ReviewState, ReviewUpdate } from "../state";
 
 /**
  * Deterministic. Gathers what every reviewer needs: the diff with generated
  * files left out, the task, the ADRs it cites and all the others, the
  * standards and conventions, findings from earlier rounds and what changed
- * since the last one, with generated files left out of both diffs.
+ * since the last one, with generated files left out of both diffs. In a
+ * scoped later round, reviewers read only the files the round changed.
  *
  * Reads `input`. Writes `context`.
  */
@@ -25,8 +26,10 @@ export const loadContext =
     const allAdrs = loadAdrs(deps.config);
     const files = changedFiles(diff);
     const standards = loadStandards(deps.config);
-    const context: ReviewContext = { diff, files, skipped, task, adrs, allAdrs, conventions: deps.config.conventions, standards, prior, delta };
-    const scope = deps.config.review.laterRounds === "changed" ? roundScope(context) : undefined;
+    const whole: ReviewContext = { diff, files, skipped, task, adrs, allAdrs, conventions: deps.config.conventions, standards, prior, delta };
+    const scope = deps.config.review.laterRounds === "changed" ? roundScope(whole) : undefined;
+    const shown = scope ? roundDiff(diff, delta) : diff;
+    const context: ReviewContext = shown === diff ? whole : { ...whole, diff: shown, fullDiff: diff };
     const skippedReviewers = scope ? Object.keys(REVIEWERS).filter((id) => !scope.reviewers.has(id)) : [];
     return {
       context,
@@ -34,6 +37,7 @@ export const loadContext =
         logEntry("review.loadContext", {
           note:
             `${files.length} files, ${adrs.length} ADRs, ${standards.length} standards, ${Math.round(diff.length / 1000)}k characters` +
+            (shown !== diff ? ` (reviewers read the ${Math.round(shown.length / 1000)}k this round touched)` : "") +
             (skippedReviewers.length ? `; this round changed ${scope!.kinds.join(", ") || "nothing"}, so ${skippedReviewers.join(", ")} sat out` : ""),
           details: skipped.length ? [`not reviewed (generated): ${skipped.join(", ")}`] : undefined,
         }),

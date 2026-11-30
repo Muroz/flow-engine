@@ -28,10 +28,10 @@ START → loadContext ─┬─► reviewer(spec)         ─┐
 
 | Node | Kind | What it does |
 |---|---|---|
-| `loadContext` | Deterministic | Reads the diff, the changed files, the task, the ADRs and the conventions. |
+| `loadContext` | Deterministic | Reads the diff, the changed files, the task, the ADRs and the conventions. In a scoped later round, it narrows the diff reviewers read to the files the round changed. |
 | `reviewer` | Generative | One specialist. `Send` runs it once per active specialist, in parallel. |
-| `aggregate` | Deterministic | Merges findings that point at the same file, within three lines, with overlapping titles. The survivor keeps the higher severity and records who else raised it. |
-| `verify` | Generative | Checks each merged finding, in parallel, before anyone acts on it. It reads what a reviewer doesn't see: the whole file, every ADR and standard, and the findings of earlier rounds. It judges the problem a finding names, not the fix it suggests, and calls each finding `valid`, `invalid` or `conflict`. It may cap the severity. When the problem is real but the reviewer's fix would break a rule, it calls the finding `valid` and gives a fix that keeps to the rules, which replaces the reviewer's suggestion and goes to the agent with the note. A `conflict` is a finding where every fix would break a rule or undo an earlier round. A `valid` call that quotes no line or rule counts as `invalid`. When the call fails or the reply has no verdict, the finding goes on unchecked. |
+| `aggregate` | Deterministic | Merges findings that point at the same file, within three lines, with overlapping titles. Titles count as overlapping when at least 0.3 of their word stems match, with filler words such as "into" and "instead" left out, so "change" and "changes" count as one word. The survivor keeps the higher severity and records who else raised it. |
+| `verify` | Generative | Checks each merged finding, in parallel, before anyone acts on it. It reads what a reviewer doesn't see: the whole file, the list of every changed file, up to three other changed files the finding names, every ADR and standard, and the findings of earlier rounds. It judges the problem a finding names, not the fix it suggests, and calls each finding `valid`, `invalid`, `conflict` or `unseen`. `unseen` means the finding rests on code the verifier wasn't shown; that finding goes on unchecked rather than dropped. It may cap the severity. When the problem is real but the reviewer's fix would break a rule, it calls the finding `valid` and gives a fix that keeps to the rules, which replaces the reviewer's suggestion and goes to the agent with the note. A `conflict` is a finding where every fix would break a rule or undo an earlier round. A `valid` call that quotes no line or rule counts as `invalid`. When the call fails or the reply has no verdict, the finding goes on unchecked. |
 | `triage` | Judge | Names the kind of problem each finding describes, and the project's triage table sets the severity from that. See [Severity](#severity). The judge sees the finding's title, rationale and place, the task and the diff lines within five of the finding's line, but not the reviewer's severity or the verifier's evidence. For a finding the verifier couldn't check, it also asks whether the finding is real, and agreement between reviewers raises that confidence by 0.1 per extra reviewer. Findings the verifier ruled out skip the judge. See [Which findings are kept](#which-findings-are-kept). |
 | `decide` | Deterministic | Turns the triaged findings into a verdict, in plain code. |
 | `writeReport` | Deterministic | Writes the Markdown report, including a provenance section with every node's model and cost. |
@@ -74,7 +74,18 @@ Each specialist sees only its own view of the context. That keeps prompts short 
 | `architecture` | The task's ADRs by clause, conventions, diff | The project has ADRs, conventions or standards listed for it. |
 | `docs` | Writing rules for developers, doc files, and the code hunks that add comments | The diff changes a Markdown or text file, or adds a comment line. |
 
-In a later round of a delivery task, `review.laterRounds: changed` (the default) runs only the specialists the round needs. `roundScope` in `src/reviewers.ts` sorts the changes since the last round into code, tests, comment-only edits, docs and ADRs. A change to code runs every specialist. Otherwise only the matching ones run: `tests` for tests, `docs` for comments and docs, `architecture` and `docs` for an ADR. Each specialist with a finding from the last round also runs, so it can check the fix. The `loadContext` line in the report names the ones that sat out.
+In a later round of a delivery task, `review.laterRounds: changed` (the default) runs only the specialists the round needs. `roundScope` in `src/reviewers.ts` sorts the changes since the last round into code, tests, comment-only edits, docs and ADRs, and picks specialists by kind:
+
+| The round changed | Specialists |
+|---|---|
+| Code | `correctness`, `security` and `tests`, plus `architecture` when the round adds a file or changes an import, and `docs` when it adds a comment |
+| Tests | `tests` |
+| Comments or docs | `docs` |
+| An ADR | `architecture` and `docs` |
+
+Each specialist with a finding from the last round also runs, so it can check the fix. `spec` runs only that way, since a fix round rarely changes which criteria the work meets. The `loadContext` line in the report names the ones that sat out.
+
+The specialists that run read only the files the round changed, each with its whole change from the task, under a line that names the files they don't see. `roundDiff` in `src/reviewers.ts` builds that diff. The verifier still reads the whole diff. In a later round, `docs` reports a comment only when the comment is wrong, not when its wording could be better, so a comment an earlier round reworded doesn't draw a fresh finding every round.
 
 To add a specialist:
 
@@ -109,10 +120,11 @@ Reviewers rate their own findings on the scale in `prompts/review/_output.md`. T
 | `brokenRule`: a broken ADR or project standard | major |
 | `missingTests`: behaviour the change adds or alters has no tests | major |
 | `beyondTask`: hardening or work beyond the task, the ADRs and the standards, such as something a later task builds, or an unusual way around a rule | minor |
-| `docs`: documentation or code comments | minor |
+| `docs`: a doc or comment that misleads: it says something the code doesn't do, gives wrong steps or leaves out a term or step a reader needs | minor |
+| `wording`: the wording of a doc or comment that is already correct, such as voice, sentence length or word choice | nit |
 | `taste`: style or taste | nit |
 
-The judge is told to name only the problem the finding itself describes and to ignore worse problems in the code it sees, because other findings cover them. The report shows each finding's kind next to its severity. Two caps then apply: the verifier's `maxSeverity`, and `SEVERITY_CAP`, which holds docs findings at minor whatever the judge says.
+The judge is told to name only the problem the finding itself describes and to ignore worse problems in the code it sees, because other findings cover them. The report shows each finding's kind next to its severity, and how sure the judge is of that severity (see `severityCertainty` under [When no kind fits](#when-no-kind-fits)). A finding the verifier couldn't check also shows the judge's chance that it is real. `wording` findings are nits, so the default `review.dropSeverities` keeps them from the agent. Two caps then apply: the verifier's `maxSeverity`, and `SEVERITY_CAP`, which holds docs findings at minor whatever the judge says.
 
 ### When no kind fits
 

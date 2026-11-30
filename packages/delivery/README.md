@@ -82,7 +82,7 @@ A round is one pass through `implement`, `runChecks` and `runReview`. While a ro
 - **checks:** one line per command, such as `✓ pnpm lint (4.1s)`, `✗ pnpm test (3.2s)` or `· pnpm build (not run)`.
 - **review:** each specialist's result and cost, then the findings it kept.
 
-`delivery.maxAttempts`, 3 by default, limits the rounds before the flow asks you. A `retry` or `fix` grants `delivery.retryAttempts` more, 1 by default.
+`delivery.maxAttempts`, 3 by default, limits the rounds before the flow asks you. A `retry` or `fix` grants `delivery.retryAttempts` more, 1 by default, by raising the limit. The count keeps going, so after a `fix` at attempt 3 with `retryAttempts: 2`, the next line reads `attempt 4/5`.
 
 ## Checks
 
@@ -140,7 +140,7 @@ The full review report for the last round is linked from the gate. Options:
 
 ## Fixing comments before you merge
 
-When the review passes with minor comments, or you accept work with open findings, the merge gate numbers them. `fix` sends them back for `delivery.retryAttempts` more attempts, then the work goes through checks, review and the walkthrough again before you see the merge gate.
+When the review passes with minor comments, or you accept work with open findings, the merge gate numbers them. `fix` sends them back for `delivery.retryAttempts` more attempts, then the work goes through checks, review and the walkthrough again before you see the merge gate. When the fix changed nothing but code comments, the flow keeps the walkthrough it already wrote.
 
 Your notes pick what goes back:
 
@@ -173,6 +173,8 @@ Before the merge gate, `explainWork` explains the work for someone who hasn't re
 5. **Worth knowing:** shortcuts, limits, unfixed review findings and follow-up work.
 
 The merge gate shows the "In short" and "How it works" sections, with each diagram replaced by a pointer to the full text in `walkthrough.md`.
+
+After a later round, `explainWork` compares the worktree with the one the last walkthrough explained. When nothing but code comments changed, it keeps that walkthrough and logs `kept the last walkthrough`, since comments don't change what the code does.
 
 Walkthroughs help you follow the work. They are not project documentation, so they stay under `runs/` and never go into the project repo.
 
