@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import YAML from "yaml";
 import { DEFAULT_CATEGORIES, parseCategories, type CategoryTable } from "./categories";
-import type { Severity } from "./types";
+import type { Risk, Severity } from "./types";
 
 /**
  * Per-project configuration, read from `.flows.yaml`.
@@ -88,8 +88,11 @@ export type ProjectConfig = {
      * at the first failure, which the merge note reports; the merge stands.
      */
     afterMerge: string[];
-    /** Model spend in US dollars after which a run stops and asks you. 0 turns the limit off. */
-    maxCostUsd: number;
+    /**
+     * Model spend in US dollars after which a run stops and asks you: one
+     * limit, or one per plan risk. 0 turns the limit off. See `costLimit`.
+     */
+    maxCostUsd: number | Partial<Record<Risk, number>>;
     /** Extra attempts a "retry" at the escalate gate or a "fix" at the merge gate grants. */
     retryAttempts: number;
   };
@@ -147,7 +150,7 @@ const DEFAULTS: Omit<ProjectConfig, "project" | "repoDir" | "artifactsDir"> = {
     autoApproveRisk: "low",
     checks: [],
     agent: "diff-file",
-    maxCostUsd: 10,
+    maxCostUsd: { low: 10, medium: 15, high: 25 },
     retryAttempts: 1,
     copyToWorktree: [],
     afterMerge: [],
@@ -224,6 +227,19 @@ export function modelFor(config: ProjectConfig, role: ModelRole): string {
   // The verifier does a judge's job with a longer answer, so it runs on the judge's model unless you name one.
   if (role === "verifier") return config.models.verifier ?? config.models.judge ?? config.models.default;
   return config.models[role] ?? config.models.default;
+}
+
+/**
+ * The cost limit for a run whose plan has this risk. A high-risk agent's
+ * first attempt alone costs about $7 to $8 at list price, so in the
+ * repo-dashboard runs for T-025 and T-026 a single $10 limit stopped both
+ * tasks after one round, at $12.18 and $11.59, and you answered "retry"
+ * each time. A risk the setting leaves out takes the default for that risk.
+ */
+export function costLimit(config: ProjectConfig, risk: Risk): number {
+  const limit = config.delivery.maxCostUsd;
+  if (typeof limit === "number") return limit;
+  return limit[risk] ?? (DEFAULTS.delivery.maxCostUsd as Record<Risk, number>)[risk];
 }
 
 /** The model one review specialist runs on: its own from `models.reviewers`, or `models.reviewer`. */

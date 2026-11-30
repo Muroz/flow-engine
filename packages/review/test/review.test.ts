@@ -678,3 +678,37 @@ test("the report says why a finding went unchecked, and what anchors a verified 
   assert.equal(verificationLine(t({ verification: { verdict: "valid", evidence: "line 4", checked: true } })), "\n\n_Verified, no anchor given: line 4_");
   assert.equal(verificationLine(t({})), "");
 });
+
+test("askedFiles takes the changed files an unseen answer names, other than the cited file", async () => {
+  const { askedFiles } = await import("../src/nodes");
+  const files = ["src/App.tsx", "src/main/ipc/fastForward.ts", "src/main/scan/orchestrator.ts"];
+  const unseen = {
+    verdict: "valid" as const,
+    evidence: "Not verified: the verifier couldn't see the code it rests on (App.tsx dispatches both; it depends on src/main/ipc/fastForward.ts and orchestrator.ts, and lib/other.ts)",
+    checked: false,
+  };
+  assert.deepEqual(askedFiles(unseen, "src/App.tsx", files), ["src/main/ipc/fastForward.ts", "src/main/scan/orchestrator.ts"]);
+  assert.deepEqual(askedFiles({ ...unseen, evidence: "Not verified: the verifier gave no verdict" }, undefined, files), [], "only an unseen answer asks");
+  assert.deepEqual(askedFiles({ verdict: "valid", evidence: "src/main/ipc/fastForward.ts:3", checked: true }, undefined, files), []);
+});
+
+test("verify takes a second look at an unseen finding with the files the verifier asked for", async () => {
+  const { MockModelClient } = await import("@flows/core");
+  const { verify } = await import("../src/nodes");
+  const prompts: string[] = [];
+  const model = new MockModelClient().register((req) => {
+    prompts.push(req.user);
+    return prompts.length === 1
+      ? JSON.stringify({ verdicts: [{ id: 1, verdict: "unseen", evidence: "Whether a stale scan lands depends on src/b.ts, not shown." }] })
+      : JSON.stringify({ verdicts: [{ id: 1, verdict: "invalid", evidence: "src/b.ts:4 drops scans that started before the update." }] });
+  });
+  const finding = { reviewer: "correctness", severity: "major", title: "Stale scan overwrites the update", rationale: "r", file: "src/a.ts", alsoRaisedBy: [] };
+  const diff = "diff --git a/src/b.ts b/src/b.ts\n+++ b/src/b.ts\n+export const guard = true;\n";
+  const context = { diff, files: ["src/a.ts", "src/b.ts"], skipped: [], standards: [], adrs: [], allAdrs: [], newAdrs: [], prior: [], conventions: [] };
+  const out = await verify({ config: { models: { default: "m" }, conventions: [] }, model } as any)({ input: { diff, label: "t" }, merged: [finding], context } as any);
+  assert.equal(prompts.length, 2);
+  assert.ok(!prompts[0]!.includes("### src/b.ts"), "the first call didn't show src/b.ts");
+  assert.ok(prompts[1]!.includes("### src/b.ts"), "the second call shows it");
+  assert.equal(out.verified![0]!.verification.verdict, "invalid");
+  assert.match(out.log![0]!.note!, /^2 calls \(1 a second look/);
+});

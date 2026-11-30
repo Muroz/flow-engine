@@ -86,6 +86,18 @@ test("spend over the cost limit stops the loop, counting from the last retry", (
   assert.equal(afterReview(deps)(s({ review: r, log: spent(5.2), budgetFrom: 4 })), "implement");
 });
 
+test("the cost limit can depend on the plan's risk", () => {
+  const spent = [{ node: "delivery.implement", at: "", costUsd: 12 }];
+  const r = { verdict: "fix" as const, reason: "", findings: [], report: "" };
+  const byRisk = { ...deps, config: { ...deps.config, delivery: { ...deps.config.delivery, maxCostUsd: { low: 10, high: 25 } } } } as typeof deps;
+  const plan = (risk: "low" | "medium" | "high") => ({ summary: "", steps: [], risk });
+  assert.equal(afterReview(byRisk)(s({ review: r, log: spent, plan: plan("low") })), "escalate");
+  assert.equal(afterReview(byRisk)(s({ review: r, log: spent, plan: plan("high") })), "implement");
+  assert.equal(afterReview(byRisk)(s({ review: r, log: spent, plan: plan("medium") })), "implement", "a risk left out takes its default, $15");
+  const off = { ...deps, config: { ...deps.config, delivery: { ...deps.config.delivery, maxCostUsd: 0 } } } as typeof deps;
+  assert.equal(afterReview(off)(s({ review: r, log: spent })), "implement", "0 turns the limit off");
+});
+
 test("plan gate: revise writes a new plan, reject ends", () => {
   assert.equal(afterPlanGate(s({ planFeedback: "smaller steps" })), "makePlan");
   assert.equal(afterPlanGate(s({ outcome: "rejected" })), END);

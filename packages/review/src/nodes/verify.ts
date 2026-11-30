@@ -12,6 +12,9 @@ const FILE_LIMIT = 30_000;
 const RELATED_LIMIT = 12_000;
 const MAX_RELATED = 3;
 
+/** Most files a second look at an unseen finding adds: the ones the verifier asked for. */
+const MAX_ASKED = 4;
+
 /** Most findings one verifier call checks. A file with more gets more calls. */
 const MAX_BATCH = 5;
 
@@ -65,9 +68,9 @@ export const verify =
     const model = modelFor(deps.config, "verifier");
 
     let cost = 0;
-    const checkGroup = async (group: MergedFinding[]): Promise<VerifiedFinding[]> => {
+    const checkGroup = async (group: MergedFinding[], asked: string[] = []): Promise<VerifiedFinding[]> => {
       const file = group[0]!.file;
-      const related = [...new Set(group.flatMap((f) => relatedFiles(f, ctx.files)))].slice(0, MAX_RELATED);
+      const related = [...new Set([...asked, ...group.flatMap((f) => relatedFiles(f, ctx.files)).slice(0, MAX_RELATED)])];
       const user = render(template, {
         ...shared,
         findings: group.map((f, i) => `### Finding ${i + 1}, from the ${f.reviewer} reviewer, rated ${f.severity}\n${findingText(f)}`).join("\n\n"),
@@ -93,8 +96,18 @@ export const verify =
     };
     const groups = batchByFile(merged);
     const checked = new Map<MergedFinding, VerifiedFinding>();
-    const results = await Promise.all(groups.map(checkGroup));
+    const results = await Promise.all(groups.map((g) => checkGroup(g)));
     groups.forEach((group, g) => group.forEach((f, i) => checked.set(f, results[g]![i]!)));
+    // A second look for each finding the verifier couldn't see the code
+    // for, with the changed files its answer names.
+    const second = merged.flatMap((f) => {
+      // A file it was already shown won't change its answer.
+      const shown = relatedFiles(f, ctx.files);
+      const asked = askedFiles(checked.get(f)!.verification, f.file, ctx.files).filter((x) => !shown.includes(x));
+      return asked.length ? [{ f, asked }] : [];
+    });
+    const again = await Promise.all(second.map(({ f, asked }) => checkGroup([f], asked)));
+    second.forEach(({ f }, i) => checked.set(f, again[i]![0]!));
     // Back in the order aggregate gave them.
     const verified: VerifiedFinding[] = merged.map((f) => checked.get(f)!);
 
@@ -107,7 +120,7 @@ export const verify =
         logEntry("review.verify", {
           model,
           costUsd: cost,
-          note: `${groups.length} call${groups.length === 1 ? "" : "s"}: ${count("valid")} valid, ${count("invalid")} invalid, ${count("conflict")} conflict${unchecked ? `, ${unchecked} unchecked` : ""}`,
+          note: `${groups.length + second.length} call${groups.length + second.length === 1 ? "" : "s"}${second.length ? ` (${second.length} a second look with the files the verifier asked for)` : ""}: ${count("valid")} valid, ${count("invalid")} invalid, ${count("conflict")} conflict${unchecked ? `, ${unchecked} unchecked` : ""}`,
         }),
       ],
     };
@@ -123,6 +136,21 @@ const VERDICTS = ["valid", "invalid", "conflict"] as const;
  * unchecked, so triage asks whether it is real and applies `minConfidence`.
  */
 const UNSEEN = "unseen";
+const UNSEEN_REASON = "the verifier couldn't see the code it rests on";
+
+/**
+ * The changed files an "unseen" answer asks for, other than the cited file.
+ * The verifier sees the cited file and at most three others, and its answer
+ * names what it lacked. In the repo-dashboard runs for T-025 to T-028, every
+ * file the verifier asked for was in the diff, and one of those unchecked
+ * findings forced a round on its own. Any other answer asks for nothing.
+ */
+export function askedFiles(v: Verification, cited: string | undefined, files: string[]): string[] {
+  if (v.checked || !v.evidence.includes(UNSEEN_REASON)) return [];
+  return namedFiles(v.evidence, files)
+    .filter((x) => x !== cited)
+    .slice(0, MAX_ASKED);
+}
 
 /**
  * The verifier's reply. A "valid" that quotes nothing counts as invalid; an
@@ -174,7 +202,7 @@ export function withoutNewAdrAnchor(v: Verification, newAdrs: string[]): Verific
 
 function verificationOf(r: Reply): Verification {
   const evidence = String(r.evidence ?? "").trim();
-  if (r.verdict === UNSEEN) return UNCHECKED(`the verifier couldn't see the code it rests on${evidence ? ` (${evidence})` : ""}`);
+  if (r.verdict === UNSEEN) return UNCHECKED(`${UNSEEN_REASON}${evidence ? ` (${evidence})` : ""}`);
   if (!VERDICTS.includes(r.verdict as any)) return UNCHECKED("the verifier gave no verdict");
   if (r.verdict === "valid" && !evidence) return { verdict: "invalid", evidence: "The verifier found no line or rule that shows the problem.", checked: true };
   const anchor = r.verdict === "valid" && ANCHORS.includes(r.anchor as Anchor) ? (r.anchor as Anchor) : undefined;
@@ -245,10 +273,19 @@ const FILE_NAME = /[\w./-]+\.[a-z]{1,5}\b/gi;
 export function relatedFiles(f: Pick<MergedFinding, "file" | "title" | "rationale" | "suggestion"> & { reviewer?: string }, files: string[]): string[] {
   const text = [f.title, f.rationale, f.suggestion ?? ""].join("\n");
   const out: string[] = f.reviewer === "tests" && f.file ? testsFor(f.file, files).slice(0, MAX_RELATED) : [];
+  for (const hit of namedFiles(text, files)) {
+    if (hit !== f.file && !out.includes(hit)) out.push(hit);
+    if (out.length >= MAX_RELATED) break;
+  }
+  return out;
+}
+
+/** The changed files a text names, in the order it names them. A name matches a changed file by its path, or by its last parts. */
+export function namedFiles(text: string, files: string[]): string[] {
+  const out: string[] = [];
   for (const name of new Set(text.match(FILE_NAME) ?? [])) {
     const hit = files.find((x) => x === name || x.endsWith(`/${name.replace(/^\.?\//, "")}`));
-    if (hit && hit !== f.file && !out.includes(hit)) out.push(hit);
-    if (out.length >= MAX_RELATED) break;
+    if (hit && !out.includes(hit)) out.push(hit);
   }
   return out;
 }

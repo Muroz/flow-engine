@@ -2,7 +2,7 @@ import { logEntry, totalCost, type FlowDeps, type TriagedFinding } from "@flows/
 import { rank } from "@flows/review";
 import type { DeliveryState, DeliveryUpdate } from "../state";
 import { decisionNote, findingNote, openItems } from "./review";
-import { attemptLimit, attemptsLeft, gate, overBudget, raisedLimit, spentSince } from "./shared";
+import { attemptLimit, attemptsLeft, gate, overBudget, raisedLimit, runCostLimit, spentSince } from "./shared";
 
 /** One line per review round so far, such as "round 2: fix, 2 major/blocker finding(s)". */
 export function roundHistory(s: DeliveryState): string[] {
@@ -25,14 +25,14 @@ const blocking = (f: TriagedFinding) => rank(f.judgedSeverity) >= rank("major");
 export const escalate =
   (deps: FlowDeps) =>
   async (s: DeliveryState): Promise<DeliveryUpdate> => {
-    const { maxCostUsd, retryAttempts } = deps.config.delivery;
+    const { retryAttempts } = deps.config.delivery;
     const spent = spentSince(s);
     const empty = !s.diff?.trim();
     const blocked = s.blocked?.items ?? [];
     const why = empty
       ? "The agent changed nothing. Its last message:"
       : overBudget(deps, s)
-      ? `Cost limit: $${spent.toFixed(2)} spent, limit $${maxCostUsd.toFixed(2)} (delivery.maxCostUsd).`
+      ? `Cost limit: $${spent.toFixed(2)} spent, limit $${runCostLimit(deps, s).toFixed(2)} for ${s.plan?.risk ?? s.task.risk} risk (delivery.maxCostUsd).`
       : blocked.length
       ? "The agent couldn't finish this work, because a command it needed was denied:"
       : !attemptsLeft(deps, s)

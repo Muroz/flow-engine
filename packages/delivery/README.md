@@ -9,7 +9,7 @@ The delivery flow takes one planned task from plan to merge gate. It writes a pl
 3. **Implement.** A coding agent writes the code in its own git worktree on branch `flows/<task>`, so your checkout never changes. See [Agents](#agents).
 4. **Checks.** Your own commands, such as tests, lint and a build, run against the agent's code. A failure goes back to the agent as a note, and the flow returns to step 3. See [Checks](#checks).
 5. **Review.** Once the checks pass, the [review flow](../review/README.md) reads the change. If it asks for fixes, they go back to the agent as notes, and the flow returns to step 3.
-6. **Stop rule.** After `delivery.maxAttempts` attempts, 3 by default, or `delivery.maxCostUsd` of model spend, the flow stops and asks you what to do. It also asks when the review wants a person to decide, or when the agent changed nothing. See [When the flow gets stuck](#when-the-flow-gets-stuck).
+6. **Stop rule.** After `delivery.maxAttempts` attempts, 3 by default, or the model spend `delivery.maxCostUsd` sets for the plan's risk, the flow stops and asks you what to do. It also asks when the review wants a person to decide, or when the agent changed nothing. See [When the flow gets stuck](#when-the-flow-gets-stuck).
 7. **Walkthrough.** A model writes a plain-language account of the work for someone who hasn't read the code. See [Walkthroughs](#walkthroughs).
 8. **Merge gate.** You see the walkthrough, the checks and the review, then choose `merge`, `fix` or `reject`.
 
@@ -51,7 +51,7 @@ The flow has three gates: the plan, only when it is risky; an escalation, only w
 
 ## Routing
 
-Plain code in `src/nodes/routing.ts` picks every branch. "Attempts left" means `attempts` is below `delivery.maxAttempts`. "Under budget" means the spend since the last `retry` or `fix` is below `delivery.maxCostUsd`, or the limit is 0. Each edge that isn't listed here is static.
+Plain code in `src/nodes/routing.ts` picks every branch. "Attempts left" means `attempts` is below `delivery.maxAttempts`. "Under budget" means the spend since the last `retry` or `fix` is below the limit `delivery.maxCostUsd` sets for the plan's risk, or that limit is 0. Each edge that isn't listed here is static.
 
 | After | Condition | Goes to | Function |
 |---|---|---|---|
@@ -119,7 +119,7 @@ Each review round calls up to six specialists, so the review is most of a run's 
 
 - **Generated files stay out.** Review and walkthroughs skip lockfiles, build output, source maps and snapshots. `DEFAULT_REVIEW_IGNORE` in `packages/core/src/config.ts` lists them, and `review.ignore` adds your own patterns. The review's first progress line names the files it skipped.
 - **The docs reviewer reads less.** It sees doc files in full, but only the code hunks that add a comment.
-- **A cost limit stops the loop.** When a run's model spend reaches `delivery.maxCostUsd`, $5 by default, the flow stops and asks you. A `retry` or `fix` starts the count again.
+- **A cost limit stops the loop.** When a run's model spend reaches its limit, the flow stops and asks you. `delivery.maxCostUsd` sets the limit for each plan risk: $10 for low, $15 for medium and $25 for high by default. A `retry` or `fix` starts the count again.
 
 The Claude Code agent runs on your Claude plan. Its transcript reports a list price, which the implement line shows, but the run's model cost leaves it out.
 

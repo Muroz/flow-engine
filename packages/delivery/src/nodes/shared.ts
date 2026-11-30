@@ -1,5 +1,5 @@
 /** Helpers that more than one delivery node, or the routing, uses. */
-import { totalCost, type FlowDeps, type GateDecision, type GateRequest } from "@flows/core";
+import { costLimit, totalCost, type FlowDeps, type GateDecision, type GateRequest } from "@flows/core";
 import { interrupt, type LangGraphRunnableConfig } from "@langchain/langgraph";
 import type { DeliveryState } from "../state";
 
@@ -28,9 +28,14 @@ export const raisedLimit = (deps: FlowDeps, s: DeliveryState) => s.attempts + de
 /** Model spend since the last reset: the start of the run, or your last retry or fix. */
 export const spentSince = (s: DeliveryState) => totalCost(s.log) - s.budgetFrom;
 
-/** True when `delivery.maxCostUsd` is set and the spend since the last reset has reached it. */
-export const overBudget = (deps: FlowDeps, s: DeliveryState) =>
-  deps.config.delivery.maxCostUsd > 0 && spentSince(s) >= deps.config.delivery.maxCostUsd;
+/** The cost limit for this run, from `delivery.maxCostUsd` and the plan's risk. */
+export const runCostLimit = (deps: FlowDeps, s: DeliveryState) => costLimit(deps.config, s.plan?.risk ?? s.task.risk);
+
+/** True when the run has a cost limit and the spend since the last reset has reached it. */
+export const overBudget = (deps: FlowDeps, s: DeliveryState) => {
+  const limit = runCostLimit(deps, s);
+  return limit > 0 && spentSince(s) >= limit;
+};
 
 /** Pause the graph and hand a GateRequest to whoever is driving it. */
 export function gate(req: GateRequest): GateDecision {
