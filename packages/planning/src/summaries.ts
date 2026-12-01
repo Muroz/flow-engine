@@ -114,8 +114,8 @@ const EXCLUDES = /\b(except|excluding|excludes|skip|skips|other than|outside of|
 
 /** A claim about every file, rule or import of some kind: true only if something checks all of them. */
 const OVER_CODE = /\b(no|every|each|any|all)\s+(?:[\w-]+\s+){0,2}?(rules?|files?|modules?|imports?|selectors?|stylesheets?|components?|implementations?)\b/i;
-/** Words that name what enforces a claim: a lint rule, a script or a test. */
-const ENFORCER = /\b(lint\w*|eslint|stylelint|tsc|typecheck|tests?|specs?|asserts?|scripts?|checks?|checker)\b|`(?:pnpm|npm|yarn|npx|make) /i;
+/** Words that name what enforces a claim: a lint rule, a script or a test, or what such a check reports. */
+const ENFORCER = /\b(lint\w*|eslint|stylelint|tsc|typecheck|tests?|specs?|asserts?|scripts?|checks?|checker|reports?|reported)\b|`(?:pnpm|npm|yarn|npx|make) /i;
 /**
  * A sentence about one moment rather than a standing rule: the files as they
  * stand when the task starts, or what a scenario shows after a step, such as

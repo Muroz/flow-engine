@@ -60,6 +60,9 @@ export type AmendState = {
   problems: Problem[];
   /** Contradictions `crossCheck` found between the drafts and the plan. They go to you at the gate, not back to a draft. */
   conflicts: string[];
+  /** Conflicts `crossCheck` sent back and the task draft settled by following the plan. The gate lists them. */
+  settled: string[];
+  conflictRounds: number;
   fixRounds: number;
   decision?: "approve" | "revise" | "discard";
   emitted: string[];
@@ -70,11 +73,24 @@ export type AmendUpdate = Partial<AmendState>;
 
 const gate = (req: GateRequest) => interrupt(req) as GateDecision;
 const numbered = (xs: string[]) => xs.map((x, i) => `${i + 1}. ${x}`).join("\n") || "(none)";
-const problemsText = (s: AmendState, node: Problem["node"]) => {
+/**
+ * What a draft node needs to change its last draft rather than start again:
+ * the problems a check found in it, if any, then the draft itself. Without
+ * the draft, every retry and every revise redrafted from nothing. In the
+ * second real amend, a retry for one "names no requirement" problem lost the
+ * whole docs task, and each of three revises fixed what the owner named but
+ * broke a task nobody had flagged.
+ */
+export const problemsText = (s: Pick<AmendState, "problems" | "reqs" | "adrs" | "tasks">, node: Problem["node"]) => {
   const mine = s.problems.filter((p) => p.node === node);
-  return mine.length ? `PROBLEMS IN YOUR LAST DRAFT, FIX THESE:\n${mine.map((p) => `- ${p.text}`).join("\n")}` : "";
-};
-const reqLines = (plan: CurrentPlan) => plan.requirements.map((r) => `- ${r.id}${r.supersededBy ? ` (now ${r.supersededBy})` : ""}: ${r.text}`).join("\n");
+  const last = { requirements: s.reqs, adrs: s.adrs.length ? s.adrs : undefined, tasks: s.tasks }[node];
+  const problems = mine.length ? `PROBLEMS IN YOUR LAST DRAFT, FIX THESE:\n${mine.map((p) => `- ${p.text}`).join("\n")}` : "";
+  const draft =
+    last === undefined
+      ? ""
+      : `YOUR LAST DRAFT. Start from it: keep everything that the problems above and the owner's latest notes don't name, ids included, and change only what they need. Requirements and decisions above may have changed since, so follow them where they differ.\n${JSON.stringify(last, null, 2)}`;
+  return [problems, draft].filter(Boolean).join("\n\n");
+};const reqLines = (plan: CurrentPlan) => plan.requirements.map((r) => `- ${r.id}${r.supersededBy ? ` (now ${r.supersededBy})` : ""}: ${r.text}`).join("\n");
 const draftReqs = (r?: RequirementDraft) =>
   [
     ...(r?.added ?? []).map((x) => `- New ${x.id}${x.priority === "later" ? " (later)" : ""}: ${x.text}`),
@@ -363,11 +379,16 @@ export const numberAndCheck = async (s: AmendState): Promise<AmendUpdate> => {
   };
 };
 
+/** How many times `crossCheck` sends its conflicts back to the task draft before the gate shows what's left. */
+export const MAX_CONFLICT_ROUNDS = 1;
+
 /**
  * Generative. Once the drafts pass the checks, or the fix rounds run out,
  * looks for criteria that contradict a requirement, a decision or another
- * task. A drafting model that "fixed" one would pick a side for you, so they
- * go to the gate.
+ * task. The first time, the conflicts go back to the task draft, which
+ * settles each by making the task agree with the plan: the requirements and
+ * ADRs hold what you decided, so following them picks no side for you. What
+ * is still in conflict after that goes to the gate, with what was settled.
  */
 export const crossCheck =
   (deps: FlowDeps) =>
@@ -384,13 +405,22 @@ export const crossCheck =
       others: built.tasks.filter((t) => t.status === "todo" && !changed.has(t.id)),
     });
     const conflicts = r.conflicts.map(conflictText);
+    // A run checkpointed before these fields existed has neither.
+    const rounds = s.conflictRounds ?? 0;
+    const sendBack = conflicts.length > 0 && rounds < MAX_CONFLICT_ROUNDS;
+    const log = [logEntry("amend.crossCheck", { model: r.model, costUsd: r.costUsd, note: conflicts.length ? `${conflicts.length} conflict(s)${sendBack ? ", sent back to the task draft" : ""}` : "no conflicts", details: conflicts.length ? conflicts : undefined })];
+    if (!sendBack) return { conflicts, log };
     return {
-      conflicts,
-      log: [logEntry("amend.crossCheck", { model: r.model, costUsd: r.costUsd, note: conflicts.length ? `${conflicts.length} conflict(s)` : "no conflicts", details: conflicts.length ? conflicts : undefined })],
+      conflicts: [],
+      settled: [...(s.settled ?? []), ...conflicts],
+      conflictRounds: rounds + 1,
+      fixRounds: 0,
+      problems: [...s.problems, ...conflicts.map((c) => ({ node: "tasks" as const, text: `${c} Settle it in the task: make the criterion agree with the requirement, ADR clause or other task it contradicts. Never settle it by contradicting an accepted requirement, ADR or the owner's answers.` }))],
+      log,
     };
   };
 
-/** Human gate. Shows `changes.md`; approve writes the files, revise sends your notes back to the requirements. */
+/** Human gate. Shows `changes.md`; approve writes the files, revise sends your notes to the drafts, starting with the requirements. */
 export const approveAmend =
   (detailDir: string) =>
   async (s: AmendState): Promise<AmendUpdate> => {
@@ -412,13 +442,16 @@ export const approveAmend =
               "",
             ]
           : []),
+        ...(s.settled?.length
+          ? [`${s.settled.length} conflict(s) went back to the task draft, to make the task follow the plan. Any listed above as still to settle need your choice; revise if you'd rather change the plan for the others:`, ...s.settled.map((c) => `  ↺ ${c}`), ""]
+          : []),
         ...(s.problems.length ? [`${s.problems.length} problem(s) left after ${s.fixRounds} round(s):`, ...s.problems.map((p) => `  ✗ ${p.text}`), ""] : []),
         ...x.tasks.added.map((t) => `+ ${t.id} [${t.risk}] ${t.title}  ← ${t.dependsOn.join(", ") || "—"}`),
         ...x.tasks.updated.map((t) => `~ ${t.id} ${t.title}`),
         ...x.tasks.dropped.map((t) => `- ${t.id} dropped${t.reason ? `: ${t.reason}` : ""}`),
         ...x.adrs.map((a) => `+ ${a.id} ${a.title}`),
         "",
-        "revise sends your notes back to the requirements step.",
+        "revise sends your notes to each draft, which changes only what they name.",
       ].join("\n"),
       options: ["approve", "revise", "discard"],
       detailPath,
@@ -426,7 +459,7 @@ export const approveAmend =
     const decision = d.decision as AmendState["decision"];
     return {
       decision,
-      ...(decision === "revise" ? { answers: `${s.answers}\n\nOwner's notes on the last draft:\n${d.notes ?? "(none)"}`, fixRounds: 0, problems: [], conflicts: [] } : {}),
+      ...(decision === "revise" ? { answers: `${s.answers}\n\nOwner's notes on the last draft:\n${d.notes ?? "(none)"}`, fixRounds: 0, problems: [], conflicts: [], settled: [], conflictRounds: 0 } : {}),
       log: [logEntry("amend.approve", { note: d.decision })],
     };
   };

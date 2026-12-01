@@ -25,6 +25,7 @@ import {
   type AmendState,
   type CurrentPlan,
 } from "../src";
+import { problemsText } from "../src/amend/nodes";
 
 const PRD = `# PRD
 
@@ -344,4 +345,60 @@ test("checkAmend sends back a rule over many files with no check, and a check a 
   assert.ok(texts.some((t) => /^tasks: T-004 \(Overdue label\): "No file under `src\/ui` imports `src\/db`\." is a rule over many files that names no check/.test(t)), texts.join("\n"));
   assert.ok(texts.some((t) => /^tasks: ADR-0003 clause 1 is enforced by `lint:deps`, which the repo doesn't have and no task adds/.test(t)), texts.join("\n"));
   assert.ok(!texts.some((t) => /clause 2 is enforced/.test(t)), "the repo has `lint`");
+});
+
+test("a retry gets its last draft back with the problems, so it fixes them without starting over", () => {
+  // From the second real amend: a retry for one missing requirement id came back without the whole docs task.
+  const docs = { id: "T-new-11", title: "Docs follow-ups", requirementIds: [], adrRefs: [], dependsOn: [], acceptanceCriteria: ["Fix the comment."], outOfScope: [], risk: "low" as const };
+  const s = { problems: [{ node: "tasks" as const, text: "T-new-11 names no requirement" }], reqs: undefined, adrs: [], tasks: { added: [docs], updated: [], dropped: [], feedbackMap: [{ item: 7, answeredBy: ["T-new-11"] }] } };
+  const text = problemsText(s, "tasks");
+  assert.match(text, /^PROBLEMS IN YOUR LAST DRAFT, FIX THESE:\n- T-new-11 names no requirement/);
+  assert.match(text, /YOUR LAST DRAFT\. Start from it: keep everything that the problems above/);
+  assert.match(text, /"id": "T-new-11"/);
+  assert.match(text, /"answeredBy": \[\s*"T-new-11"\s*\]/);
+  assert.equal(problemsText(s, "adrs"), "", "no problems and no draft, so nothing to say");
+  const revising = problemsText({ ...s, problems: [] }, "tasks");
+  assert.doesNotMatch(revising, /PROBLEMS/);
+  assert.match(revising, /^YOUR LAST DRAFT\. Start from it/, "a revise starts from the last draft too");
+});
+
+test("a conflict goes back to the task draft once, a revise starts from the last draft, and the gate says what went back", async () => {
+  const { config, runsDir } = fixture();
+  const model = new MockModelClient();
+  const prompts: { tag: string; user: string }[] = [];
+  let conflictCalls = 0;
+  model.register((req) => {
+    prompts.push({ tag: req.tag, user: req.user });
+    if (req.tag !== "amend.conflicts") return undefined;
+    conflictCalls++;
+    // Every check finds the same conflict, so the second one reaches the gate.
+    return JSON.stringify({ conflicts: [{ taskId: "T-004", text: "An item due today does not", conflictsWith: "R-10", why: "R-10 counts today as overdue.", settle: "Follow R-10." }] });
+  });
+  const deps = { config, model, judge: new MockJudge() } as unknown as FlowDeps;
+  registerPlanningMocks(deps);
+  const out = mkdtempSync(join(tmpdir(), "amend-out-"));
+  dirs.push(out);
+  const feedback = join(config.artifactsDir, "feedback.md");
+  writeFileSync(feedback, "- Show which items are overdue\n- Let me export the list\n");
+  const graph = buildAmendGraph(deps, { outDir: join(out, "proposed"), detailDir: out, runsDir });
+  const thread = { configurable: { thread_id: "amend-conflicts" } };
+  let state: any = await graph.invoke({ feedbackPath: feedback, includeFollowUps: false }, thread);
+  state = await graph.invoke(new Command({ resume: { decision: "continue" } }), thread);
+
+  const gate = state.__interrupt__[0].value;
+  assert.equal(gate.gate, "amend-approve");
+  assert.equal(conflictCalls, 2, "checked, sent back, checked again");
+  const settling = prompts.filter((p) => p.tag === "amend.tasks").at(-1)!.user;
+  assert.match(settling, /T-004: "An item due today does not" contradicts R-10\..*Settle it in the task/);
+  assert.match(settling, /YOUR LAST DRAFT\. Start from it/);
+  assert.match(gate.summary, /1 conflict\(s\) to settle/, "still in conflict after one round, so you choose");
+  assert.match(gate.summary, /1 conflict\(s\) went back to the task draft/);
+
+  const before = prompts.length;
+  state = await graph.invoke(new Command({ resume: { decision: "revise", notes: "Keep T-004." } }), thread);
+  const after = prompts.slice(before);
+  for (const tag of ["amend.requirements", "amend.tasks"]) {
+    assert.match(after.find((p) => p.tag === tag)!.user, /YOUR LAST DRAFT\. Start from it/, `${tag} starts from its last draft on a revise`);
+  }
+  assert.equal(state.__interrupt__[0].value.gate, "amend-approve");
 });

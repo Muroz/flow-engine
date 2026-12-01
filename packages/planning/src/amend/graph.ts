@@ -47,6 +47,8 @@ export const AmendAnnotation = Annotation.Root({
   tasks: Annotation<TaskDraft | undefined>,
   problems: Annotation<Problem[]>({ reducer: last, default: () => [] }),
   conflicts: Annotation<string[]>({ reducer: last, default: () => [] }),
+  settled: Annotation<string[]>({ reducer: last, default: () => [] }),
+  conflictRounds: Annotation<number>({ reducer: last, default: () => 0 }),
   fixRounds: Annotation<number>({ reducer: last, default: () => 0 }),
   decision: Annotation<AmendState["decision"]>,
   emitted: Annotation<string[]>({ reducer: last, default: () => [] }),
@@ -69,6 +71,13 @@ export const afterCheck = (s: AmendState) => {
   if (s.problems.some((p) => p.node === "requirements")) return "amendRequirements";
   return s.problems.some((p) => p.node === "adrs") ? "amendAdrs" : "amendTasks";
 };
+
+/**
+ * Conflicts sent back go to the task draft; otherwise the gate. `crossCheck`
+ * resets the fix rounds only when it sends conflicts back, and
+ * `numberAndCheck` always counts one before it, so zero means sent back.
+ */
+export const afterCross = (s: AmendState) => (s.fixRounds === 0 ? "amendTasks" : "approveAmend");
 
 /** approve writes the files, revise redrafts from the requirements, discard ends the run. */
 export const afterApprove = (s: AmendState) => (s.decision === "approve" ? "emitAmend" : s.decision === "revise" ? "amendRequirements" : END);
@@ -103,7 +112,7 @@ export function buildAmendGraph(deps: FlowDeps, opts: AmendGraphOptions) {
     .addEdge("amendAdrs", "amendTasks")
     .addEdge("amendTasks", "numberAndCheck")
     .addConditionalEdges("numberAndCheck", afterCheck, ["amendRequirements", "amendAdrs", "amendTasks", "crossCheck"])
-    .addEdge("crossCheck", "approveAmend")
+    .addConditionalEdges("crossCheck", afterCross, ["amendTasks", "approveAmend"])
     .addConditionalEdges("approveAmend", afterApprove, ["emitAmend", "amendRequirements", END])
     .addEdge("emitAmend", END)
     .compile({ checkpointer: opts.checkpointer ?? new MemorySaver() });
