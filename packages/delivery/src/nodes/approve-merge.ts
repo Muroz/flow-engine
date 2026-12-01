@@ -65,7 +65,7 @@ export const approveMerge =
       };
     }
     // merge commits the worktree on flows/<task> and fast-forwards the base to
-    // it. Pushing stays with you (see docs/wiring.md, step 5).
+    // it, merging in a base that moved on first. Pushing stays with you (see docs/wiring.md, step 5).
     const merged = d.decision === "merge";
     const notes = [d.decision];
     let landed = merged && !deps.offline;
@@ -73,12 +73,20 @@ export const approveMerge =
     const statusFile = landed && s.workdir ? taskStatusFile(deps, s.workdir) : undefined;
     if (statusFile?.inRepo && markDone(statusFile.path, s.task.id)) notes.push(`marked ${s.task.id} done`);
     if (landed && s.workdir) {
-      const r = mergeWorktree(deps.config.repoDir, s.workdir, s.task.id, s.base, `${s.task.id}: ${s.task.title}`);
+      // When the base moved on, the merged result is new code: the checks run on it again.
+      const verify = async (dir: string) => {
+        for (const command of deps.config.delivery.checks) {
+          say(config, `      ${s.base} moved on; running ${command} on the merged result`);
+          if ((await runCommand(command, dir)).code !== 0) return `${command} failed`;
+        }
+        return undefined;
+      };
+      const r = await mergeWorktree(deps.config.repoDir, s.workdir, s.task.id, s.base, `${s.task.id}: ${s.task.title}`, verify);
       landed = r.merged;
       const line = r.merged
-        ? `committed ${r.commit?.slice(0, 7)} on flows/${s.task.id} and merged it into ${s.base}`
+        ? `committed ${r.commit?.slice(0, 7)} on flows/${s.task.id} and merged it into ${s.base}${r.caughtUp ? `, after merging in the newer ${s.base} and passing the checks again` : ""}`
         : `${r.commit ? `committed ${r.commit.slice(0, 7)} on flows/${s.task.id}, but ` : ""}not merged into ${s.base}: ${r.why}. ` +
-          `Finish with: git -C ${deps.config.repoDir} merge flows/${s.task.id}`;
+          `Fix it in ${s.workdir}, then finish with: git -C ${deps.config.repoDir} merge flows/${s.task.id}`;
       say(config, `      ${line}`);
       notes.push(line);
       if (r.merged) {

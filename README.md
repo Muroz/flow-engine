@@ -187,7 +187,7 @@ For a client repo that shouldn't carry these files, keep them in a workspace fol
 ## Known limits
 
 - Gates are answered only in the terminal. Runs survive a restart, because the planning and delivery graphs save every step to `runs/checkpoints.db` and `flows resume` picks a paused run up, but you can't answer a gate from your phone or a chat. [docs/wiring.md](docs/wiring.md#4-persistent-runs-and-gates-away-from-the-terminal) describes what that needs.
-- `merge` commits the work on `flows/<task>` and fast-forwards your local base branch to it. It doesn't push or open a PR.
+- `merge` commits the work on `flows/<task>` and fast-forwards your local base branch to it. If the base moved on during the run, it merges the base in and runs the checks again first. It doesn't push or open a PR.
 - There is no eval set yet, so you can't yet measure whether a prompt change helped.
 
 ## Roadmap

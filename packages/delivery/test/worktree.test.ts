@@ -123,7 +123,7 @@ test("snapshots leave the worktree alone and show what changed between rounds", 
   assert.doesNotMatch(delta, /round one/, "the delta leaves out what the last round already saw");
 });
 
-test("mergeWorktree commits the task's work and fast-forwards the base to it", (t) => {
+test("mergeWorktree commits the task's work and fast-forwards the base to it", async (t) => {
   const repo = tempRepo();
   const project = `test-merge-${process.pid}`;
   t.after(() => {
@@ -134,35 +134,66 @@ test("mergeWorktree commits the task's work and fast-forwards the base to it", (
   writeFileSync(join(dir, "b.txt"), "new\n");
   worktreeDiff(dir, "main");
 
-  const r = mergeWorktree(repo, dir, "T-001", "main", "T-001: Add b");
+  const r = await mergeWorktree(repo, dir, "T-001", "main", "T-001: Add b");
   assert.equal(r.merged, true);
+  assert.equal(r.caughtUp, undefined, "nothing to catch up with");
   assert.equal(git(repo, "rev-parse", "main").trim(), r.commit);
   assert.equal(git(repo, "log", "-1", "--format=%s", "main").trim(), "T-001: Add b");
   assert.equal(readFileSync(join(repo, "b.txt"), "utf8"), "new\n", "the checked-out base moves with it");
   assert.equal(git(dir, "status", "--porcelain"), "");
 });
 
-test("mergeWorktree keeps the commit but stops when the base moved on", (t) => {
+/** A repo with T-001's worktree adding b.txt, and a commit on main made after the worktree started. */
+function movedBase(t: { after(fn: () => void): void }, name: string, mainFile: string, mainText: string) {
   const repo = tempRepo();
-  const project = `test-moved-${process.pid}`;
+  const project = `test-${name}-${process.pid}`;
   t.after(() => {
     rmSync(join(ENGINE_ROOT, "runs", project), { recursive: true, force: true });
     rmSync(repo, { recursive: true, force: true });
   });
   const dir = ensureWorktree(repo, project, "T-001", "main");
   writeFileSync(join(dir, "b.txt"), "new\n");
-  writeFileSync(join(repo, "c.txt"), "elsewhere\n");
+  writeFileSync(join(repo, mainFile), mainText);
   git(repo, "add", "-A");
   git(repo, "commit", "-q", "-m", "moved");
+  return { repo, dir };
+}
 
-  const r = mergeWorktree(repo, dir, "T-001", "main", "T-001: Add b");
-  assert.equal(r.merged, false);
-  assert.ok(r.why);
-  assert.equal(git(repo, "rev-parse", "flows/T-001").trim(), r.commit, "the work is committed on the branch");
-  assert.equal(git(repo, "log", "-1", "--format=%s", "main").trim(), "moved");
+test("mergeWorktree merges a base that moved on into the branch, checks it, then fast-forwards", async (t) => {
+  const { repo, dir } = movedBase(t, "moved", "c.txt", "elsewhere\n");
+  const checked: string[] = [];
+  const r = await mergeWorktree(repo, dir, "T-001", "main", "T-001: Add b", async (d) => {
+    checked.push(readFileSync(join(d, "c.txt"), "utf8"));
+    return undefined;
+  });
+  assert.equal(r.merged, true);
+  assert.equal(r.caughtUp, true);
+  assert.deepEqual(checked, ["elsewhere\n"], "the checks ran on the merged result");
+  assert.equal(git(repo, "rev-parse", "main").trim(), r.commit);
+  assert.equal(readFileSync(join(repo, "b.txt"), "utf8"), "new\n");
+  assert.equal(readFileSync(join(repo, "c.txt"), "utf8"), "elsewhere\n", "the base keeps its own change");
 });
 
-test("removeWorktree deletes a merged task's worktree and branch", (t) => {
+test("mergeWorktree leaves the base alone when the merged result fails the checks", async (t) => {
+  const { repo, dir } = movedBase(t, "failing", "c.txt", "elsewhere\n");
+  const r = await mergeWorktree(repo, dir, "T-001", "main", "T-001: Add b", async () => "pnpm test failed");
+  assert.equal(r.merged, false);
+  assert.match(r.why ?? "", /after merging it in, pnpm test failed/);
+  assert.equal(git(repo, "log", "-1", "--format=%s", "main").trim(), "moved");
+  assert.equal(git(repo, "rev-parse", "flows/T-001").trim(), r.commit, "the merge stays on the branch to fix");
+});
+
+test("mergeWorktree stops on a conflict with the moved base and names the files", async (t) => {
+  const { repo, dir } = movedBase(t, "conflict", "b.txt", "theirs\n");
+  const r = await mergeWorktree(repo, dir, "T-001", "main", "T-001: Add b");
+  assert.equal(r.merged, false);
+  assert.match(r.why ?? "", /conflicts with flows\/T-001 in b\.txt/);
+  assert.equal(git(repo, "log", "-1", "--format=%s", "main").trim(), "moved");
+  assert.equal(git(repo, "log", "-1", "--format=%s", "flows/T-001").trim(), "T-001: Add b", "the aborted merge leaves the task's commit");
+  assert.equal(git(dir, "status", "--porcelain"), "");
+});
+
+test("removeWorktree deletes a merged task's worktree and branch", async (t) => {
   const repo = tempRepo();
   const project = `test-remove-${process.pid}`;
   t.after(() => {
@@ -174,7 +205,7 @@ test("removeWorktree deletes a merged task's worktree and branch", (t) => {
   writeFileSync(join(dir, ".gitignore"), "node_modules/\n");
   mkdirSync(join(dir, "node_modules"));
   writeFileSync(join(dir, "node_modules", "x.js"), "\n");
-  assert.equal(mergeWorktree(repo, dir, "T-001", "main", "T-001: Add b").merged, true);
+  assert.equal((await mergeWorktree(repo, dir, "T-001", "main", "T-001: Add b")).merged, true);
 
   const r = removeWorktree(repo, dir, "T-001", "main");
   assert.deepEqual(r, { removed: true });

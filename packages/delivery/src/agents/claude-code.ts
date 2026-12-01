@@ -181,34 +181,68 @@ export function worktreeDiff(workdir: string, base: string): string {
   });
 }
 
-export type MergeResult = { commit?: string; merged: boolean; why?: string };
+export type MergeResult = {
+  commit?: string;
+  merged: boolean;
+  why?: string;
+  /** The base had moved on, so the branch merged it in, and the checks ran again, before the fast-forward. */
+  caughtUp?: boolean;
+};
 
 /**
  * Commits the task's worktree on `flows/<task>`, then fast-forwards `base` in
- * `repo` to it. A base that moved on, or a dirty checkout of it, stops short
- * of the merge and says why; the commit stays on the branch either way.
+ * `repo` to it. When the base moved on during the run, the branch first
+ * merges the base in, and `verify` runs on the merged worktree, so the base
+ * only ever moves to code the checks passed. A conflict, a failed check or a
+ * dirty checkout of the base stops short of the merge and says why; the
+ * commits stay on the branch either way.
  */
-export function mergeWorktree(repo: string, workdir: string, taskId: string, base: string, message: string): MergeResult {
+export async function mergeWorktree(
+  repo: string,
+  workdir: string,
+  taskId: string,
+  base: string,
+  message: string,
+  verify?: (workdir: string) => Promise<string | undefined>,
+): Promise<MergeResult> {
   const branch = `flows/${taskId}`;
   const run = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: "pipe" }).trim();
+  const succeeds = (cwd: string, ...args: string[]) => {
+    try {
+      run(cwd, ...args);
+      return true;
+    } catch {
+      return false;
+    }
+  };
   let commit: string | undefined;
+  let caughtUp = false;
   try {
     run(workdir, "add", "-A");
     if (run(workdir, "diff", "--cached", "--name-only")) run(workdir, "commit", "-q", "-m", message);
     commit = run(workdir, "rev-parse", "HEAD");
-    if (run(repo, "branch", "--show-current") === base) {
-      if (run(repo, "status", "--porcelain", "--untracked-files=no")) {
-        return { commit, merged: false, why: `${base} is checked out in ${repo} with uncommitted changes` };
-      }
-      run(repo, "merge", "-q", "--ff-only", branch);
-    } else {
-      // Fetching into a local branch only ever fast-forwards it.
-      run(repo, "fetch", "-q", ".", `${branch}:${base}`);
+    const checkedOut = run(repo, "branch", "--show-current") === base;
+    if (checkedOut && run(repo, "status", "--porcelain", "--untracked-files=no")) {
+      return { commit, merged: false, why: `${base} is checked out in ${repo} with uncommitted changes` };
     }
-    return { commit, merged: true };
+    if (!succeeds(workdir, "merge-base", "--is-ancestor", base, "HEAD")) {
+      if (!succeeds(workdir, "merge", "-q", "--no-ff", "-m", `Merge ${base} into ${branch}`, base)) {
+        const conflicts = run(workdir, "diff", "--name-only", "--diff-filter=U").split("\n").filter(Boolean);
+        succeeds(workdir, "merge", "--abort");
+        return { commit, merged: false, why: `${base} moved on and conflicts with ${branch} in ${conflicts.join(", ") || "the merge"}` };
+      }
+      caughtUp = true;
+      commit = run(workdir, "rev-parse", "HEAD");
+      const failed = await verify?.(workdir);
+      if (failed) return { commit, merged: false, caughtUp, why: `${base} moved on, and after merging it in, ${failed}` };
+    }
+    if (checkedOut) run(repo, "merge", "-q", "--ff-only", branch);
+    // Fetching into a local branch only ever fast-forwards it.
+    else run(repo, "fetch", "-q", ".", `${branch}:${base}`);
+    return { commit, merged: true, ...(caughtUp ? { caughtUp } : {}) };
   } catch (e: any) {
     const why = String(e.stderr || e.message).trim().split("\n")[0];
-    return { commit, merged: false, why };
+    return { commit, merged: false, ...(caughtUp ? { caughtUp } : {}), why };
   }
 }
 
