@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { ENGINE_ROOT } from "@flows/core";
-import { agentModel, describeEvent, ensureWorktree, mergeWorktree, removeWorktree, snapshotTree, treeDiff, unmetDependencies, worktreeDiff } from "../src/agents/claude-code";
+import { agentModel, describeEvent, ensureWorktree, generatedPaths, mergeWorktree, recordGenerated, removeWorktree, snapshotTree, treeDiff, unmetDependencies, untrackedPaths, worktreeDiff } from "../src/agents/claude-code";
 import { replayDiff } from "../src/agents/diff-file";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" });
@@ -295,4 +295,74 @@ test("replayDiff refuses a diff that doesn't apply to the base", (t) => {
   });
   const bad = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-nope\n+two\n";
   assert.throws(() => replayDiff(repo, project, "T-001", "main", bad), /doesn't apply to main/);
+});
+
+test("files the checks write stay out of the diff and the commit, and don't keep the worktree alive", async (t) => {
+  const repo = tempRepo();
+  const project = `test-generated-${process.pid}`;
+  t.after(() => {
+    rmSync(join(ENGINE_ROOT, "runs", project), { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true });
+  });
+  const dir = ensureWorktree(repo, project, "T-001", "main");
+  writeFileSync(join(dir, "b.txt"), "the agent's work\n");
+  worktreeDiff(dir, "main");
+
+  // The checks run: an e2e report lands in a folder git doesn't ignore.
+  const before = untrackedPaths(dir);
+  mkdirSync(join(dir, "test-results"));
+  writeFileSync(join(dir, "test-results", ".last-run.json"), '{"status":"failed"}\n');
+  assert.deepEqual(recordGenerated(dir, before), ["test-results/"]);
+  assert.deepEqual(recordGenerated(dir, []), [], "recorded once");
+  assert.deepEqual(generatedPaths(dir), ["test-results/"]);
+
+  // The next round's diff and the merge commit carry only the agent's work.
+  writeFileSync(join(dir, "c.txt"), "round two\n");
+  const diff = worktreeDiff(dir, "main");
+  assert.match(diff, /^\+\+\+ b\/c\.txt$/m);
+  assert.doesNotMatch(diff, /last-run/);
+  const r = await mergeWorktree(repo, dir, "T-001", "main", "T-001: Add b and c");
+  assert.equal(r.merged, true);
+  assert.deepEqual(git(repo, "ls-tree", "-r", "--name-only", "main").trim().split("\n"), ["a.txt", "b.txt", "c.txt"]);
+
+  const removed = removeWorktree(repo, dir, "T-001", "main");
+  assert.equal(removed.removed, true, removed.why);
+  assert.equal(existsSync(dir), false);
+});
+
+test("a worktree that holds untracked work of the agent's own is kept", async (t) => {
+  const repo = tempRepo();
+  const project = `test-generated-keep-${process.pid}`;
+  t.after(() => {
+    rmSync(join(ENGINE_ROOT, "runs", project), { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true });
+  });
+  const dir = ensureWorktree(repo, project, "T-001", "main");
+  writeFileSync(join(dir, "b.txt"), "new\n");
+  worktreeDiff(dir, "main");
+  const before = untrackedPaths(dir);
+  writeFileSync(join(dir, "report.txt"), "from the checks\n");
+  recordGenerated(dir, before);
+  await mergeWorktree(repo, dir, "T-001", "main", "T-001: Add b");
+  writeFileSync(join(dir, "notes.txt"), "written after the merge\n");
+  const removed = removeWorktree(repo, dir, "T-001", "main");
+  assert.equal(removed.removed, false);
+  assert.equal(existsSync(dir), true);
+});
+
+test("runChecks records what the checks wrote and says it stays out of the change", async (t) => {
+  const { runChecks } = await import("../src/nodes/run-checks");
+  const repo = tempRepo();
+  const project = `test-checks-${process.pid}`;
+  t.after(() => {
+    rmSync(join(ENGINE_ROOT, "runs", project), { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true });
+  });
+  const dir = ensureWorktree(repo, project, "T-001", "main");
+  const deps = { config: { delivery: { checks: ["mkdir -p test-results && echo '{}' > test-results/.last-run.json"] } }, offline: false } as any;
+  const out = await runChecks(deps)({ workdir: dir } as any);
+  assert.equal(out.checks?.passed, true);
+  assert.deepEqual(generatedPaths(dir), ["test-results/"]);
+  assert.match(out.log![0]!.details!.join("\n"), /left out of the change, since the checks wrote them: test-results\//);
+  assert.doesNotMatch(worktreeDiff(dir, "main"), /last-run/);
 });

@@ -318,3 +318,30 @@ test("checkAmend sends back paths that don't fit the repo, to the draft that wro
   );
   assert.match(problems[0]!.text, /tests live in `e2e\/`/);
 });
+
+test("checkAmend sends back a rule over many files with no check, and a check a new ADR names that nothing adds", () => {
+  const { config, runsDir } = fixture();
+  const plan = { ...loadCurrentPlan(config, runsDir), files: ["src/items.ts"], scripts: ["lint: eslint ."] };
+  const x = input(plan, {
+    tasks: {
+      added: [task({ id: "T-004", acceptanceCriteria: ["No file under `src/ui` imports `src/db`."] })],
+      updated: [],
+      dropped: [],
+      feedbackMap: [{ item: 1, answeredBy: ["T-004"] }],
+    },
+    adrs: [
+      {
+        id: "ADR-0003",
+        title: "The UI never reads the database",
+        context: "R-3.",
+        clauses: ["`src/ui` never imports `src/db` (enforced by `lint:deps`).", "Queries are typed (enforced by `lint`)."],
+        consequences: "None.",
+        relations: [],
+      },
+    ],
+  });
+  const texts = checkAmend(x, buildFiles(x), 1).map((p) => `${p.node}: ${p.text}`);
+  assert.ok(texts.some((t) => /^tasks: T-004 \(Overdue label\): "No file under `src\/ui` imports `src\/db`\." is a rule over many files that names no check/.test(t)), texts.join("\n"));
+  assert.ok(texts.some((t) => /^tasks: ADR-0003 clause 1 is enforced by `lint:deps`, which the repo doesn't have and no task adds/.test(t)), texts.join("\n"));
+  assert.ok(!texts.some((t) => /clause 2 is enforced/.test(t)), "the repo has `lint`");
+});

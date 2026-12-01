@@ -5,7 +5,7 @@ import { gate } from "./shared";
 
 /**
  * Human gate. Shows the architecture, ADRs, tasks, any coverage gaps, any
- * conflicts the breakdown couldn't resolve and
+ * conflicts the breakdown couldn't resolve, any checks no task adds and
  * any tasks a reviewer would have to interpret, with every task in full in
  * `plan.md` under `detailDir`. approve goes on to
  * `emit`; discard ends the run.
@@ -20,7 +20,7 @@ export const approvePlan =
     const d = gate({
       gate: "approve-plan",
       title: `Approve plan: ${s.tasks.length} tasks, ${s.adrs.length} ADRs`,
-      summary: planSummary(s.chosen, s.adrs, s.tasks, gaps, s.conflicts ?? []),
+      summary: planSummary(s.chosen, s.adrs, s.tasks, gaps, s.conflicts ?? [], s.gates ?? []),
       options: ["approve", "discard"],
       detailPath,
     });

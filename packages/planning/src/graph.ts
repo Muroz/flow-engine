@@ -16,7 +16,7 @@
  *                  pickArchitecture 🙋 ───────────────────────────────────────┘
  *                         ▼ pick
  *                  writeAdrs → breakdown ◄─┐
- *                                ▼        │ gaps or conflicts (max 2 rounds)
+ *                                ▼        │ gaps, conflicts or missing gates (max 2 rounds)
  *                          checkCoverage ─┘
  *                                ▼
  *                          approvePlan 🙋 → emit → END
@@ -80,6 +80,7 @@ export const PlanningAnnotation = Annotation.Root({
   tasks: Annotation<PlannedTask[]>({ reducer: last, default: () => [] }),
   coverage: Annotation<Coverage[]>({ reducer: last, default: () => [] }),
   conflicts: Annotation<string[]>({ reducer: last, default: () => [] }),
+  gates: Annotation<string[]>({ reducer: last, default: () => [] }),
   breakdownRounds: Annotation<number>({ reducer: last, default: () => 0 }),
   planApproved: Annotation<boolean | undefined>,
   emitted: Annotation<string[]>({ reducer: last, default: () => [] }),

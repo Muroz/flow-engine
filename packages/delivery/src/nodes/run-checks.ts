@@ -1,7 +1,10 @@
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { logEntry, type FlowDeps } from "@flows/core";
 import type { LangGraphRunnableConfig } from "@langchain/langgraph";
 import type { CheckResult, DeliveryState, DeliveryUpdate } from "../state";
+import { recordGenerated, untrackedPaths } from "../agents/claude-code";
 import { say } from "./shared";
 
 /**
@@ -9,6 +12,11 @@ import { say } from "./shared";
  * order, and stops at the first failure. A failure's last 2,000 characters
  * become a note for the agent. Offline, or with no checks set, it passes
  * without running anything.
+ *
+ * Files the checks write in the worktree, such as a test report or
+ * screenshots, stay out of the change: in repo-dashboard, an e2e run's
+ * `test-results/.last-run.json` reached the diff, and the review called it a
+ * broken build.
  *
  * Reads `workdir`. Writes `checks`, and `fixNotes` on a failure.
  */
@@ -21,6 +29,9 @@ export const runChecks =
     }
     const results: CheckResult[] = [];
     let failure: string | undefined;
+    // Only a git worktree can tell which files the checks wrote.
+    const tracked = !!s.workdir && existsSync(join(s.workdir, ".git"));
+    const before = tracked ? untrackedPaths(s.workdir!) : [];
     for (const command of cmds) {
       if (failure) {
         results.push({ command, status: "not run", seconds: 0 });
@@ -34,13 +45,15 @@ export const runChecks =
       if (code !== 0) failure = `${command} failed:\n${output.slice(-2000)}`;
     }
     const passed = !failure;
+    const generated = tracked ? recordGenerated(s.workdir!, before) : [];
+    const left = generated.length ? [`left out of the change, since the checks wrote them: ${generated.join(", ")}`] : [];
     return {
       checks: { passed, output: failure ?? "ok", results },
       ...(failure ? { fixNotes: [failure] } : {}),
       log: [
         logEntry("delivery.checks", {
           note: passed ? `${cmds.length} passed` : `failed: ${results.find((r) => r.status === "failed")!.command}`,
-          details: results.map(describeCheck),
+          details: [...results.map(describeCheck), ...left],
         }),
       ],
     };

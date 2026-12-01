@@ -333,3 +333,42 @@ test("a merge marks its task done in the plan the repo carries", async () => {
   assert.equal(taskStatusFile({ config: { repoDir: repo, artifactsDir: join(tmpdir(), "elsewhere") } } as any, work).inRepo, false);
   rmSync(repo, { recursive: true, force: true });
 });
+
+test("findings the agent declined, or the flow left for you, become journal follow-ups unless a later round raised them again", async () => {
+  const { openDecisions } = await import("../src/nodes/shared");
+  const base = { reviewer: "correctness", rationale: "" };
+  const ledger = [
+    { ...base, round: 2, severity: "minor" as const, title: "Worktree refs by index can resolve to a different worktree", file: "src/store.ts", status: "sent" as const },
+    { ...base, round: 3, severity: "minor" as const, title: "Worktree refs by index can resolve to a different worktree", file: "src/store.ts", status: "declined" as const, note: "the criteria fix the IPC shape" },
+    { ...base, round: 2, severity: "major" as const, title: "Cache the scan result", status: "declined" as const, note: "out of scope" },
+    { ...base, round: 3, severity: "major" as const, title: "Cache the scan result between runs", status: "sent" as const },
+    { ...base, round: 3, severity: "major" as const, title: "Sort order breaks R-22", status: "escalated" as const },
+  ];
+  assert.deepEqual(openDecisions(ledger), [
+    "[declined: minor] Worktree refs by index can resolve to a different worktree (`src/store.ts`). Reason: the criteria fix the IPC shape",
+    "[left for you: major] Sort order breaks R-22",
+  ]);
+});
+
+test("the agent hears what its dependencies left open, and never cites task ids in code", async (t) => {
+  const { mkdirSync, rmSync, writeFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { ENGINE_ROOT } = await import("@flows/core");
+  const { agentPrompt } = await import("../src/nodes");
+  const project = `test-inherited-${process.pid}`;
+  const dir = join(ENGINE_ROOT, "runs", project);
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, "journal.md"),
+    "# journal\n\n## T-1: Base (2026-12-01)\n\nGist.\n\nFollow-ups the review left open:\n\n- [declined: minor] Index refs go stale\n\n[Walkthrough](x)\n\n## T-2: Other (2026-12-01)\n\nGist.\n\nFollow-ups the review left open:\n\n- [docs: minor] Unrelated\n",
+  );
+  const cfg = { ...deps, config: { ...deps.config, project, artifactsDir: "/nowhere", conventions: [], standards: [] } as unknown as ProjectConfig };
+  const task = { id: "T-3", title: "Thing", requirementIds: [], adrRefs: [], dependsOn: ["T-1"], acceptanceCriteria: ["works"], risk: "low" as const };
+  const prompt = agentPrompt(s({ task }), cfg);
+  assert.match(prompt, /tasks this one builds on left open[\s\S]*- T-1: \[declined: minor\] Index refs go stale/);
+  assert.doesNotMatch(prompt, /Unrelated/);
+  assert.match(prompt, /Don't cite plan task ids/);
+  assert.match(prompt, /Files the flow's checks write[\s\S]*stay out of the change/);
+  assert.doesNotMatch(agentPrompt(s({ task: { ...task, dependsOn: [] } }), cfg), /builds on left open/);
+});

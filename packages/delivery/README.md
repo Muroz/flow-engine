@@ -102,6 +102,7 @@ After each attempt, `runChecks` does this:
 - **Order:** it runs the commands in the order you list them, each with a ten-minute limit. Exit code 0 passes. The first failure stops the run, and the commands after it show as `not run`. Put the fastest checks first.
 - **On failure:** the last 2,000 characters of the failed command's output become a note for the agent's next attempt, and the round counts toward `delivery.maxAttempts`. The review doesn't run, so no model money goes on code that fails its own checks.
 - **On success:** the review runs.
+- **Files the checks write:** a test report, screenshots or any other file a check leaves in the worktree, outside `.gitignore`, stays out of the change. `runChecks` lists the new untracked paths in the worktree's own git folder and logs them; the diff, the review and the merge commit leave them out, and they don't stop the worktree's removal after the merge. The agent's own files are staged before the checks run, so only the checks can have made these.
 
 When the flow runs out of attempts, the escalate gate shows the failed command and the last six lines of its output. The merge gate shows each check's result.
 
@@ -164,7 +165,7 @@ Your notes pick what goes back:
 
 - **`claude-code`** runs Claude Code headless in a git worktree on branch `flows/<task>`. The code is in `src/agents/claude-code.ts`, and [docs/wiring.md](../../docs/wiring.md#3-coding-agent) explains how to turn it on.
 
-With `claude-code`, each attempt's prompt holds the task with its description and out-of-scope list, the plan, the ADRs by clause, the conventions and the notes from the last failed checks or review. It tells the agent never to edit an existing ADR's decision: to change one, it writes a new ADR from `templates/adr.md` that amends the clause, and you approve it at the merge gate. The prompt also lists the project's `standards` files and tells the agent to read them first. In a follow-up round, it tells the agent to fix only those notes and leave the rest alone. `agentPrompt` in `src/nodes/implement.ts` builds the prompt.
+With `claude-code`, each attempt's prompt holds the task with its description and out-of-scope list, the plan, the ADRs by clause, the conventions and the notes from the last failed checks or review. It tells the agent never to edit an existing ADR's decision: to change one, it writes a new ADR from `templates/adr.md` that amends the clause, and you approve it at the merge gate. The prompt also lists the project's `standards` files and tells the agent to read them first, lists the journal's follow-ups for the tasks this one depends on, and tells the agent not to cite plan task ids in code or comments, since the docs review flags each one. In a follow-up round, it tells the agent to fix only those notes and leave the rest alone. `agentPrompt` in `src/nodes/implement.ts` builds the prompt.
 
 Files git doesn't track, such as `.env`, don't reach a new worktree. List them under `delivery.copyToWorktree`, and delivery copies them in so the checks can use them. The agent may use `Read`, `Edit`, `Write`, `Glob` and `Grep`, and may run exactly your check commands in Bash. A `claude-code/<model>` value in `models.implementer` picks its model. Otherwise it uses `claudeCode.model`, which defaults to `opus`. If the agent exits with an error, the flow logs it and carries on, and checks and review decide what happens next.
 
@@ -185,6 +186,8 @@ After a later round, `explainWork` compares the worktree with the one the last w
 Walkthroughs help you follow the work. They are not project documentation, so they stay under `runs/` and never go into the project repo.
 
 On `merge`, once the base holds the work, the flow adds the walkthrough's summary and a link to `runs/<project>/journal.md`. Read that one file to follow the whole project, task by task. Offline runs skip the journal.
+
+Each entry lists the follow-ups the merge leaves open: the minor findings from the last review, and every finding the agent declined or the flow left for you that no later round raised again, with the agent's reason. The agent for a task that depends on this one sees them in its prompt, and fixes one when its change touches that code and the fix is small. `flows plan --amend --include-follow-ups` turns them into feedback items.
 
 To write a walkthrough outside a delivery run, for example for work you merged earlier, use `flows explain`:
 

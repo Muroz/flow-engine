@@ -1,5 +1,5 @@
 /** Helpers that more than one delivery node, or the routing, uses. */
-import { costLimit, totalCost, type FlowDeps, type GateDecision, type GateRequest, type TriagedFinding } from "@flows/core";
+import { costLimit, totalCost, type FlowDeps, type GateDecision, type GateRequest, type PriorFinding, type TriagedFinding } from "@flows/core";
 import { rank } from "@flows/review";
 import { interrupt, type LangGraphRunnableConfig } from "@langchain/langgraph";
 import type { DeliveryState } from "../state";
@@ -65,6 +65,24 @@ export function stuckFindings(s: DeliveryState): TriagedFinding[] {
   return (s.review?.findings ?? []).filter(
     (f) => rank(f.judgedSeverity) >= rank("major") && declined.some((p) => similarTitle(p.title, f.title)),
   );
+}
+
+/**
+ * The findings the agent declined, or the flow left for you, that no later
+ * round sent again, as journal follow-ups with the reason. They are real
+ * problems that merge unfixed: in repo-dashboard, T-037 declined "worktree
+ * refs by index can resolve to a different worktree", the journal never
+ * listed it, and T-038 paid a major round to fix it.
+ */
+export function openDecisions(ledger: PriorFinding[]): string[] {
+  const out: string[] = [];
+  ledger.forEach((p, i) => {
+    if (p.status === "sent") return;
+    if (ledger.slice(i + 1).some((q) => similarTitle(q.title, p.title))) return;
+    const label = p.status === "declined" ? `[declined: ${p.severity}]` : `[left for you: ${p.severity}]`;
+    out.push(`${label} ${p.title}${p.file ? ` (\`${p.file}\`)` : ""}${p.note ? `. Reason: ${p.note}` : ""}`);
+  });
+  return out;
 }
 
 /** Pause the graph and hand a GateRequest to whoever is driving it. */

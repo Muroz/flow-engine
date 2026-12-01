@@ -3,6 +3,7 @@ import {
   adrTemplateGuide,
   loadAdrs,
   loadDiff,
+  loadJournal,
   logEntry,
   runDir,
   writeRunFile,
@@ -198,10 +199,20 @@ export function commandsSection(tools: string[]): string {
 /** Where the agent writes a new ADR, relative to its worktree. */
 const adrDir = (deps: FlowDeps) => join(relative(deps.config.repoDir, deps.config.artifactsDir), "docs", "adr");
 
+/** The follow-ups the journal lists for this task's dependencies. */
+function inherited(s: DeliveryState, deps: FlowDeps): string[] {
+  const from = new Set(s.task.dependsOn ?? []);
+  if (!from.size || !deps.config.project) return [];
+  return loadJournal(deps.config)
+    .filter((e) => from.has(e.taskId))
+    .flatMap((e) => e.followUps.map((f) => `${e.taskId}: ${f}`));
+}
+
 /** What the coding agent is told for one attempt. */
 export function agentPrompt(s: DeliveryState, deps: FlowDeps): string {
   const adrs = loadAdrs(deps.config, s.task.adrRefs);
   const standards = deps.config.standards.map((ref) => ref.path);
+  const openUpstream = inherited(s, deps);
   return [
     `Implement ${s.task.id}: ${s.task.title}${s.task.description ? `\n\n${s.task.description}` : ""}`,
     `Acceptance criteria:\n${bullets(s.task.acceptanceCriteria)}`,
@@ -217,6 +228,9 @@ export function agentPrompt(s: DeliveryState, deps: FlowDeps): string {
         ].join("\n\n")
       : "",
     deps.config.conventions.length ? `Conventions:\n${bullets(deps.config.conventions)}` : "",
+    openUpstream.length
+      ? `Problems the tasks this one builds on left open. Reviewers may raise them again in this task's code. Fix one when your change touches that code and the fix is small; otherwise leave it:\n${bullets(openUpstream)}`
+      : "",
     commandsSection(agentTools(deps.config.delivery)),
     s.fixNotes.length
       ? [
@@ -229,7 +243,10 @@ export function agentPrompt(s: DeliveryState, deps: FlowDeps): string {
             "End your reply with one line per note you didn't apply, in the form `Declined: <note title> — <reason>`. A person will decide.",
         ].join("\n\n")
       : "",
-    "Build only what the acceptance criteria, the ADRs and the standards ask for. Add or update tests. Do not commit.",
+    "Build only what the acceptance criteria, the ADRs and the standards ask for. Add or update tests. Do not commit. " +
+      "Files the flow's checks write, such as test reports and screenshots, stay out of the change on their own; don't delete or commit them.",
+    "Don't cite plan task ids such as T-012 in code, comments or test names. Readers of the code don't have the plan, and the docs review flags each one. " +
+      "Say what the code does or why instead. An ADR may be cited, since it lives in the repo.",
     "Before you finish, check your own work the way the reviewers will. Go through each acceptance criterion and name the test that shows it holds. " +
       "Go through each error path and branch you added, such as a failed git call or an event that arrives early or late, and make sure a test reaches it. " +
       "For a condition built from several terms, such as `a === 0 && b === 0`, make sure some test fails when any one term is dropped. " +

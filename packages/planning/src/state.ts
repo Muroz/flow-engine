@@ -66,6 +66,8 @@ export type PlanningState = {
   coverage: Coverage[];
   /** Tasks whose criteria contradict a requirement, a decision or another task, from `checkCoverage`. */
   conflicts: string[];
+  /** ADR clauses enforced by a check the repo doesn't have and no task adds, from `checkCoverage`. */
+  gates: string[];
   breakdownRounds: number;
   planApproved?: boolean;
 

@@ -107,9 +107,11 @@ export function appendJournal(deps: FlowDeps, task: PlannedTask, walkthrough: Wa
 }
 
 /**
- * One journal entry. Minor findings the last review left are listed as
- * follow-ups: a pass merges without fixing them, and the journal is the one
- * place that outlives the run.
+ * One journal entry. Minor findings the last review left, and findings the
+ * agent declined, are listed as follow-ups: the merge leaves them unfixed,
+ * and the journal is the one place that outlives the run. The next tasks
+ * that depend on this one see them, and so does `flows plan --amend
+ * --include-follow-ups`.
  */
 export function journalEntry(task: PlannedTask, walkthrough: Walkthrough, runId: string, date: string, followUps: string[] = []): string {
   const open = followUps.length ? `\nFollow-ups the review left open:\n\n${followUps.map((f) => `- ${f}`).join("\n")}\n` : "";

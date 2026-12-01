@@ -7,7 +7,7 @@ import type { DeliveryState, DeliveryUpdate } from "../state";
 import { appendJournal } from "../walkthrough";
 import { decisionNote, findingLabel, findingNote, openItems } from "./review";
 import { describeCheck, runCommand } from "./run-checks";
-import { gate, raisedLimit, roundOf, say } from "./shared";
+import { gate, openDecisions, raisedLimit, roundOf, say } from "./shared";
 
 /**
  * Which open comments a "fix" at the merge gate sends back. No notes: all of
@@ -98,7 +98,10 @@ export const approveMerge =
         notes.push(cleanup);
       }
     }
-    const followUps = (s.review?.findings ?? []).map((f) => `${findingLabel(f)} ${f.title}${f.file ? ` (\`${f.file}${f.line ? `:${f.line}` : ""}\`)` : ""}`);
+    const followUps = [
+      ...(s.review?.findings ?? []).map((f) => `${findingLabel(f)} ${f.title}${f.file ? ` (\`${f.file}${f.line ? `:${f.line}` : ""}\`)` : ""}`),
+      ...openDecisions(s.ledger ?? []),
+    ];
     if (landed && statusFile && !statusFile.inRepo && markDone(statusFile.path, s.task.id)) notes.push(`marked ${s.task.id} done`);
     if (landed) {
       const after = await runAfterMerge(deps.config.delivery.afterMerge, deps.config.repoDir, (line) => say(config, `      ${line}`));

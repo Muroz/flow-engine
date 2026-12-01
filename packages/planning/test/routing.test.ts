@@ -22,3 +22,9 @@ test("conflicts send the breakdown back once, then go to you", () => {
   assert.equal(afterCoverage(s({ conflicts, breakdownRounds: 1 })), "breakdown");
   assert.equal(afterCoverage(s({ conflicts, breakdownRounds: 2 })), "approvePlan");
 });
+
+test("a check an ADR relies on that no task adds sends the breakdown back once, then goes to you", () => {
+  const gates = ["ADR-0002 clause 1 is enforced by `lint:deps`, which the repo doesn't have and no task adds"];
+  assert.equal(afterCoverage(s({ gates, breakdownRounds: 1 })), "breakdown");
+  assert.equal(afterCoverage(s({ gates, breakdownRounds: 2 })), "approvePlan");
+});

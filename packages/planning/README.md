@@ -9,8 +9,8 @@ Every node runs, online and offline. The prompts in `prompts/planning/` are firs
 1. **Discovery.** A judge checks whether the brief names the users, the core flows, the constraints and what success looks like. If it doesn't, a model writes questions, and you answer them. This repeats at most twice.
 2. **Requirements and scope.** A model turns the brief into numbered, testable requirements, each marked MVP (the first release) or later. You approve the scope, or tell it what to change.
 3. **Architecture.** A model proposes three architectures in parallel, each from a different angle: the simplest option, one built to scale and one that buys instead of building. Another model compares them and recommends one. You pick one, adjust one or ask for three new ones.
-4. **ADRs.** A model writes one ADR per decision in the chosen option, with the decision split into numbered clauses. Delivery and review check code against them, clause by clause.
-5. **Tasks.** A model splits the MVP into tasks. Each has a description, dependencies, acceptance criteria, a list of what is out of scope, a risk and a size. A judge checks that every MVP requirement is covered, and the breakdown runs once more if it isn't.
+4. **ADRs.** A model writes one ADR per decision in the chosen option, with the decision split into numbered clauses. Delivery and review check code against them, clause by clause. A clause a tool can check ends with the check that enforces it, such as `(enforced by \`lint:deps\`)`.
+5. **Tasks.** A model splits the MVP into tasks. Each has a description, dependencies, acceptance criteria, a list of what is out of scope, a risk and a size. The tasks add every check the ADRs name that the repo doesn't have yet. A judge checks that every MVP requirement is covered, and the breakdown runs once more if it isn't, or if a check is missing. See [Quality gates](#quality-gates).
 6. **Plan gate.** You see a one-screen summary of the plan, including any task a reviewer would have to interpret. On `approve`, the flow writes the PRD, the ADRs and `plan/tasks.yaml`.
 
 The four gates are the discovery questions, the scope, the architecture and the final plan.
@@ -33,7 +33,7 @@ START → intake → assessBrief ─(gaps)─► askQuestions → clarify (gate)
                pickArchitecture (gate) ───────────────────────────────────┘
                       ▼ pick
                writeAdrs → breakdown ◄─┐
-                              ▼        │ gaps or conflicts, at most 2 rounds
+                              ▼        │ gaps, conflicts or missing checks, at most 2 rounds
                         checkCoverage ─┘
                               ▼
                         approvePlan (gate) → emit → END
@@ -53,8 +53,8 @@ START → intake → assessBrief ─(gaps)─► askQuestions → clarify (gate)
 | `adjustOption` | Generative | Rewrites one option from your notes, then the options go back to `compareOptions`. |
 | `writeAdrs` | Generative | Writes ADRs for the chosen option. |
 | `breakdown` | Generative | Splits the work into tasks with dependencies and acceptance criteria. |
-| `checkCoverage` | Judge, deterministic and generative | One judge call asks whether each requirement is covered. Plain code finds tasks that trace to no requirement. A model call then looks for criteria that contradict a requirement, an ADR clause or another task: code can't meet both, so the review would fail the task every round. Gaps and conflicts send the breakdown back once, told that the requirements and ADRs stand; after that, what's left goes to you at the plan gate. |
-| `approvePlan` | Gate | Shows the architecture, the ADR titles, task counts by risk and size, the tasks that can start first and any gaps still open. The full task list is in `plan.md`. Options: `approve`, or `discard`, which ends the run without writing anything. |
+| `checkCoverage` | Judge, deterministic and generative | One judge call asks whether each requirement is covered. Plain code finds tasks that trace to no requirement. A model call then looks for criteria that contradict a requirement, an ADR clause or another task: code can't meet both, so the review would fail the task every round. Last, `gateGaps` finds ADR clauses enforced by a check that neither the repo nor any task adds. Gaps, conflicts and missing checks send the breakdown back once, told that the requirements and ADRs stand; after that, what's left goes to you at the plan gate. |
+| `approvePlan` | Gate | Shows the architecture, the ADR titles, task counts by risk and size, the tasks that can start first, any gaps still open and any check no task adds. The full task list is in `plan.md`. Options: `approve`, or `discard`, which ends the run without writing anything. |
 | `emit` | Deterministic | Writes the PRD, ADRs and `tasks.yaml`. |
 
 Only MVP requirements reach the architecture, ADR, breakdown and coverage nodes. The PRD lists the others under "Later".
@@ -76,7 +76,7 @@ Plain code in `src/nodes/routing.ts` picks every branch. Each edge that isn't li
 | `pickArchitecture` | `adjust` | `adjustOption` | `afterPick` |
 | `pickArchitecture` | `revise` | `proposeOption`, once per angle | `afterPick` |
 | `pickArchitecture` | `discard` | END, nothing written | `afterPick` |
-| `checkCoverage` | A requirement isn't covered or a task conflicts, and `breakdown` has run fewer than two times | `breakdown` | `afterCoverage` |
+| `checkCoverage` | A requirement isn't covered, a task conflicts or a check is missing, and `breakdown` has run fewer than two times | `breakdown` | `afterCoverage` |
 | `checkCoverage` | Otherwise | `approvePlan` | `afterCoverage` |
 | `approvePlan` | `approve` | `emit` | `afterPlanGate` |
 | `approvePlan` | `discard` | END, nothing written | `afterPlanGate` |
@@ -118,7 +118,18 @@ The coding agent builds a task from its text alone, and six reviewers check the 
 - **`acceptanceCriteria`:** one observable behaviour each. A broad scope names what it excludes, and a criterion that rests on one ADR clause cites it.
 - **`outOfScope`:** what a reviewer might expect but this task doesn't do, such as work a later task does. The agent declines notes that ask for it, and the verifier rules such findings invalid.
 
-`taskWarnings` in `src/summaries.ts` checks the breakdown without a model. It flags a task with no description or no criteria, a criterion with a word a reviewer must interpret (robust, secure, properly, gracefully and similar), a broad criterion such as "repo-wide" that names no exclusion, a medium or high risk task with nothing out of scope, and a citation of an ADR or clause the plan doesn't have. The plan gate shows the first six, and `plan.md` lists them all, with every task in full.
+`taskWarnings` in `src/summaries.ts` checks the breakdown without a model. It flags a task with no description or no criteria, a criterion with a word a reviewer must interpret (robust, secure, properly, gracefully and similar), a broad criterion such as "repo-wide" that names no exclusion, a rule over many files that names no lint rule, script or test, such as "No rule sets `outline: none`", a medium or high risk task with nothing out of scope, and a citation of an ADR or clause the plan doesn't have. The plan gate shows the first six, and `plan.md` lists them all, with every task in full.
+
+## Quality gates
+
+A rule a tool can check costs nothing once a check enforces it: delivery runs `delivery.checks` on every task, before any reviewer. A rule left to review costs a round each time an agent breaks it, and a rule over many files with no named check leaves the agent to write its own checker inside a feature task. In repo-dashboard, T-035 spent three rounds on the edge cases of one. So planning treats checks as work:
+
+- **ADR clauses name their check.** `writeAdrs` and `amendAdrs` end each clause a tool can check with `(enforced by <check>)`, such as a lint rule, a dependency rule or a script. A clause only a person can judge has none.
+- **Tasks add the missing checks.** The breakdown sees the checks delivery runs and the repo's `package.json` scripts, under CHECKS. It adds each check an ADR names that isn't there, wired into a command delivery already runs, with a criterion that the check fails on a sample violation. `gateGaps` in `src/quality.ts` finds the checks neither the repo nor any task adds. A task adds a check when its text names it, and the repo has one when a script or a file path holds the name.
+- **Rules over many files name their check.** "No file under `src/renderer` contains `@font-face`" needs a lint rule, a script or a test that enforces it. `unenforcedRules` flags the ones that don't.
+- **Identifiers say what happens when they go stale.** An id, list position, path or cached value that crosses a process boundary gets an ADR clause or a criterion for the case where what it points at has changed. T-037 and T-038 in repo-dashboard picked worktrees by list position with no such rule, and the review raised it in both.
+
+In a first plan, missing checks send the breakdown back once, then go to the plan gate. In an amendment, `checkAmend` sends a new ADR's missing check, or a new or updated task's rule with no check, back to the tasks draft.
 
 > **Warning:** `--write` writes straight into the artifacts folder and replaces `docs/prd.md`, `plan/tasks.yaml` and any ADR files with the same names.
 
@@ -134,7 +145,7 @@ loadPlan → triageFeedback → settle 🙋 → amendRequirements → amendAdrs 
 2. **Triage.** A model splits the feedback into items, maps each to the requirements and tasks it touches, and drafts the questions you need to answer.
 3. **Settle.** The first gate shows the items, the questions and the ADRs delivery wrote. Your notes answer the questions. A line such as `ADR-0012: reject, the env var is enough` deprecates that ADR and adds a task to change the code that follows it; `ADR-0013: rework: drop clause 2` asks for a new ADR that supersedes it. Every delivery-born ADR you don't name is accepted, together with every proposed ADR a done task follows.
 4. **Draft.** Three model calls draft new, reworded and superseded requirements, new ADRs, and new, updated and dropped tasks, with placeholder ids such as `T-new-1`. The tasks call also maps each feedback item to what answers it.
-5. **Number and check.** Code gives each placeholder the next free id, builds the files in memory and checks them: ids that exist, no dependency cycle, done tasks untouched, every new or updated task with criteria and an out-of-scope list, every feedback item answered, file paths that fit the repo, and `checkAdrs`. A path fails when the text treats a missing file as existing, or puts a new test in a folder that holds no tests. The drafts see the repo's file list, so they rarely guess. A problem goes back to the draft that caused it, at most twice. Code also adds the other side of any ADR link only one side records, and doesn't count an ADR problem the plan already had.
+5. **Number and check.** Code gives each placeholder the next free id, builds the files in memory and checks them: ids that exist, no dependency cycle, done tasks untouched, every new or updated task with criteria and an out-of-scope list, every feedback item answered, file paths that fit the repo, every check a new ADR names added by some task or present in the repo, every rule over many files with a named check, and `checkAdrs`. A path fails when the text treats a missing file as existing, or puts a new test in a folder that holds no tests. The drafts see the repo's file list and its checks, so they rarely guess. A problem goes back to the draft that caused it, at most twice. Code also adds the other side of any ADR link only one side records, and doesn't count an ADR problem the plan already had.
 6. **Cross-check.** Once the checks pass or the rounds run out, a model call looks for new or updated criteria that contradict a requirement, an ADR clause or another todo task. For example, a criterion that no list entry may move during a scan, against a requirement that sorts unloaded repos to the end. These go to the gate, not back to a draft, since settling one means picking a side.
 7. **Approve.** The second gate shows `changes.md`, with any conflicts first. `approve` writes the files, `revise` sends your notes back to the requirements step and `discard` ends the run.
 
@@ -142,4 +153,4 @@ The files change in place: the PRD gains a section of new requirements and marks
 
 ## Tests
 
-`test/routing.test.ts` covers the discovery and coverage loops. `test/summaries.test.ts` covers the gate summaries, the scope diff, the `adjust` notes, ADR clauses and `taskWarnings`. `test/amend.test.ts` covers reading the plan, numbering, building the files, the checks, the routing and an offline amend through both gates. Run them with `pnpm test` from the engine root.
+`test/routing.test.ts` covers the discovery and coverage loops. `test/summaries.test.ts` covers the gate summaries, the scope diff, the `adjust` notes, ADR clauses and `taskWarnings`. `test/quality.test.ts` covers the checks ADR clauses name, `gateGaps` and `unenforcedRules`. `test/amend.test.ts` covers reading the plan, numbering, building the files, the checks, the routing and an offline amend through both gates. Run them with `pnpm test` from the engine root.

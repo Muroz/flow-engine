@@ -7,3 +7,4 @@ export * from "./amend/plan";
 export * from "./amend/nodes";
 export * from "./amend/graph";
 export * from "./conflicts";
+export * from "./quality";

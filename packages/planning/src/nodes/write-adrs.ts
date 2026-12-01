@@ -1,5 +1,6 @@
 import { loadPrompt, logEntry, modelFor, parseJsonReply, render, type FlowDeps } from "@flows/core";
 import type { DraftAdr, PlanningState, PlanningUpdate } from "../state";
+import { checksText, repoScripts } from "../quality";
 import { mvp } from "../summaries";
 import { bullets, reqList } from "./shared";
 
@@ -21,6 +22,7 @@ export const writeAdrs =
       user: render(loadPrompt("planning/adrs"), {
         chosen: `${s.chosen!.summary}\nTrade-offs:\n${bullets(s.chosen!.tradeoffs)}`,
         requirements: reqList(mvp(s.requirements)),
+        checks: checksText(deps.config.delivery?.checks ?? [], repoScripts(deps.config.repoDir)),
       }),
     });
     const { adrs = [] } = parseJsonReply<{ adrs?: (Omit<DraftAdr, "id" | "clauses"> & { clauses?: unknown; decision?: unknown })[] }>(res.text, {});

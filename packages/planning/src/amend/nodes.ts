@@ -24,6 +24,7 @@ import {
 import { interrupt } from "@langchain/langgraph";
 import YAML from "yaml";
 import { conflictText, findConflicts } from "../conflicts";
+import { checksText } from "../quality";
 import { asClauses } from "../nodes/write-adrs";
 import {
   buildFiles,
@@ -242,6 +243,7 @@ export const amendAdrs =
         rework: rework.length ? rework.map((v) => `- ${v.id}: ${v.note ?? "(no note)"}`).join("\n") : "(none)",
         adrs: plan.adrs.map((a) => `${adrBrief(a.ref)}\nStatus: ${a.ref.status}`).join("\n\n"),
         files: layoutText(plan.files ?? []),
+        checks: checksText(deps.config.delivery?.checks ?? [], plan.scripts ?? []),
         problems: problemsText(s, "adrs"),
       }),
     });
@@ -281,6 +283,7 @@ export const amendTasks =
         done: plan.tasks.filter((t) => t.status === "done").map((t) => `- ${t.id}: ${t.title}`).join("\n") || "(none)",
         todo: YAML.stringify(plan.tasks.filter((t) => t.status === "todo")) || "(none)",
         files: layoutText(plan.files ?? []),
+        checks: checksText(deps.config.delivery?.checks ?? [], plan.scripts ?? []),
         problems: problemsText(s, "tasks"),
       }),
     });

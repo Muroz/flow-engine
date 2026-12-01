@@ -24,12 +24,12 @@ Each generative node has one Markdown prompt here, so you can read, diff and tes
 | `planning/option.md` | `proposeOption` | `angle`, `requirements`, `brief`, `feedback` |
 | `planning/adjust-option.md` | `adjustOption` | `option`, `feedback`, `requirements` |
 | `planning/compare.md` | `compareOptions` | `requirements`, `options` |
-| `planning/adrs.md` | `writeAdrs` | `chosen`, `requirements` |
-| `planning/breakdown.md` | `breakdown` | `requirements`, `adrs`, `previous`, `gaps` |
+| `planning/adrs.md` | `writeAdrs` | `chosen`, `requirements`, `checks` |
+| `planning/breakdown.md` | `breakdown` | `requirements`, `adrs`, `checks`, `previous`, `gaps` |
 | `planning/amend-triage.md` | `triageFeedback` | `feedback`, `requirements`, `tasks`, `adrs` |
 | `planning/amend-requirements.md` | `amendRequirements` | `items`, `answers`, `requirements`, `adrs`, `problems` |
-| `planning/amend-adrs.md` | `amendAdrs` | `requirements`, `items`, `answers`, `rework`, `adrs`, `files`, `problems` |
-| `planning/amend-tasks.md` | `amendTasks` | `items`, `answers`, `requirements`, `new_adrs`, `rejected`, `done`, `todo`, `files`, `problems` |
+| `planning/amend-adrs.md` | `amendAdrs` | `requirements`, `items`, `answers`, `rework`, `adrs`, `files`, `checks`, `problems` |
+| `planning/amend-tasks.md` | `amendTasks` | `items`, `answers`, `requirements`, `new_adrs`, `rejected`, `done`, `todo`, `files`, `checks`, `problems` |
 | `planning/conflicts.md` | `checkCoverage`, `crossCheck` | `requirements`, `adrs`, `tasks`, `others` |
 
 Every prompt except `delivery/walkthrough.md` asks for a single JSON object, and the node parses it with `parseJsonReply`. If you change the JSON shape in a prompt, change the parsing in the node too. The walkthrough prompt asks for Markdown, and the merge gate shows its `## In short` and `## How it works` sections, so keep both headings.

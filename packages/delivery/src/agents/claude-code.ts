@@ -9,7 +9,7 @@
  * replace `runClaudeCode`.
  */
 import { execFileSync, spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, realpathSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { claudeCodeModel, ENGINE_ROOT, isClaudeCodeModel } from "@flows/core";
 
@@ -172,9 +172,51 @@ export function describeEvent(event: any, roots: string[] = []): string[] {
     });
 }
 
-/** Everything the agent changed in `workdir`, staged, as a diff against `base`. */
-export function worktreeDiff(workdir: string, base: string): string {
+/**
+ * The untracked files and folders in `workdir` that git doesn't ignore. A
+ * folder that holds nothing tracked shows as one entry, such as `test-results/`.
+ */
+export function untrackedPaths(workdir: string): string[] {
+  return execFileSync("git", ["-C", workdir, "status", "--porcelain", "-z", "--untracked-files=normal"], { encoding: "utf8" })
+    .split("\0")
+    .filter((e) => e.startsWith("?? "))
+    .map((e) => e.slice(3));
+}
+
+/** The list of what the checks wrote, kept in the worktree's own git folder, so it goes when the worktree goes. */
+const generatedList = (workdir: string) =>
+  join(execFileSync("git", ["-C", workdir, "rev-parse", "--absolute-git-dir"], { encoding: "utf8" }).trim(), "flows-generated");
+
+/** Paths the checks wrote in `workdir`, which stay out of the change. */
+export function generatedPaths(workdir: string): string[] {
+  const list = generatedList(workdir);
+  return existsSync(list) ? readFileSync(list, "utf8").split("\n").filter(Boolean) : [];
+}
+
+/**
+ * Records the untracked paths that appeared since `before`, such as a test
+ * report or screenshots, as written by the checks. The agent's own files are
+ * already staged by then, so only the checks can have made these. Returns the
+ * new ones.
+ */
+export function recordGenerated(workdir: string, before: string[]): string[] {
+  const known = new Set([...before, ...generatedPaths(workdir)]);
+  const fresh = untrackedPaths(workdir).filter((p) => !known.has(p));
+  if (fresh.length) appendFileSync(generatedList(workdir), fresh.map((p) => `${p}\n`).join(""));
+  return fresh;
+}
+
+/** Stages everything in `workdir` except what the checks wrote. */
+function stageWork(workdir: string): void {
   execFileSync("git", ["-C", workdir, "add", "-A"]);
+  const generated = generatedPaths(workdir);
+  // reset puts each path back as HEAD has it, which for a new file means out of the index.
+  if (generated.length) execFileSync("git", ["-C", workdir, "reset", "-q", "--", ...generated], { stdio: "pipe" });
+}
+
+/** Everything the agent changed in `workdir`, staged, as a diff against `base`. Files the checks wrote stay out. */
+export function worktreeDiff(workdir: string, base: string): string {
+  stageWork(workdir);
   return execFileSync("git", ["-C", workdir, "diff", "--cached", base], {
     encoding: "utf8",
     maxBuffer: 32 * 1024 * 1024,
@@ -218,7 +260,7 @@ export async function mergeWorktree(
   let commit: string | undefined;
   let caughtUp = false;
   try {
-    run(workdir, "add", "-A");
+    stageWork(workdir);
     if (run(workdir, "diff", "--cached", "--name-only")) run(workdir, "commit", "-q", "-m", message);
     commit = run(workdir, "rev-parse", "HEAD");
     const checkedOut = run(repo, "branch", "--show-current") === base;
@@ -253,7 +295,7 @@ export type RemoveResult = { removed: boolean; why?: string };
  * of the task starts fresh from the base. It keeps both when the branch isn't
  * in `base` yet, or when the worktree holds uncommitted work: git refuses to
  * remove a worktree with modified or untracked files, though ignored ones
- * such as node_modules go with it.
+ * such as node_modules go with it, and so do files only the checks wrote.
  */
 export function removeWorktree(repo: string, workdir: string, taskId: string, base: string): RemoveResult {
   const branch = `flows/${taskId}`;
@@ -264,7 +306,11 @@ export function removeWorktree(repo: string, workdir: string, taskId: string, ba
     } catch {
       return { removed: false, why: `${branch} is not merged into ${base}` };
     }
-    run("worktree", "remove", workdir);
+    // Files only the checks wrote, such as a test report, don't count as work to keep.
+    const left = execFileSync("git", ["-C", workdir, "status", "--porcelain", "-z", "--untracked-files=normal"], { encoding: "utf8" }).split("\0").filter(Boolean);
+    const generated = new Set(generatedPaths(workdir));
+    const onlyGenerated = left.length > 0 && left.every((e) => e.startsWith("?? ") && generated.has(e.slice(3)));
+    run("worktree", "remove", ...(onlyGenerated ? ["--force"] : []), workdir);
     // -D, since -d compares with the checked-out branch, which need not be the base.
     run("branch", "-D", branch);
     return { removed: true };

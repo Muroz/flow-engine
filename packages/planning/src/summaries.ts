@@ -112,11 +112,31 @@ const VAGUE = /\b(robust(?:ly)?|secure(?:ly)?|properly|correctly|appropriate(?:l
 const BROAD = /\b(repo-wide|project-wide|codebase-wide|everywhere|across the (?:repo|codebase|project))\b/i;
 const EXCLUDES = /\b(except|excluding|excludes|skip|skips|other than|outside of|but not|only)\b/i;
 
+/** A claim about every file, rule or import of some kind: true only if something checks all of them. */
+const OVER_CODE = /\b(no|every|each|any|all)\s+(?:[\w-]+\s+){0,2}?(rules?|files?|modules?|imports?|selectors?|stylesheets?|components?|implementations?)\b/i;
+/** Words that name what enforces a claim: a lint rule, a script or a test. */
+const ENFORCER = /\b(lint\w*|eslint|stylelint|tsc|typecheck|tests?|specs?|asserts?|scripts?|checks?|checker)\b|`(?:pnpm|npm|yarn|npx|make) /i;
+
+/**
+ * The sentences in `criteria` that state a rule over many files or rules,
+ * such as "No rule sets `outline: none` without a ring", and don't name what
+ * enforces it. Left open, the agent writes its own checker and the review
+ * spends rounds on that checker's edge cases: T-035 in repo-dashboard took
+ * three extra rounds that way.
+ */
+export function unenforcedRules(criteria: string[]): string[] {
+  return criteria.flatMap((c) =>
+    c
+      .split(/(?<=[.;])\s+(?=[A-Z`])/)
+      .filter((sentence) => OVER_CODE.test(sentence) && !ENFORCER.test(sentence)),
+  );
+}
+
 /**
  * Problems a reviewer would otherwise fill in with its own idea, one line
  * each: a task with no description or criteria, a vague or unbounded
- * criterion, a risky task with nothing out of scope, and citations of ADRs or
- * clauses the plan doesn't have.
+ * criterion, a rule over many files that names no check, a risky task with
+ * nothing out of scope, and citations of ADRs or clauses the plan doesn't have.
  */
 export function taskWarnings(tasks: PlannedTask[], adrs: DraftAdr[]): string[] {
   const byId = new Map(adrs.map((a) => [a.id, a]));
@@ -129,6 +149,7 @@ export function taskWarnings(tasks: PlannedTask[], adrs: DraftAdr[]): string[] {
       if (vague) out.push(`${t.id}: "${c}" uses "${vague}"; say what the code does instead`);
       if (BROAD.test(c) && !EXCLUDES.test(c)) out.push(`${t.id}: "${c}" is broad; say what it excludes`);
     }
+    for (const rule of unenforcedRules(t.acceptanceCriteria)) out.push(`${t.id}: "${rule}" names no check; say which lint rule, script or test enforces it`);
     if (t.risk !== "low" && !t.outOfScope?.length) out.push(`${t.id}: ${t.risk} risk with nothing out of scope`);
     for (const id of t.adrRefs) if (!byId.has(id.match(/ADR-\d{4}/)?.[0] ?? id)) out.push(`${t.id}: cites ${id}, which the plan doesn't have`);
     for (const ref of clauseRefs([...t.acceptanceCriteria, t.description ?? ""].join("\n"))) {
@@ -139,7 +160,7 @@ export function taskWarnings(tasks: PlannedTask[], adrs: DraftAdr[]): string[] {
   });
 }
 
-export function planSummary(chosen: ArchOption | undefined, adrs: DraftAdr[], tasks: PlannedTask[], gaps: string[], conflicts: string[] = []): string {
+export function planSummary(chosen: ArchOption | undefined, adrs: DraftAdr[], tasks: PlannedTask[], gaps: string[], conflicts: string[] = [], gates: string[] = []): string {
   const starters = tasks.filter((t) => t.dependsOn.length === 0);
   const warnings = taskWarnings(tasks, adrs);
   return [
@@ -155,6 +176,7 @@ export function planSummary(chosen: ArchOption | undefined, adrs: DraftAdr[], ta
     ...(conflicts.length
       ? ["", `Conflicts the breakdown couldn't resolve (${conflicts.length}). The review would fail these tasks every round; discard and settle them in the brief:`, ...conflicts.map((c) => `  ⚡ ${c}`)]
       : []),
+    ...(gates.length ? ["", `Checks an ADR relies on that no task adds (${gates.length}). Each rule falls to review alone:`, ...gates.map((g) => `  ${g}`)] : []),
     ...(warnings.length
       ? ["", `Tasks a reviewer would have to interpret (${warnings.length}; all in plan.md):`, ...warnings.slice(0, 6).map((w) => `  ${w}`)]
       : []),

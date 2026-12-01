@@ -5,6 +5,8 @@
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { gateGaps, repoScripts } from "../quality";
+import { unenforcedRules } from "../summaries";
 import {
   addRelationText,
   adrsAddedBy,
@@ -55,6 +57,8 @@ export type CurrentPlan = {
   followUps: { taskId: string; text: string }[];
   /** The files git tracks in the repo, so drafts name real paths. Empty when git can't answer. */
   files?: string[];
+  /** The repo's package.json scripts, as "name: command" lines, so drafts know which checks exist. */
+  scripts?: string[];
 };
 
 /** `- R-12: text` and `- R-33 (now R-44, as fetch on refresh): text` lines, anywhere in the PRD. */
@@ -94,6 +98,7 @@ export function loadCurrentPlan(config: ProjectConfig, runsDir = join(ENGINE_ROO
     born: bornAdrs(runsDir, done, new Set(adrs.map((a) => a.ref.id))),
     followUps: journal.flatMap((j) => j.followUps.map((text) => ({ taskId: j.taskId, text }))),
     files: repoFiles(config.repoDir),
+    scripts: repoScripts(config.repoDir),
   };
 }
 
@@ -369,6 +374,9 @@ export function checkAmend(x: AmendInput, built: AmendFiles, itemCount: number):
     const where = `${t.id} (${t.title})`;
     if (!t.acceptanceCriteria?.length) problems.push({ node: "tasks", text: `${where} has no acceptance criteria` });
     if (!t.outOfScope?.length) problems.push({ node: "tasks", text: `${where} has no out-of-scope list` });
+    for (const rule of unenforcedRules(t.acceptanceCriteria ?? [])) {
+      problems.push({ node: "tasks", text: `${where}: "${rule}" is a rule over many files that names no check; name the lint rule, script or test that enforces it, and add that check if it doesn't exist` });
+    }
     if (!t.requirementIds?.length) problems.push({ node: "tasks", text: `${where} names no requirement` });
     for (const id of t.requirementIds ?? []) if (!reqIds.has(id)) problems.push({ node: "tasks", text: `${where} names requirement ${id}, which doesn't exist` });
     for (const id of t.adrRefs ?? []) if (!adrIds.has(id)) problems.push({ node: "tasks", text: `${where} names ${id}, which doesn't exist` });
@@ -390,9 +398,25 @@ export function checkAmend(x: AmendInput, built: AmendFiles, itemCount: number):
   for (const p of checkAdrs(built.adrRefs)) if (!before.has(p)) problems.push({ node: "adrs", text: p });
   for (const a of x.adrs) for (const r of a.relations) if (!RELATION_KINDS.includes(r.kind as RelationKind)) problems.push({ node: "adrs", text: `${a.id}: unknown relation "${r.kind}"` });
   problems.push(...pathProblems(x));
+  problems.push(...gateProblems(x));
   const leftover = JSON.stringify([x.reqs, x.adrs, x.tasks]).match(placeholder);
   if (leftover) problems.push({ node: "tasks", text: `${leftover[0]} is referenced but never defined` });
   return problems;
+}
+
+/**
+ * New ADR clauses enforced by a check the repo doesn't have and no task in
+ * the amended plan adds. Existing ADRs aren't checked: their rules predate
+ * the gates.
+ */
+export function gateProblems(x: AmendInput): Problem[] {
+  const gone = new Set(x.tasks.dropped.map((t) => t.id));
+  const updated = new Map(x.tasks.updated.map((t) => [t.id, t]));
+  const tasks = [...x.plan.tasks.filter((t) => !gone.has(t.id)).map((t) => updated.get(t.id) ?? t), ...x.tasks.added];
+  return gateGaps(x.adrs, tasks, [...(x.plan.scripts ?? []), ...(x.plan.files ?? [])]).map((g) => ({
+    node: "tasks" as const,
+    text: `${g}. Add the check to the earliest new or updated task that relies on it, or give it a task of its own`,
+  }));
 }
 
 /**

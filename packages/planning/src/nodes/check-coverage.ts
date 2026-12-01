@@ -1,4 +1,5 @@
-import { logEntry, noul, type FlowDeps } from "@flows/core";
+import { logEntry, noul, repoFiles, type FlowDeps } from "@flows/core";
+import { gateGaps, repoScripts } from "../quality";
 import { conflictText, findConflicts } from "../conflicts";
 import { reqList } from "./shared";
 import type { PlanningState, PlanningUpdate } from "../state";
@@ -10,9 +11,11 @@ import { mvp } from "../summaries";
  * state (the task list). A requirement counts as covered at p >= 0.6. Then
  * plain code finds tasks that trace back to no MVP requirement. Last, a
  * model looks for criteria that contradict a requirement, a decision or
- * another task, which the review would fail every round.
+ * another task, which the review would fail every round. Plain code then
+ * finds ADR clauses enforced by a check that neither the repo nor any task
+ * adds.
  *
- * Reads `requirements`, `adrs` and `tasks`. Writes `coverage` and `conflicts`.
+ * Reads `requirements`, `adrs` and `tasks`. Writes `coverage`, `conflicts` and `gates`.
  */
 export const checkCoverage =
   (deps: FlowDeps) =>
@@ -42,11 +45,14 @@ export const checkCoverage =
       tasks: s.tasks,
     });
     const conflicts = found.conflicts.map(conflictText);
+    const gates = gateGaps(s.adrs, s.tasks, [...repoScripts(deps.config.repoDir), ...repoFiles(deps.config.repoDir)]);
     return {
       coverage,
       conflicts,
+      gates,
       log: [
         logEntry("planning.coverage", { note: `${deps.judge.name}: gaps [${gaps.join(", ")}], orphan tasks [${orphans.join(", ")}]` }),
+        logEntry("planning.gates", { note: `${gates.length} check(s) no task adds`, details: gates.length ? gates : undefined }),
         logEntry("planning.conflicts", { model: found.model, costUsd: found.costUsd, note: `${conflicts.length} conflict(s)`, details: conflicts.length ? conflicts : undefined }),
       ],
     };
