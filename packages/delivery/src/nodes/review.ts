@@ -56,7 +56,15 @@ export const review =
     const conflicts = all.filter((f) => !f.kept && isConflict(f));
     const reportPath = writeRunFile(runDir(deps.config, s.runId), `review-${round}.md`, out.report ?? "");
     return {
-      review: { verdict: out.verdict ?? "escalate", reason: out.verdictReason ?? "", findings: kept, conflicts, report: out.report ?? "", reportPath },
+      review: {
+        verdict: out.verdict ?? "escalate",
+        reason: out.verdictReason ?? "",
+        findings: kept,
+        conflicts,
+        report: out.report ?? "",
+        reportPath,
+        ...(delta !== undefined && !delta.trim() ? { unchanged: true } : {}),
+      },
       fixNotes: kept.map(findingNote),
       reviewedTree: s.tree,
       ledger: [

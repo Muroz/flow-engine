@@ -8,6 +8,7 @@ Rules:
 - **Requirements and decisions:** the requirement ids it serves and the ADRs it must respect. Cite one clause as "ADR-0001 clause 3".
 - **Dependencies:** dependsOn lists the tasks that must be merged first, done or new. Keep the graph shallow.
 - **Acceptance criteria:** each one a single observable behaviour, checkable from a diff plus tests. Name the files, commands or inputs. No words a reviewer must interpret, such as robust, properly or gracefully.
+- **Paths:** name only files in FILES IN THE REPO, or new files this task or a todo task creates. Put a new test in a folder that already holds tests, next to tests of the same kind. A criterion that names a file that isn't there can never pass review.
 - **Out of scope:** required on every new or updated task. List what a reviewer might expect but this task doesn't do, naming the sibling task that does it ("Fetching first: T-new-2").
 - **Risk:** high for anything that runs external programs, writes to the user's files or reads input the user didn't write.
 - **Rejected decisions:** for each ADR the owner rejected, add a task that changes the code that follows it.
@@ -33,6 +34,9 @@ DONE TASKS (id: title):
 
 TODO TASKS, IN FULL:
 {{todo}}
+
+FILES IN THE REPO:
+{{files}}
 
 {{problems}}
 

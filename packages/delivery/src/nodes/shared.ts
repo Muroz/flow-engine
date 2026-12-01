@@ -1,5 +1,6 @@
 /** Helpers that more than one delivery node, or the routing, uses. */
-import { costLimit, totalCost, type FlowDeps, type GateDecision, type GateRequest } from "@flows/core";
+import { costLimit, totalCost, type FlowDeps, type GateDecision, type GateRequest, type TriagedFinding } from "@flows/core";
+import { rank } from "@flows/review";
 import { interrupt, type LangGraphRunnableConfig } from "@langchain/langgraph";
 import type { DeliveryState } from "../state";
 
@@ -36,6 +37,35 @@ export const overBudget = (deps: FlowDeps, s: DeliveryState) => {
   const limit = runCostLimit(deps, s);
   return limit > 0 && spentSince(s) >= limit;
 };
+
+/** Lower-case words, for comparing finding titles. */
+const words = (t: string) => new Set(t.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
+
+/**
+ * Whether two finding titles name the same problem. Reviewers reword a title
+ * between rounds ("the offline integration test the criterion names" became
+ * "test/integration/offline.integration.test.ts"), so this compares words:
+ * at least half of all the words in either title must be shared.
+ */
+export function similarTitle(a: string, b: string): boolean {
+  const x = words(a);
+  const y = words(b);
+  const shared = [...x].filter((w) => y.has(w)).length;
+  return shared / (x.size + y.size - shared || 1) >= 0.5;
+}
+
+/**
+ * The blocking findings from the last review that the agent already declined
+ * in an earlier round. The agent gave its reason and the reviewer raised them
+ * again, so another round ends the same way; only a person can settle them.
+ * In T-032 this went on for twelve rounds.
+ */
+export function stuckFindings(s: DeliveryState): TriagedFinding[] {
+  const declined = (s.ledger ?? []).filter((p) => p.status === "declined");
+  return (s.review?.findings ?? []).filter(
+    (f) => rank(f.judgedSeverity) >= rank("major") && declined.some((p) => similarTitle(p.title, f.title)),
+  );
+}
 
 /** Pause the graph and hand a GateRequest to whoever is driving it. */
 export function gate(req: GateRequest): GateDecision {

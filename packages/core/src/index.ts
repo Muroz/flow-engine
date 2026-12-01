@@ -10,3 +10,4 @@ export * from "./prompts";
 export * from "./log";
 export * from "./deps";
 export * from "./gates";
+export * from "./paths";

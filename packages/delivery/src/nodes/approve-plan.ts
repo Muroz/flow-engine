@@ -4,7 +4,8 @@ import { gate } from "./shared";
 
 /**
  * Human gate, open when the plan's risk is above `delivery.autoApproveRisk`,
- * or when a criterion needs a command the agent can't run. approve goes on to implement, with your notes
+ * when a criterion needs a command the agent can't run, or when the task
+ * names a path that doesn't fit the repo. approve goes on to implement, with your notes
  * for the agent; revise sends your notes back to `makePlan`; reject ends the
  * run.
  *
@@ -20,6 +21,14 @@ export const approvePlan = async (s: DeliveryState): Promise<DeliveryUpdate> => 
             "The agent can't run a command these criteria need:",
             ...s.plan!.toolGaps.map((g) => `  - ${g}`),
             "Add the command to delivery.agentTools in .flows.yaml and run again, or approve with a note that says how to do it with the commands it has.",
+            "",
+          ]
+        : []),
+      ...(s.plan!.pathGaps?.length
+        ? [
+            "The task names paths that don't fit the repo:",
+            ...s.plan!.pathGaps.map((g) => `  - ${g}`),
+            "No code change can meet a criterion that names the wrong file, and the review checks the criterion as written. Reject, correct the task in the plan, and deliver it again.",
             "",
           ]
         : []),

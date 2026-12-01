@@ -9,6 +9,8 @@ export type DeliveryPlan = {
   risk: Risk;
   /** Acceptance criteria the agent can't meet with its allowed commands, each with the command it would need. Any opens the plan gate. */
   toolGaps?: string[];
+  /** Paths the task names that don't fit the repo, from `pathGaps`. Any opens the plan gate. */
+  pathGaps?: string[];
 };
 
 export type CheckResult = { command: string; status: "passed" | "failed" | "not run"; seconds: number };
@@ -54,6 +56,8 @@ export type DeliveryState = {
     conflicts?: TriagedFinding[];
     report: string;
     reportPath?: string;
+    /** A later round where the agent changed nothing since the last review. */
+    unchanged?: boolean;
   };
   /** Every finding sent to the agent, declined by it, or left for you, across rounds. Later reviews see it. */
   ledger: PriorFinding[];

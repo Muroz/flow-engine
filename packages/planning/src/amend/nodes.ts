@@ -5,6 +5,7 @@
 import { readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import {
+  layoutText,
   adrBrief,
   adrHeading,
   loadPrompt,
@@ -237,6 +238,7 @@ export const amendAdrs =
         answers: s.answers,
         rework: rework.length ? rework.map((v) => `- ${v.id}: ${v.note ?? "(no note)"}`).join("\n") : "(none)",
         adrs: plan.adrs.map((a) => `${adrBrief(a.ref)}\nStatus: ${a.ref.status}`).join("\n\n"),
+        files: layoutText(plan.files ?? []),
         problems: problemsText(s, "adrs"),
       }),
     });
@@ -275,6 +277,7 @@ export const amendTasks =
         rejected: rejected.length ? rejected.map((v) => `- ${v.id}: ${proposed(plan, v.id)?.ref.title ?? ""}${v.note ? ` (owner: ${v.note})` : ""}`).join("\n") : "(none)",
         done: plan.tasks.filter((t) => t.status === "done").map((t) => `- ${t.id}: ${t.title}`).join("\n") || "(none)",
         todo: YAML.stringify(plan.tasks.filter((t) => t.status === "todo")) || "(none)",
+        files: layoutText(plan.files ?? []),
         problems: problemsText(s, "tasks"),
       }),
     });

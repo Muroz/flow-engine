@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MockJudge, MockModelClient, type FlowDeps, type ProjectConfig } from "@flows/core";
 import { END } from "@langchain/langgraph";
-import { afterChecks, afterEscalate, afterImplement, afterMerge, afterPlanGate, afterReview, afterRisk, decisionNote, pickComments } from "../src/nodes";
+import { afterChecks, afterEscalate, afterImplement, afterMerge, afterPlanGate, afterReview, afterRisk, decisionNote, pickComments, similarTitle } from "../src/nodes";
 import type { DeliveryState } from "../src/state";
 
 const deps = {
@@ -36,6 +36,40 @@ test("a fix after a blocked round goes to you, since the next round would hit th
   assert.equal(afterReview(deps)(s({ review: fix, blocked })), "escalate");
   assert.equal(afterReview(deps)(s({ review: fix, blocked: { items: [], denied: ["git --version"] } })), "implement", "denials alone don't stop the run");
   assert.equal(afterReview(deps)(s({ review: { ...fix, verdict: "pass" }, blocked })), "explainWork", "a pass still goes on; the gates list what was blocked");
+});
+
+test("a path that doesn't fit the repo opens the plan gate, whatever the risk", () => {
+  const plan = { summary: "", steps: [], risk: "low" as const, pathGaps: ["`test/x.test.ts` doesn't exist"] };
+  assert.equal(afterRisk(deps)(s({ plan })), "approvePlan");
+});
+
+// The titles T-032's review and agent used in rounds 1 to 3.
+const T032 = [
+  "Extend the offline integration test the criterion names, or get ADR-0021 accepted first",
+  "Extend test/integration/offline.integration.test.ts with the Inter font check, or get ADR-0021 accepted first",
+  "Extend test/integration/offline.integration.test.ts with the Inter check, or get ADR-0021 accepted and the criterion reworded",
+];
+
+test("a reworded finding title still matches; a different finding doesn't", () => {
+  assert.ok(similarTitle(T032[0]!, T032[1]!));
+  assert.ok(similarTitle(T032[1]!, T032[2]!));
+  assert.ok(!similarTitle(T032[2]!, "Flag remote <link> hrefs written as JSX expressions in .tsx files"));
+});
+
+test("a blocking finding the agent already declined goes to you, not back to the agent", () => {
+  const finding = (title: string, judgedSeverity = "major") => ({ title, judgedSeverity, reviewer: "spec" }) as any;
+  const declined = { round: 2, reviewer: "spec", severity: "major" as const, title: T032[1]!, rationale: "", status: "declined" as const, note: "needs a person" };
+  const fix = (title: string, sev?: string) => ({ verdict: "fix" as const, reason: "", findings: [finding(title, sev)], report: "" });
+  assert.equal(afterReview(deps)(s({ review: fix(T032[2]!), ledger: [declined] })), "escalate");
+  assert.equal(afterReview(deps)(s({ review: fix("Flag remote <link> hrefs"), ledger: [declined] })), "implement", "a new finding still goes to the agent");
+  assert.equal(afterReview(deps)(s({ review: fix(T032[2]!), ledger: [{ ...declined, status: "sent" }] })), "implement", "sent once isn't declined");
+  assert.equal(afterReview(deps)(s({ review: fix(T032[2]!, "minor"), ledger: [declined] })), "implement", "only blocking findings count");
+});
+
+test("a fix after a round that changed nothing goes to you", () => {
+  const fix = { verdict: "fix" as const, reason: "", findings: [], report: "" };
+  assert.equal(afterReview(deps)(s({ review: { ...fix, unchanged: true } })), "escalate");
+  assert.equal(afterReview(deps)(s({ review: fix })), "implement");
 });
 
 test("the agent's spend counts toward the cost limit", () => {

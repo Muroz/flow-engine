@@ -1,4 +1,4 @@
-import { adrBrief, loadAdrs, loadPrompt, logEntry, modelFor, parseJsonReply, render, type FlowDeps } from "@flows/core";
+import { adrBrief, loadAdrs, loadPrompt, logEntry, modelFor, parseJsonReply, pathGaps, render, repoFiles, type FlowDeps } from "@flows/core";
 import { agentTools, commandsBrief } from "../agents/claude-code";
 import type { DeliveryState, DeliveryUpdate } from "../state";
 import { bullets } from "./shared";
@@ -33,15 +33,24 @@ export const makePlan =
     });
     const p = parseJsonReply<{ summary?: string; steps?: string[]; toolGaps?: unknown }>(res.text, {});
     const toolGaps = checksTools && Array.isArray(p.toolGaps) ? p.toolGaps.map(String).filter((g) => g.trim()) : [];
+    // A criterion naming a file that isn't there can't be met by any code
+    // change, and the review would send it back every round.
+    const gaps = deps.offline ? [] : pathGaps([s.task.description ?? "", ...s.task.acceptanceCriteria], repoFiles(deps.config.repoDir, s.base));
     return {
-      plan: { summary: p.summary ?? "", steps: p.steps ?? [], risk: s.task.risk, ...(toolGaps.length ? { toolGaps } : {}) },
+      plan: {
+        summary: p.summary ?? "",
+        steps: p.steps ?? [],
+        risk: s.task.risk,
+        ...(toolGaps.length ? { toolGaps } : {}),
+        ...(gaps.length ? { pathGaps: gaps } : {}),
+      },
       planFeedback: undefined,
       log: [
         logEntry("delivery.plan", {
           model: res.model,
           costUsd: res.costUsd,
-          note: `${p.steps?.length ?? 0} steps${toolGaps.length ? `, ${toolGaps.length} criterion(s) need a command the agent can't run` : ""}`,
-          details: toolGaps.length ? toolGaps : undefined,
+          note: `${p.steps?.length ?? 0} steps${toolGaps.length ? `, ${toolGaps.length} criterion(s) need a command the agent can't run` : ""}${gaps.length ? `, ${gaps.length} path(s) that don't fit the repo` : ""}`,
+          details: toolGaps.length || gaps.length ? [...toolGaps, ...gaps] : undefined,
         }),
       ],
     };

@@ -2,7 +2,7 @@ import { logEntry, totalCost, type FlowDeps, type TriagedFinding } from "@flows/
 import { rank } from "@flows/review";
 import type { DeliveryState, DeliveryUpdate } from "../state";
 import { decisionNote, findingNote, openItems } from "./review";
-import { attemptLimit, attemptsLeft, gate, overBudget, raisedLimit, runCostLimit, spentSince } from "./shared";
+import { attemptLimit, attemptsLeft, gate, overBudget, raisedLimit, runCostLimit, spentSince, stuckFindings } from "./shared";
 
 /** One line per review round so far, such as "round 2: fix, 2 major/blocker finding(s)". */
 export function roundHistory(s: DeliveryState): string[] {
@@ -14,8 +14,9 @@ const blocking = (f: TriagedFinding) => rank(f.judgedSeverity) >= rank("major");
 
 /**
  * Human gate, open when the run is stuck: the agent changed nothing, the cost
- * limit is spent, the agent was blocked by a denied command, the attempts
- * are used up, or the reviewer asked for a person. retry gives `delivery.retryAttempts` more attempts, resets the
+ * limit is spent, the agent was blocked by a denied command, the reviewer
+ * raised again a finding the agent declined, the attempts are used up, or the
+ * reviewer asked for a person. retry gives `delivery.retryAttempts` more attempts, resets the
  * cost limit and passes your notes to the agent; accept goes on to the
  * walkthrough; abort ends the run.
  *
@@ -29,12 +30,17 @@ export const escalate =
     const spent = spentSince(s);
     const empty = !s.diff?.trim();
     const blocked = s.blocked?.items ?? [];
+    const stuck = s.review?.verdict === "fix" ? stuckFindings(s) : [];
     const why = empty
       ? "The agent changed nothing. Its last message:"
       : overBudget(deps, s)
       ? `Cost limit: $${spent.toFixed(2)} spent, limit $${runCostLimit(deps, s).toFixed(2)} for ${s.plan?.risk ?? s.task.risk} risk (delivery.maxCostUsd).`
       : blocked.length
       ? "The agent couldn't finish this work, because a command it needed was denied:"
+      : stuck.length
+      ? "The reviewer and the agent disagree, and another round won't change that. The agent declined these and the reviewer raised them again:"
+      : s.review?.verdict === "fix" && s.review.unchanged
+      ? "The agent changed nothing since the last review, and the review still asks for fixes."
       : !attemptsLeft(deps, s)
         ? `Out of attempts: ${s.attempts} of ${attemptLimit(deps, s)} used and still not passing.`
         : `The reviewer wants a person to look: ${s.review?.reason ?? "unknown"}`;
@@ -53,6 +59,12 @@ export const escalate =
               ...blocked.map((b) => `  ${b}`),
               ...(s.blocked!.denied.length ? ["Denied commands:", ...s.blocked!.denied.slice(0, 6).map((c) => `  ${c}`)] : []),
               "To unblock it, add the command to delivery.agentTools in .flows.yaml and run the task again, or retry with a note that says how to do it with the commands it has.",
+            ]
+          : []),
+        ...(stuck.length && !empty && !blocked.length
+          ? [
+              ...stuck.map((f) => `  ${findingNote(f)}`),
+              "Settle it yourself: retry with a note that decides it, accept to go on to the merge gate as it is, or abort and correct the task in the plan. A retry without a note runs one round and comes back here.",
             ]
           : []),
         "",

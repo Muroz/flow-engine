@@ -290,3 +290,31 @@ test("asTask keeps only the ids in its id lists", async () => {
   assert.deepEqual(t.requirementIds, ["R-52"]);
   assert.deepEqual(t.dependsOn, ["T-030", "T-new-2"]);
 });
+
+test("checkAmend sends back paths that don't fit the repo, to the draft that wrote them", () => {
+  const { config, runsDir } = fixture();
+  const plan = { ...loadCurrentPlan(config, runsDir), files: ["src/items.ts", "e2e/items.spec.ts"] };
+  const x = input(plan, {
+    tasks: {
+      added: [
+        task({ id: "T-004", acceptanceCriteria: ["`test/integration/offline.integration.test.ts` is extended to check the label"] }),
+        task({ id: "T-005", title: "Shift test", acceptanceCriteria: ["`test/e2e/shift.e2e.test.ts` measures layout shift"] }),
+        task({ id: "T-006", title: "Label test", acceptanceCriteria: ["`e2e/label.spec.ts` checks the label", "`src/items.ts` is extended"] }),
+      ],
+      updated: [],
+      dropped: [],
+      feedbackMap: [{ item: 1, answeredBy: ["T-004"] }],
+    },
+    adrs: [{ id: "ADR-0003", title: "Labels are tested offline", context: "R-3.", clauses: ["`test/integration/offline.integration.test.ts` launches the app offline."], consequences: "None.", relations: [] }],
+  });
+  const problems = checkAmend(x, buildFiles(x), 1).filter((p) => /`/.test(p.text));
+  assert.deepEqual(
+    problems.map((p) => [p.node, p.text.split(":")[0]]),
+    [
+      ["tasks", "T-004 (Overdue label)"],
+      ["tasks", "T-005 (Shift test)"],
+      ["adrs", "ADR-0003 (Labels are tested offline)"],
+    ],
+  );
+  assert.match(problems[0]!.text, /tests live in `e2e\/`/);
+});

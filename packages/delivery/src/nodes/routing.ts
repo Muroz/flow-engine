@@ -6,7 +6,7 @@
 import type { FlowDeps } from "@flows/core";
 import { END } from "@langchain/langgraph";
 import type { DeliveryState } from "../state";
-import { attemptsLeft, overBudget } from "./shared";
+import { attemptsLeft, overBudget, stuckFindings } from "./shared";
 
 const riskRank = (r: string) => ["none", "low", "medium", "high"].indexOf(r);
 
@@ -16,7 +16,7 @@ const riskRank = (r: string) => ["none", "low", "medium", "high"].indexOf(r);
  * can't run. The agent would only find that out rounds later.
  */
 export const afterRisk = (deps: FlowDeps) => (s: DeliveryState) =>
-  s.plan!.toolGaps?.length || riskRank(s.plan!.risk) > riskRank(deps.config.delivery.autoApproveRisk) ? "approvePlan" : "implement";
+  s.plan!.toolGaps?.length || s.plan!.pathGaps?.length || riskRank(s.plan!.risk) > riskRank(deps.config.delivery.autoApproveRisk) ? "approvePlan" : "implement";
 
 /** After the plan gate: reject ends the run, revise goes back to `makePlan`, approve goes on. */
 export const afterPlanGate = (s: DeliveryState) => (s.outcome === "rejected" ? END : s.planFeedback ? "makePlan" : "implement");
@@ -32,13 +32,15 @@ export const afterChecks = (deps: FlowDeps) => (s: DeliveryState) => {
 
 /**
  * pass goes to the walkthrough, fix retries while attempts and budget last,
- * anything else escalates. A fix after a round where the agent was blocked
- * escalates too: the next round would hit the same denied command.
+ * anything else escalates. A fix escalates early when another round can't
+ * change the answer: the agent was blocked by a denied command, it changed
+ * nothing since the last review, or the reviewer raised again a finding the
+ * agent already declined.
  */
 export const afterReview = (deps: FlowDeps) => (s: DeliveryState) => {
   const v = s.review?.verdict;
   if (v === "pass") return "explainWork";
-  if (s.blocked?.items.length) return "escalate";
+  if (s.blocked?.items.length || s.review?.unchanged || stuckFindings(s).length) return "escalate";
   if (v === "fix" && attemptsLeft(deps, s) && !overBudget(deps, s)) return "implement";
   return "escalate";
 };

@@ -9,7 +9,7 @@ The delivery flow takes one planned task from plan to merge gate. It writes a pl
 3. **Implement.** A coding agent writes the code in its own git worktree on branch `flows/<task>`, so your checkout never changes. See [Agents](#agents).
 4. **Checks.** Your own commands, such as tests, lint and a build, run against the agent's code. A failure goes back to the agent as a note, and the flow returns to step 3. See [Checks](#checks).
 5. **Review.** Once the checks pass, the [review flow](../review/README.md) reads the change. If it asks for fixes, they go back to the agent as notes, and the flow returns to step 3.
-6. **Stop rule.** After `delivery.maxAttempts` attempts, 3 by default, or the model spend `delivery.maxCostUsd` sets for the plan's risk, the flow stops and asks you what to do. It also asks when the review wants a person to decide, or when the agent changed nothing. See [When the flow gets stuck](#when-the-flow-gets-stuck).
+6. **Stop rule.** After `delivery.maxAttempts` attempts, 3 by default, or the model spend `delivery.maxCostUsd` sets for the plan's risk, the flow stops and asks you what to do. It also asks when the review wants a person to decide, or when another round can't change the answer. See [When the flow gets stuck](#when-the-flow-gets-stuck).
 7. **Walkthrough.** A model writes a plain-language account of the work for someone who hasn't read the code. See [Walkthroughs](#walkthroughs).
 8. **Merge gate.** You see the walkthrough, the checks and the review, then choose `merge`, `fix` or `reject`.
 
@@ -25,7 +25,7 @@ START → makePlan ◄──(revise)──────────────�
                                                        ▼ pass                             │
                                                runReview (subgraph) ─(fix, attempts left)─┤
                                                        │ pass                             │
-         escalate (gate) ◄─(escalate, out of attempts or over budget)                     │
+         escalate (gate) ◄─(escalate, out of attempts, over budget or stuck)              │
            │ retry ───────────────────────────────────────────────────────────────────────┤
            │ accept                                    ▼                                  │
            └─────────────────────────────────► explainWork                                │
@@ -41,7 +41,7 @@ The flow has three gates: the plan, only when it is risky; an escalation, only w
 |---|---|---|
 | `makePlan` | Generative | Writes a short plan from the task, its acceptance criteria and its ADRs. After a `revise`, it rewrites the plan from your notes. |
 | `assessRisk` | Judge | Rates the plan low, medium or high. It never rates below the risk that planning gave the task. |
-| `approvePlan` | Gate | Shows you the numbered steps and the acceptance criteria when the risk is above `delivery.autoApproveRisk`. Options: `approve`, `revise` with notes, or `reject`. |
+| `approvePlan` | Gate | Shows you the numbered steps and the acceptance criteria when the risk is above `delivery.autoApproveRisk`, a criterion needs a command the agent can't run, or the task names a path that doesn't fit the repo. Options: `approve`, `revise` with notes, or `reject`. |
 | `implement` | Agent | Writes the code. See [Agents](#agents). When the agent changes nothing, the flow skips checks and review and goes to the escalate gate. Offline runs skip that test, since the mock agent replays a fixed diff. |
 | `runChecks` | Deterministic | Runs `delivery.checks` in the worktree, in order, and records each command's result and time. It stops at the first failure, and the failure's output becomes a note for the next attempt. |
 | `runReview` | Subgraph | Runs the review flow on the diff and the task, and maps back only the verdict, findings and report. Each finding becomes a note for the next attempt, with the reviewer's reason. |
@@ -66,8 +66,8 @@ Plain code in `src/nodes/routing.ts` picks every branch. "Attempts left" means `
 | `runChecks` | A check failed, with attempts left and under budget | `implement` | `afterChecks` |
 | `runChecks` | A check failed, otherwise | `escalate` | `afterChecks` |
 | `runReview` | `pass` | `explainWork` | `afterReview` |
-| `runReview` | `fix`, with attempts left and under budget | `implement` | `afterReview` |
-| `runReview` | `escalate`, or `fix` out of attempts or over budget | `escalate` | `afterReview` |
+| `runReview` | `fix`, with attempts left and under budget, when another round can change the answer | `implement` | `afterReview` |
+| `runReview` | `escalate`, or `fix` out of attempts, over budget or stuck | `escalate` | `afterReview` |
 | `escalate` | `retry` | `implement` | `afterEscalate` |
 | `escalate` | `accept` | `explainWork` | `afterEscalate` |
 | `escalate` | `abort` | END | `afterEscalate` |
@@ -125,7 +125,13 @@ The Claude Code agent runs on your Claude plan. Its transcript reports a list pr
 
 ## When the flow gets stuck
 
-The escalate gate opens when the agent changes nothing, the flow runs out of attempts, it hits the cost limit, or a reviewer wants a person to look. It shows:
+The escalate gate opens when the agent changes nothing, the flow runs out of attempts, it hits the cost limit, or a reviewer wants a person to look. A `fix` verdict also comes here, with attempts left, when another round can't change the answer:
+
+- **Blocked:** the agent reported work it couldn't do because a command was denied.
+- **Unchanged:** the agent changed nothing since the last review.
+- **Declined:** a blocking finding matches one the agent already declined. The agent gave its reason and the reviewer raised it again, so only you can settle it. Titles match when at least half their words are shared, since reviewers reword them between rounds.
+
+It shows:
 
 - why it stopped, including the spend when it hit the cost limit, or the agent's last message when it changed nothing
 - one line per review round so far, such as `round 2: fix: 2 major/blocker finding(s)`
@@ -134,7 +140,7 @@ The escalate gate opens when the agent changes nothing, the flow runs out of att
 
 The full review report for the last round is linked from the gate. Options:
 
-- **`retry`** grants `delivery.retryAttempts` more attempts and starts the cost count again. Notes you add go to the agent.
+- **`retry`** grants `delivery.retryAttempts` more attempts and starts the cost count again. Notes you add go to the agent. After a stuck round, a retry without a note that settles the finding runs one round and comes back.
 - **`accept`** takes the work as it is and moves on to the walkthrough and the merge gate. The gate leaves it out when the agent changed nothing.
 - **`abort`** ends the run, after you confirm.
 

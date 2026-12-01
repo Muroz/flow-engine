@@ -4,7 +4,7 @@ Write one ADR for each decision a contributor could accidentally break, and none
 
 - **Title:** the decision itself, as a short statement. Not the topic.
 - **Context:** the forces at play: the requirements by id, the feedback, the constraints and what goes wrong without a decision.
-- **Clauses:** the decision as a numbered list. Each clause is one rule a reviewer can check against a diff. Put exceptions and limits in their own clauses. Name files, modules and commands where you can.
+- **Clauses:** the decision as a numbered list. Each clause is one rule a reviewer can check against a diff. Put exceptions and limits in their own clauses. Name files, modules and commands where you can, using only paths in FILES IN THE REPO or files a task will create.
 - **Trust:** when a decision runs external programs, reads files the user didn't write, or takes input from a network, give one clause that says what the app trusts and what it treats as hostile.
 - **Consequences:** what becomes easier and what becomes harder.
 - **Relations:** "Amends" with the clause numbers of the existing ADR it changes, "Supersedes" when it replaces an ADR whole, or "Related to". Code records the other side of each link. A new ADR gets a placeholder id, "ADR-new-1", "ADR-new-2" and so on, and may relate to another new one by that id.
@@ -24,6 +24,9 @@ ADRS TO REWORK:
 
 EXISTING DECISIONS, BY CLAUSE:
 {{adrs}}
+
+FILES IN THE REPO:
+{{files}}
 
 {{problems}}
 

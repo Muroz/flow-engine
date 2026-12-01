@@ -15,10 +15,13 @@ import {
   INVERSE,
   loadJournal,
   loadTasks,
+  namedPaths,
   parseAdrText,
+  pathGaps,
   renderAdr,
   replaceTaskText,
   RELATION_KINDS,
+  repoFiles,
   setAdrStatusText,
   setTaskStatusText,
   slugify,
@@ -50,6 +53,8 @@ export type CurrentPlan = {
   adrs: CurrentAdr[];
   born: BornAdr[];
   followUps: { taskId: string; text: string }[];
+  /** The files git tracks in the repo, so drafts name real paths. Empty when git can't answer. */
+  files?: string[];
 };
 
 /** `- R-12: text` and `- R-33 (now R-44, as fetch on refresh): text` lines, anywhere in the PRD. */
@@ -88,6 +93,7 @@ export function loadCurrentPlan(config: ProjectConfig, runsDir = join(ENGINE_ROO
     adrs,
     born: bornAdrs(runsDir, done, new Set(adrs.map((a) => a.ref.id))),
     followUps: journal.flatMap((j) => j.followUps.map((text) => ({ taskId: j.taskId, text }))),
+    files: repoFiles(config.repoDir),
   };
 }
 
@@ -383,8 +389,33 @@ export function checkAmend(x: AmendInput, built: AmendFiles, itemCount: number):
   const before = new Set(checkAdrs(x.plan.adrs.map((a) => a.ref)));
   for (const p of checkAdrs(built.adrRefs)) if (!before.has(p)) problems.push({ node: "adrs", text: p });
   for (const a of x.adrs) for (const r of a.relations) if (!RELATION_KINDS.includes(r.kind as RelationKind)) problems.push({ node: "adrs", text: `${a.id}: unknown relation "${r.kind}"` });
+  problems.push(...pathProblems(x));
   const leftover = JSON.stringify([x.reqs, x.adrs, x.tasks]).match(placeholder);
   if (leftover) problems.push({ node: "tasks", text: `${leftover[0]} is referenced but never defined` });
+  return problems;
+}
+
+/**
+ * Paths in the new and updated tasks and the new ADRs that don't fit the
+ * repo: a missing file named as existing, or a new test in a folder that
+ * holds none. A path another todo task creates counts as planned.
+ */
+export function pathProblems(x: AmendInput): Problem[] {
+  const files = x.plan.files ?? [];
+  if (!files.length) return [];
+  const textOf = (t: PlannedTask) => [t.description ?? "", ...(t.acceptanceCriteria ?? [])];
+  const changed = new Set([...x.tasks.added, ...x.tasks.updated].map((t) => t.id));
+  const todo = [...x.plan.tasks.filter((t) => t.status === "todo" && !changed.has(t.id)), ...x.tasks.added, ...x.tasks.updated];
+  const created = (except?: string) =>
+    todo.filter((t) => t.id !== except).flatMap((t) => textOf(t).flatMap((c) => namedPaths(c).filter((p) => !p.asExisting).map((p) => p.path)));
+  const problems: Problem[] = [];
+  for (const t of [...x.tasks.added, ...x.tasks.updated]) {
+    for (const gap of pathGaps(textOf(t), files, { planned: created(t.id) })) problems.push({ node: "tasks", text: `${t.id} (${t.title}): ${gap}` });
+  }
+  for (const a of x.adrs) {
+    const text = [a.context, ...a.clauses, a.consequences];
+    for (const gap of pathGaps(text, files, { planned: created(), strictTests: true })) problems.push({ node: "adrs", text: `${a.id} (${a.title}): ${gap}` });
+  }
   return problems;
 }
 

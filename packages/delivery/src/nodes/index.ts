@@ -21,4 +21,4 @@ export * from "./escalate";
 export * from "./explain-work";
 export * from "./approve-merge";
 export * from "./routing";
-export { overBudget, spentSince } from "./shared";
+export { overBudget, similarTitle, spentSince, stuckFindings } from "./shared";

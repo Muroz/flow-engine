@@ -6,7 +6,7 @@
  *   flows deliver --repo <dir> --task T-002 [--diff-file f] [--base main]
  *   flows plan    --repo <dir> --brief brief.md [--write]
  *   flows plan    --repo <dir> --amend feedback.md [--include-follow-ups] [--write]
- *   flows tasks   --repo <dir> [--done T-001,T-002] [--sync]
+ *   flows tasks   --repo <dir> [--done T-001,T-002] [--sync]     task DAG, with paths that don't fit the repo
  *   flows explain --repo <dir> --task T-002 [--diff-file f | --base main --head HEAD]
  *   flows adrs    --repo <dir>            ADR statuses and links, with broken links
  *   flows runs    [--repo <dir>]          paused runs
@@ -34,9 +34,11 @@ import {
   loadJournal,
   loadTasks,
   newRunId,
+  planPathGaps,
   setTaskStatusText,
   tasksPath,
   readyTasks,
+  repoFiles,
   runDir,
   totalCost,
   writeRunFile,
@@ -147,7 +149,10 @@ if (command === "tasks") {
   const ready = new Set(readyTasks(all, done).map((t) => t.id));
   const mark = (t: (typeof all)[number]) => (t.status === "done" || done.has(t.id) ? "✔" : t.status === "dropped" ? "✗" : ready.has(t.id) ? "▶" : "·");
   for (const t of all) console.log(`${mark(t)} ${t.id} [${t.risk}] ${t.title}  ← ${t.dependsOn.join(", ") || "—"}`);
-  process.exit(0);
+  // A task that names a wrong path can't pass review; deliver stops at the plan gate for it.
+  const gaps = planPathGaps(all, repoFiles(config.repoDir));
+  if (gaps.length) console.log(`\n⚠ Paths that don't fit the repo (${gaps.length}); correct them before you deliver:\n${gaps.map((g) => `  ${g}`).join("\n")}`);
+  process.exit(gaps.length ? 1 : 0);
 }
 
 const deps = createDeps(config, { offline: args.offline, claudeCode: args["claude-code"] });

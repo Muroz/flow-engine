@@ -111,7 +111,7 @@ To try delivery, set `delivery.agent: claude-code` in a low-risk project's `.flo
 | `flows deliver --repo <dir> --task <id> [--base main] [--diff-file <f>]` | Takes one task from plan to merge gate. `delivery.agent` in `.flows.yaml` picks who writes the code. |
 | `flows plan --repo <dir> --brief <file> [--write]` | Turns a brief into a PRD, ADRs and tasks. Writes a proposal under `runs/` unless you pass `--write`. |
 | `flows plan --repo <dir> --amend <file> [--include-follow-ups] [--write]` | Turns feedback on a delivered plan into new requirements, ADRs and tasks, written into the existing plan. Writes a proposal under `runs/` unless you pass `--write`. |
-| `flows tasks --repo <dir> [--done T-001,T-002] [--sync]` | Prints the task list and marks which tasks are done, dropped or ready to start. `--sync` marks done every task the delivery journal shows as merged. Needs no keys. |
+| `flows tasks --repo <dir> [--done T-001,T-002] [--sync]` | Prints the task list and marks which tasks are done, dropped or ready to start. `--sync` marks done every task the delivery journal shows as merged. It also lists paths in open tasks that don't fit the repo, and exits 1 when there are any. Needs no keys. |
 | `flows adrs --repo <dir>` | Lists the ADRs with their status, date, clause count and relations. Exits with code 1 if an ADR departs from the template or a link is broken. Needs no keys. |
 | `flows runs [--repo <dir>]` | Lists paused runs. |
 | `flows resume <run id>` | Picks a paused run up at the gate where you paused it. |
