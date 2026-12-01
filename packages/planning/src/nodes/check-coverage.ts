@@ -1,4 +1,6 @@
 import { logEntry, noul, type FlowDeps } from "@flows/core";
+import { conflictText, findConflicts } from "../conflicts";
+import { reqList } from "./shared";
 import type { PlanningState, PlanningUpdate } from "../state";
 import { mvp } from "../summaries";
 
@@ -6,9 +8,11 @@ import { mvp } from "../summaries";
  * Judge, then deterministic. One Jev call, many questions: "is R-1
  * covered?", "is R-2 covered?", … all answered in a single pass over the same
  * state (the task list). A requirement counts as covered at p >= 0.6. Then
- * plain code finds tasks that trace back to no MVP requirement.
+ * plain code finds tasks that trace back to no MVP requirement. Last, a
+ * model looks for criteria that contradict a requirement, a decision or
+ * another task, which the review would fail every round.
  *
- * Reads `requirements` and `tasks`. Writes `coverage`.
+ * Reads `requirements`, `adrs` and `tasks`. Writes `coverage` and `conflicts`.
  */
 export const checkCoverage =
   (deps: FlowDeps) =>
@@ -31,8 +35,19 @@ export const checkCoverage =
       return { requirementId: r.id, p, covered: p >= 0.6 };
     });
     const gaps = coverage.filter((c) => !c.covered).map((c) => c.requirementId);
+    const found = await findConflicts(deps, {
+      tag: "planning.conflicts",
+      requirements: reqList(scope),
+      adrs: s.adrs.map((a) => [`${a.id}: ${a.title}`, ...a.clauses.map((c, i) => `  ${i + 1}. ${c}`)].join("\n")).join("\n\n"),
+      tasks: s.tasks,
+    });
+    const conflicts = found.conflicts.map(conflictText);
     return {
       coverage,
-      log: [logEntry("planning.coverage", { note: `${deps.judge.name}: gaps [${gaps.join(", ")}], orphan tasks [${orphans.join(", ")}]` })],
+      conflicts,
+      log: [
+        logEntry("planning.coverage", { note: `${deps.judge.name}: gaps [${gaps.join(", ")}], orphan tasks [${orphans.join(", ")}]` }),
+        logEntry("planning.conflicts", { model: found.model, costUsd: found.costUsd, note: `${conflicts.length} conflict(s)`, details: conflicts.length ? conflicts : undefined }),
+      ],
     };
   };

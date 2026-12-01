@@ -64,6 +64,8 @@ export type PlanningState = {
   adrs: DraftAdr[];
   tasks: PlannedTask[];
   coverage: Coverage[];
+  /** Tasks whose criteria contradict a requirement, a decision or another task, from `checkCoverage`. */
+  conflicts: string[];
   breakdownRounds: number;
   planApproved?: boolean;
 

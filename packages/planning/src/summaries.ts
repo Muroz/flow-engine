@@ -139,7 +139,7 @@ export function taskWarnings(tasks: PlannedTask[], adrs: DraftAdr[]): string[] {
   });
 }
 
-export function planSummary(chosen: ArchOption | undefined, adrs: DraftAdr[], tasks: PlannedTask[], gaps: string[]): string {
+export function planSummary(chosen: ArchOption | undefined, adrs: DraftAdr[], tasks: PlannedTask[], gaps: string[], conflicts: string[] = []): string {
   const starters = tasks.filter((t) => t.dependsOn.length === 0);
   const warnings = taskWarnings(tasks, adrs);
   return [
@@ -152,6 +152,9 @@ export function planSummary(chosen: ArchOption | undefined, adrs: DraftAdr[], ta
     `Can start first (${starters.length}):`,
     ...starters.map((t) => `  ${t.id} ${t.title}`),
     ...(gaps.length ? ["", `Still not covered by any task: ${gaps.join(", ")}`] : []),
+    ...(conflicts.length
+      ? ["", `Conflicts the breakdown couldn't resolve (${conflicts.length}). The review would fail these tasks every round; discard and settle them in the brief:`, ...conflicts.map((c) => `  ⚡ ${c}`)]
+      : []),
     ...(warnings.length
       ? ["", `Tasks a reviewer would have to interpret (${warnings.length}; all in plan.md):`, ...warnings.slice(0, 6).map((w) => `  ${w}`)]
       : []),

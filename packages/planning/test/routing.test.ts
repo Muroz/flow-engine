@@ -16,3 +16,9 @@ test("coverage gaps send the breakdown back once, then go to you", () => {
   assert.equal(afterCoverage(s({ coverage: gap, breakdownRounds: 1 })), "breakdown");
   assert.equal(afterCoverage(s({ coverage: gap, breakdownRounds: 2 })), "approvePlan");
 });
+
+test("conflicts send the breakdown back once, then go to you", () => {
+  const conflicts = ['T-3: "no entry moves" contradicts R-22.'];
+  assert.equal(afterCoverage(s({ conflicts, breakdownRounds: 1 })), "breakdown");
+  assert.equal(afterCoverage(s({ conflicts, breakdownRounds: 2 })), "approvePlan");
+});

@@ -28,7 +28,7 @@ export const afterPick = (s: PlanningState) => {
 
 /** Coverage gaps get one more breakdown round, at most two in all. Then the plan gate. */
 export const afterCoverage = (s: PlanningState) =>
-  s.coverage.some((c) => !c.covered) && s.breakdownRounds < 2 ? "breakdown" : "approvePlan";
+  (s.coverage.some((c) => !c.covered) || s.conflicts?.length) && s.breakdownRounds < 2 ? "breakdown" : "approvePlan";
 
 /** An approved plan goes to `emit`; a discarded one ends the run. */
 export const afterPlanGate = (s: PlanningState) => (s.planApproved ? "emit" : END);

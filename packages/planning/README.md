@@ -33,7 +33,7 @@ START → intake → assessBrief ─(gaps)─► askQuestions → clarify (gate)
                pickArchitecture (gate) ───────────────────────────────────┘
                       ▼ pick
                writeAdrs → breakdown ◄─┐
-                              ▼        │ gaps, at most 2 rounds
+                              ▼        │ gaps or conflicts, at most 2 rounds
                         checkCoverage ─┘
                               ▼
                         approvePlan (gate) → emit → END
@@ -53,7 +53,7 @@ START → intake → assessBrief ─(gaps)─► askQuestions → clarify (gate)
 | `adjustOption` | Generative | Rewrites one option from your notes, then the options go back to `compareOptions`. |
 | `writeAdrs` | Generative | Writes ADRs for the chosen option. |
 | `breakdown` | Generative | Splits the work into tasks with dependencies and acceptance criteria. |
-| `checkCoverage` | Judge and deterministic | One judge call asks whether each requirement is covered. Plain code finds tasks that trace to no requirement. Gaps send the breakdown back once; after that, open gaps go to you. |
+| `checkCoverage` | Judge, deterministic and generative | One judge call asks whether each requirement is covered. Plain code finds tasks that trace to no requirement. A model call then looks for criteria that contradict a requirement, an ADR clause or another task: code can't meet both, so the review would fail the task every round. Gaps and conflicts send the breakdown back once, told that the requirements and ADRs stand; after that, what's left goes to you at the plan gate. |
 | `approvePlan` | Gate | Shows the architecture, the ADR titles, task counts by risk and size, the tasks that can start first and any gaps still open. The full task list is in `plan.md`. Options: `approve`, or `discard`, which ends the run without writing anything. |
 | `emit` | Deterministic | Writes the PRD, ADRs and `tasks.yaml`. |
 
@@ -76,7 +76,7 @@ Plain code in `src/nodes/routing.ts` picks every branch. Each edge that isn't li
 | `pickArchitecture` | `adjust` | `adjustOption` | `afterPick` |
 | `pickArchitecture` | `revise` | `proposeOption`, once per angle | `afterPick` |
 | `pickArchitecture` | `discard` | END, nothing written | `afterPick` |
-| `checkCoverage` | A requirement isn't covered and `breakdown` has run fewer than two times | `breakdown` | `afterCoverage` |
+| `checkCoverage` | A requirement isn't covered or a task conflicts, and `breakdown` has run fewer than two times | `breakdown` | `afterCoverage` |
 | `checkCoverage` | Otherwise | `approvePlan` | `afterCoverage` |
 | `approvePlan` | `approve` | `emit` | `afterPlanGate` |
 | `approvePlan` | `discard` | END, nothing written | `afterPlanGate` |
@@ -127,7 +127,7 @@ The coding agent builds a task from its text alone, and six reviewers check the 
 `flows plan --amend <feedback.md>` turns feedback on a delivered app into the next release, written into the existing plan rather than beside it. The graph lives in `src/amend/`:
 
 ```
-loadPlan → triageFeedback → settle 🙋 → amendRequirements → amendAdrs → amendTasks → numberAndCheck → approveAmend 🙋 → emitAmend
+loadPlan → triageFeedback → settle 🙋 → amendRequirements → amendAdrs → amendTasks → numberAndCheck → crossCheck → approveAmend 🙋 → emitAmend
 ```
 
 1. **Read the plan.** `loadPlan` reads the PRD, `plan/tasks.yaml`, every ADR and the delivery journal. A task the journal shows as merged but `tasks.yaml` doesn't mark gets `status: done`. It also finds the ADRs each merged delivery wrote, from the diff saved in that run's `state.json`.
@@ -135,7 +135,8 @@ loadPlan → triageFeedback → settle 🙋 → amendRequirements → amendAdrs 
 3. **Settle.** The first gate shows the items, the questions and the ADRs delivery wrote. Your notes answer the questions. A line such as `ADR-0012: reject, the env var is enough` deprecates that ADR and adds a task to change the code that follows it; `ADR-0013: rework: drop clause 2` asks for a new ADR that supersedes it. Every delivery-born ADR you don't name is accepted, together with every proposed ADR a done task follows.
 4. **Draft.** Three model calls draft new, reworded and superseded requirements, new ADRs, and new, updated and dropped tasks, with placeholder ids such as `T-new-1`. The tasks call also maps each feedback item to what answers it.
 5. **Number and check.** Code gives each placeholder the next free id, builds the files in memory and checks them: ids that exist, no dependency cycle, done tasks untouched, every new or updated task with criteria and an out-of-scope list, every feedback item answered, file paths that fit the repo, and `checkAdrs`. A path fails when the text treats a missing file as existing, or puts a new test in a folder that holds no tests. The drafts see the repo's file list, so they rarely guess. A problem goes back to the draft that caused it, at most twice. Code also adds the other side of any ADR link only one side records, and doesn't count an ADR problem the plan already had.
-6. **Approve.** The second gate shows `changes.md`. `approve` writes the files, `revise` sends your notes back to the requirements step and `discard` ends the run.
+6. **Cross-check.** Once the checks pass or the rounds run out, a model call looks for new or updated criteria that contradict a requirement, an ADR clause or another todo task. For example, a criterion that no list entry may move during a scan, against a requirement that sorts unloaded repos to the end. These go to the gate, not back to a draft, since settling one means picking a side.
+7. **Approve.** The second gate shows `changes.md`, with any conflicts first. `approve` writes the files, `revise` sends your notes back to the requirements step and `discard` ends the run.
 
 The files change in place: the PRD gains a section of new requirements and marks superseded ones as `- R-33 (now R-44, ...)`; `tasks.yaml` keeps every untouched task byte for byte; an existing ADR changes only in its Status and Relations sections. `plan/feedback-<date>.md` maps each feedback item to what answers it. `--include-follow-ups` adds the minors the journal's reviews left open as feedback items.
 

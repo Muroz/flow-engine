@@ -23,6 +23,7 @@ import {
 } from "@flows/core";
 import { interrupt } from "@langchain/langgraph";
 import YAML from "yaml";
+import { conflictText, findConflicts } from "../conflicts";
 import { asClauses } from "../nodes/write-adrs";
 import {
   buildFiles,
@@ -56,6 +57,8 @@ export type AmendState = {
   adrs: AdrDraft[];
   tasks?: TaskDraft;
   problems: Problem[];
+  /** Contradictions `crossCheck` found between the drafts and the plan. They go to you at the gate, not back to a draft. */
+  conflicts: string[];
   fixRounds: number;
   decision?: "approve" | "revise" | "discard";
   emitted: string[];
@@ -357,17 +360,55 @@ export const numberAndCheck = async (s: AmendState): Promise<AmendUpdate> => {
   };
 };
 
+/**
+ * Generative. Once the drafts pass the checks, or the fix rounds run out,
+ * looks for criteria that contradict a requirement, a decision or another
+ * task. A drafting model that "fixed" one would pick a side for you, so they
+ * go to the gate.
+ */
+export const crossCheck =
+  (deps: FlowDeps) =>
+  async (s: AmendState): Promise<AmendUpdate> => {
+    const x = amendInput(s, today());
+    const built = buildFiles(x);
+    const changed = new Set([...x.tasks.added, ...x.tasks.updated].map((t) => t.id));
+    const live = built.adrRefs.filter((a) => !/superseded|deprecated|rejected/i.test(a.status ?? ""));
+    const r = await findConflicts(deps, {
+      tag: "amend.conflicts",
+      requirements: built.requirements.filter((q) => !q.supersededBy).map((q) => `- ${q.id}: ${q.text}`).join("\n"),
+      adrs: live.map((a) => adrBrief(a)).join("\n\n"),
+      tasks: built.tasks.filter((t) => changed.has(t.id)),
+      others: built.tasks.filter((t) => t.status === "todo" && !changed.has(t.id)),
+    });
+    const conflicts = r.conflicts.map(conflictText);
+    return {
+      conflicts,
+      log: [logEntry("amend.crossCheck", { model: r.model, costUsd: r.costUsd, note: conflicts.length ? `${conflicts.length} conflict(s)` : "no conflicts", details: conflicts.length ? conflicts : undefined })],
+    };
+  };
+
 /** Human gate. Shows `changes.md`; approve writes the files, revise sends your notes back to the requirements. */
 export const approveAmend =
   (detailDir: string) =>
   async (s: AmendState): Promise<AmendUpdate> => {
     const x = amendInput(s, today());
     const built = buildFiles(x);
-    const detailPath = writeRunFile(detailDir, "changes.md", changesText(x, built, s.items, s.problems));
+    const conflicts = s.conflicts ?? [];
+    const conflictSection = conflicts.length
+      ? `\n## Conflicts to settle\n\nThe review would fail these tasks every round, whatever the agent does. Revise with your choice for each.\n\n${conflicts.map((c) => `- ${c}`).join("\n")}\n`
+      : "";
+    const detailPath = writeRunFile(detailDir, "changes.md", changesText(x, built, s.items, s.problems) + conflictSection);
     const d = gate({
       gate: "amend-approve",
       title: `Approve amendment: ${x.reqs.added.length} requirement(s), ${x.adrs.length} ADR(s), ${x.tasks.added.length} new and ${x.tasks.updated.length} updated task(s)`,
       summary: [
+        ...(conflicts.length
+          ? [
+              `${conflicts.length} conflict(s) to settle. The review would fail these tasks every round; revise with your choice for each:`,
+              ...conflicts.map((c) => `  ⚡ ${c}`),
+              "",
+            ]
+          : []),
         ...(s.problems.length ? [`${s.problems.length} problem(s) left after ${s.fixRounds} round(s):`, ...s.problems.map((p) => `  ✗ ${p.text}`), ""] : []),
         ...x.tasks.added.map((t) => `+ ${t.id} [${t.risk}] ${t.title}  ← ${t.dependsOn.join(", ") || "—"}`),
         ...x.tasks.updated.map((t) => `~ ${t.id} ${t.title}`),
@@ -382,7 +423,7 @@ export const approveAmend =
     const decision = d.decision as AmendState["decision"];
     return {
       decision,
-      ...(decision === "revise" ? { answers: `${s.answers}\n\nOwner's notes on the last draft:\n${d.notes ?? "(none)"}`, fixRounds: 0, problems: [] } : {}),
+      ...(decision === "revise" ? { answers: `${s.answers}\n\nOwner's notes on the last draft:\n${d.notes ?? "(none)"}`, fixRounds: 0, problems: [], conflicts: [] } : {}),
       log: [logEntry("amend.approve", { note: d.decision })],
     };
   };

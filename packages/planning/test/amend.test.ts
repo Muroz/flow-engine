@@ -235,11 +235,11 @@ test("parseAdrVerdicts reads your notes and accepts every ADR you don't name", (
 
 test("problems go back to the earliest draft that caused one, at most twice", () => {
   const s = (over: Partial<AmendState>) => ({ problems: [], fixRounds: 1, ...over }) as AmendState;
-  assert.equal(afterCheck(s({})), "approveAmend");
+  assert.equal(afterCheck(s({})), "crossCheck");
   assert.equal(afterCheck(s({ problems: [{ node: "tasks", text: "x" }] })), "amendTasks");
   assert.equal(afterCheck(s({ problems: [{ node: "tasks", text: "x" }, { node: "adrs", text: "y" }] })), "amendAdrs");
   assert.equal(afterCheck(s({ problems: [{ node: "adrs", text: "y" }, { node: "requirements", text: "z" }] })), "amendRequirements");
-  assert.equal(afterCheck(s({ problems: [{ node: "tasks", text: "x" }], fixRounds: 2 })), "approveAmend");
+  assert.equal(afterCheck(s({ problems: [{ node: "tasks", text: "x" }], fixRounds: 2 })), "crossCheck");
 });
 
 test("an offline amend runs both gates, fixes its own draft once and writes the proposal", async () => {

@@ -9,6 +9,8 @@
  *            │                      ▲                ▲            │
  *            │                      └── problems ────┴────────────┤ numberAndCheck
  *            │ revise                  (at most 2 rounds)          ▼
+ *            │                                                 crossCheck
+ *            │                                                     ▼
  *            └──────────────────────────────────────────── approveAmend 🙋 → emitAmend → END
  */
 import type { FlowDeps, LogEntry } from "@flows/core";
@@ -18,6 +20,7 @@ import {
   amendRequirements,
   amendTasks,
   approveAmend,
+  crossCheck,
   emitAmend,
   loadPlan,
   numberAndCheck,
@@ -43,6 +46,7 @@ export const AmendAnnotation = Annotation.Root({
   adrs: Annotation<AdrDraft[]>({ reducer: last, default: () => [] }),
   tasks: Annotation<TaskDraft | undefined>,
   problems: Annotation<Problem[]>({ reducer: last, default: () => [] }),
+  conflicts: Annotation<string[]>({ reducer: last, default: () => [] }),
   fixRounds: Annotation<number>({ reducer: last, default: () => 0 }),
   decision: Annotation<AmendState["decision"]>,
   emitted: Annotation<string[]>({ reducer: last, default: () => [] }),
@@ -57,10 +61,11 @@ export const afterSettle = (s: AmendState) => (s.decision === "discard" ? END : 
 
 /**
  * Problems go back to the earliest draft that caused one, while rounds last:
- * a requirement problem redrafts everything after it too. Then the gate.
+ * a requirement problem redrafts everything after it too. Then the conflict
+ * check and the gate.
  */
 export const afterCheck = (s: AmendState) => {
-  if (!s.problems.length || s.fixRounds >= MAX_FIX_ROUNDS) return "approveAmend";
+  if (!s.problems.length || s.fixRounds >= MAX_FIX_ROUNDS) return "crossCheck";
   if (s.problems.some((p) => p.node === "requirements")) return "amendRequirements";
   return s.problems.some((p) => p.node === "adrs") ? "amendAdrs" : "amendTasks";
 };
@@ -87,6 +92,7 @@ export function buildAmendGraph(deps: FlowDeps, opts: AmendGraphOptions) {
     .addNode("amendAdrs", amendAdrs(deps))
     .addNode("amendTasks", amendTasks(deps))
     .addNode("numberAndCheck", numberAndCheck)
+    .addNode("crossCheck", crossCheck(deps))
     .addNode("approveAmend", approveAmend(opts.detailDir))
     .addNode("emitAmend", emitAmend(opts.outDir, opts.detailDir))
     .addEdge(START, "loadPlan")
@@ -96,7 +102,8 @@ export function buildAmendGraph(deps: FlowDeps, opts: AmendGraphOptions) {
     .addEdge("amendRequirements", "amendAdrs")
     .addEdge("amendAdrs", "amendTasks")
     .addEdge("amendTasks", "numberAndCheck")
-    .addConditionalEdges("numberAndCheck", afterCheck, ["amendRequirements", "amendAdrs", "amendTasks", "approveAmend"])
+    .addConditionalEdges("numberAndCheck", afterCheck, ["amendRequirements", "amendAdrs", "amendTasks", "crossCheck"])
+    .addEdge("crossCheck", "approveAmend")
     .addConditionalEdges("approveAmend", afterApprove, ["emitAmend", "amendRequirements", END])
     .addEdge("emitAmend", END)
     .compile({ checkpointer: opts.checkpointer ?? new MemorySaver() });

@@ -91,6 +91,9 @@ export function registerPlanningMocks(deps: FlowDeps): void {
           });
         case "amend.adrs":
           return JSON.stringify({ adrs: [] });
+        case "amend.conflicts":
+        case "planning.conflicts":
+          return JSON.stringify({ conflicts: [] });
         case "amend.tasks": {
           // The first draft leaves out the out-of-scope list, so the check loop has something to catch.
           const fixed = req.user.includes("PROBLEMS IN YOUR LAST DRAFT");
