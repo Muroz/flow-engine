@@ -62,6 +62,11 @@ test("a rule over many files must name what enforces it", () => {
   assert.deepEqual(unenforcedRules(["No file under `src/renderer` imports `electron`, and `pnpm lint:deps` fails on one that does."]), [], "names a script");
   assert.deepEqual(unenforcedRules(["A unit test asserts that no module but `remoteUrl.ts` parses a remote URL."]), [], "names a test");
   assert.deepEqual(unenforcedRules(["It cancels every request whose scheme is not file:."]), [], "about behaviour, not files");
+  // False positives from repo-dashboard's plan: a one-off migration and a scenario's outcome.
+  assert.deepEqual(unenforcedRules(["Any file still holding a literal value when this task starts is converted to tokens in this diff."]), [], "a migration");
+  assert.deepEqual(unenforcedRules(["Any stylesheet the rule reports at the start of this task gains a `:focus-visible` rule set."]), [], "a migration");
+  assert.deepEqual(unenforcedRules(["It then shows that mtimes are unchanged and that no file was created under the repo."]), [], "a scenario's outcome");
+  assert.deepEqual(unenforcedRules(["HEAD then equals the upstream, status is clean and no marker file exists."]), [], "a scenario's outcome");
   const warnings = taskWarnings([task({ id: "T-9", description: "Adds focus rings.", acceptanceCriteria: ["No rule sets `outline: none`."] })], []);
   assert.deepEqual(warnings, ['T-9: "No rule sets `outline: none`." names no check; say which lint rule, script or test enforces it']);
 });

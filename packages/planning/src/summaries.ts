@@ -116,11 +116,18 @@ const EXCLUDES = /\b(except|excluding|excludes|skip|skips|other than|outside of|
 const OVER_CODE = /\b(no|every|each|any|all)\s+(?:[\w-]+\s+){0,2}?(rules?|files?|modules?|imports?|selectors?|stylesheets?|components?|implementations?)\b/i;
 /** Words that name what enforces a claim: a lint rule, a script or a test. */
 const ENFORCER = /\b(lint\w*|eslint|stylelint|tsc|typecheck|tests?|specs?|asserts?|scripts?|checks?|checker)\b|`(?:pnpm|npm|yarn|npx|make) /i;
+/**
+ * A sentence about one moment rather than a standing rule: the files as they
+ * stand when the task starts, or what a scenario shows after a step, such as
+ * "It then shows that no file was created". The diff or the test covers it.
+ */
+const ONE_MOMENT = /\b(then|when this task (?:starts|begins)|at the start of this task|before this task|in this diff)\b/i;
 
 /**
  * The sentences in `criteria` that state a rule over many files or rules,
  * such as "No rule sets `outline: none` without a ring", and don't name what
- * enforces it. Left open, the agent writes its own checker and the review
+ * enforces it. A sentence about one moment, such as a migration of the files
+ * as they stand when the task starts, isn't a rule. Left open, the agent writes its own checker and the review
  * spends rounds on that checker's edge cases: T-035 in repo-dashboard took
  * three extra rounds that way.
  */
@@ -128,7 +135,7 @@ export function unenforcedRules(criteria: string[]): string[] {
   return criteria.flatMap((c) =>
     c
       .split(/(?<=[.;])\s+(?=[A-Z`])/)
-      .filter((sentence) => OVER_CODE.test(sentence) && !ENFORCER.test(sentence)),
+      .filter((sentence) => OVER_CODE.test(sentence) && !ENFORCER.test(sentence) && !ONE_MOMENT.test(sentence)),
   );
 }
 
