@@ -692,6 +692,20 @@ test("askedFiles takes the changed files an unseen answer names, other than the 
   assert.deepEqual(askedFiles({ verdict: "valid", evidence: "src/main/ipc/fastForward.ts:3", checked: true }, undefined, files), []);
 });
 
+test("the verifier reads an unchanged file a finding names by path, such as package.json", async () => {
+  // From T-051 in repo-dashboard: "add postcss to package.json" went three rounds although package.json already listed it.
+  const { askedFiles, relatedFiles } = await import("../src/nodes");
+  const files = ["scripts/check-renderer-boundaries.mts"];
+  const onDisk = new Set(["package.json", "scripts/check-renderer-boundaries.mts"]);
+  const exists = (p: string) => onDisk.has(p);
+  const finding = { file: "scripts/check-renderer-boundaries.mts", title: "Add postcss to devDependencies in package.json", rationale: "The script imports postcss.", suggestion: "Edit `package.json`." };
+  assert.deepEqual(relatedFiles(finding, files, exists), ["package.json"]);
+  assert.deepEqual(relatedFiles(finding, files), [], "without a checkout, changed files only");
+  const unseen = { verdict: "valid" as const, evidence: "Not verified: the verifier couldn't see the code it rests on (`package.json` was not shown; ../secrets.txt and /etc/hosts.txt)", checked: false };
+  assert.deepEqual(askedFiles(unseen, files[0], files, exists), ["package.json"]);
+  assert.deepEqual(askedFiles(unseen, files[0], files, () => true), ["package.json"], "never a path outside the checkout");
+});
+
 test("verify takes a second look at an unseen finding with the files the verifier asked for", async () => {
   const { MockModelClient } = await import("@flows/core");
   const { verify } = await import("../src/nodes");

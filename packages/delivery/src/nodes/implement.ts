@@ -240,7 +240,8 @@ export function agentPrompt(s: DeliveryState, deps: FlowDeps): string {
           "When a note offers more than one fix, pick the smallest one that solves the problem, such as a depth cap over a new identity scheme. Every line you add is reviewed next round, and new machinery brings new findings. " +
             "A note marked \"beyond the task\" is a real problem the task doesn't ask you to solve. Apply it only when the fix is small and local; otherwise decline it, and a person will decide.",
           "If a note contradicts an ADR, a project standard, an acceptance criterion or a change an earlier round asked for, don't apply it. " +
-            "End your reply with one line per note you didn't apply, in the form `Declined: <note title> — <reason>`. A person will decide.",
+            "If a note asks for something the code already has, change nothing for it, and cite the file and line that shows it. " +
+            "End your reply with one line per note you didn't apply, for either reason, in the form `Declined: <note title> — <reason>`. A person will decide.",
         ].join("\n\n")
       : "",
     "Build only what the acceptance criteria, the ADRs and the standards ask for. Add or update tests. Do not commit. " +

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { ANCHORS, loadPrompt, writingRules, logEntry, modelFor, parseJsonReply, render, SEVERITIES, type Anchor, type FlowDeps, type Severity, type Verification } from "@flows/core";
 import { decisionsText, priorText, TEST_FILE } from "../reviewers";
@@ -31,9 +31,10 @@ const MAX_BATCH = 5;
  * calls.
  *
  * Besides the cited file, it sees the list of changed files and up to three
- * other changed files: the tests for the cited file when a finding comes
- * from the tests reviewer, then the files the findings name, since a
- * finding about wiring often rests on a second file.
+ * other files: the tests for the cited file when a finding comes from the
+ * tests reviewer, then the changed files the findings name, since a finding
+ * about wiring often rests on a second file, then unchanged files they name
+ * by path, such as `package.json`.
  *
  * Reads `merged`, `context` and `input.workdir`. Writes `verified`. A
  * finding the verifier couldn't check, or couldn't see enough code to
@@ -67,10 +68,18 @@ export const verify =
     const template = loadPrompt("review/verify");
     const model = modelFor(deps.config, "verifier");
 
+    // Unchanged files the verifier may read: a regular file inside the checkout.
+    const workdir = state.input.workdir;
+    const exists = workdir
+      ? (p: string) => {
+          const full = join(workdir, p);
+          return full.startsWith(join(workdir, "/")) && existsSync(full) && statSync(full).isFile();
+        }
+      : undefined;
     let cost = 0;
     const checkGroup = async (group: MergedFinding[], asked: string[] = []): Promise<VerifiedFinding[]> => {
       const file = group[0]!.file;
-      const related = [...new Set([...asked, ...group.flatMap((f) => relatedFiles(f, ctx.files)).slice(0, MAX_RELATED)])];
+      const related = [...new Set([...asked, ...group.flatMap((f) => relatedFiles(f, ctx.files, exists)).slice(0, MAX_RELATED)])];
       const user = render(template, {
         ...shared,
         findings: group.map((f, i) => `### Finding ${i + 1}, from the ${f.reviewer} reviewer, rated ${f.severity}\n${findingText(f)}`).join("\n\n"),
@@ -102,8 +111,8 @@ export const verify =
     // for, with the changed files its answer names.
     const second = merged.flatMap((f) => {
       // A file it was already shown won't change its answer.
-      const shown = relatedFiles(f, ctx.files);
-      const asked = askedFiles(checked.get(f)!.verification, f.file, ctx.files).filter((x) => !shown.includes(x));
+      const shown = relatedFiles(f, ctx.files, exists);
+      const asked = askedFiles(checked.get(f)!.verification, f.file, ctx.files, exists).filter((x) => !shown.includes(x));
       return asked.length ? [{ f, asked }] : [];
     });
     const again = await Promise.all(second.map(({ f, asked }) => checkGroup([f], asked)));
@@ -139,15 +148,16 @@ const UNSEEN = "unseen";
 const UNSEEN_REASON = "the verifier couldn't see the code it rests on";
 
 /**
- * The changed files an "unseen" answer asks for, other than the cited file.
+ * The files an "unseen" answer asks for, other than the cited file: changed
+ * ones, and with `exists`, unchanged ones it names by their path.
  * The verifier sees the cited file and at most three others, and its answer
  * names what it lacked. In the repo-dashboard runs for T-025 to T-028, every
  * file the verifier asked for was in the diff, and one of those unchecked
  * findings forced a round on its own. Any other answer asks for nothing.
  */
-export function askedFiles(v: Verification, cited: string | undefined, files: string[]): string[] {
+export function askedFiles(v: Verification, cited: string | undefined, files: string[], exists?: (path: string) => boolean): string[] {
   if (v.checked || !v.evidence.includes(UNSEEN_REASON)) return [];
-  return namedFiles(v.evidence, files)
+  return [...namedFiles(v.evidence, files), ...(exists ? unchangedNamed(v.evidence, files, exists) : [])]
     .filter((x) => x !== cited)
     .slice(0, MAX_ASKED);
 }
@@ -270,14 +280,26 @@ const FILE_NAME = /[\w./-]+\.[a-z]{1,5}\b/gi;
  * feeds `scannedRepos`", "the check in openIpc.ts". A name matches a
  * changed file by its path, or by its last parts.
  */
-export function relatedFiles(f: Pick<MergedFinding, "file" | "title" | "rationale" | "suggestion"> & { reviewer?: string }, files: string[]): string[] {
+export function relatedFiles(f: Pick<MergedFinding, "file" | "title" | "rationale" | "suggestion"> & { reviewer?: string }, files: string[], exists?: (path: string) => boolean): string[] {
   const text = [f.title, f.rationale, f.suggestion ?? ""].join("\n");
   const out: string[] = f.reviewer === "tests" && f.file ? testsFor(f.file, files).slice(0, MAX_RELATED) : [];
-  for (const hit of namedFiles(text, files)) {
+  for (const hit of [...namedFiles(text, files), ...(exists ? unchangedNamed(text, files, exists) : [])]) {
     if (hit !== f.file && !out.includes(hit)) out.push(hit);
     if (out.length >= MAX_RELATED) break;
   }
   return out;
+}
+
+/**
+ * The files a text names by their exact path in the checkout that the diff
+ * doesn't change, such as `package.json`. A finding that something is
+ * missing from such a file can only be judged by reading it: in T-051 of
+ * repo-dashboard, "add postcss to package.json" went three rounds although
+ * package.json already listed it, because the verifier saw only changed files.
+ */
+export function unchangedNamed(text: string, files: string[], exists: (path: string) => boolean): string[] {
+  const names = [...new Set(text.match(FILE_NAME) ?? [])].map((n) => n.replace(/^\.\//, ""));
+  return names.filter((n) => !n.startsWith("/") && !n.split("/").includes("..") && !files.includes(n) && exists(n));
 }
 
 /** The changed files a text names, in the order it names them. A name matches a changed file by its path, or by its last parts. */
