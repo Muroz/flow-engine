@@ -4,6 +4,7 @@ What changed in the engine, newest first. Each entry ends with its commit.
 
 ## 2026-12-02
 
+- A merge at the merge gate that doesn't land, such as one that conflicts with a base that moved on, no longer ends the run as `merged`. The gate opens again with the reason: merge again after fixing it in the worktree, or choose `fix` to have the agent resolve the conflict markers.
 - An amend revise reads the feedback file again. Items added since triage join the plan, the feedback map and the check that every item has an answer; an unchanged file costs no model call.
 - The amend path check counts a path a task names in plain prose, not only in backticks, as one the task creates. (ba97235)
 - `flows runs` works without `--repo`; it used to fail on files in the runs folder such as `checkpoints.db`.

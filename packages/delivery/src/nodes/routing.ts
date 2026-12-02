@@ -49,5 +49,8 @@ export const afterReview = (deps: FlowDeps) => (s: DeliveryState) => {
 /** Routes on your answer. The gate can open with attempts left, so the attempt count can't stand in for it. */
 export const afterEscalate = (s: DeliveryState) => (s.outcome ? END : s.escalation === "accept" ? "explainWork" : "implement");
 
-/** After the merge gate: merge or reject ends the run, fix goes back to `implement`. */
-export const afterMerge = (s: DeliveryState) => (s.outcome ? END : "implement");
+/**
+ * After the merge gate: a merge that landed or a reject ends the run, a merge
+ * that didn't land opens the gate again, and fix goes back to `implement`.
+ */
+export const afterMerge = (s: DeliveryState) => (s.outcome ? END : s.mergeProblem ? "approveMerge" : "implement");

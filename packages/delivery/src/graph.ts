@@ -17,7 +17,9 @@
  *              └─────────────────────────────────► explainWork                                │
  *                                                          ▼                                  │
  *                                                 approveMerge (gate) ─(fix)──────────────────┘
- *                                                          ▼ merge or reject
+ *                                                     │    ▲
+ *                                                     └────┘ merge didn't land
+ *                                                          ▼ merge landed, or reject
  *                                                         END
  *
  * Three gates: the plan (only if risky or a criterion needs a command the
@@ -77,6 +79,7 @@ export const DeliveryAnnotation = Annotation.Root({
   escalation: Annotation<DeliveryState["escalation"]>,
   budgetFrom: Annotation<number>({ reducer: (_a, b) => b, default: () => 0 }),
   walkthrough: Annotation<DeliveryState["walkthrough"]>,
+  mergeProblem: Annotation<string | undefined>({ reducer: (_a, b) => b, default: () => undefined }),
   outcome: Annotation<DeliveryState["outcome"]>,
   log: Annotation<LogEntry[]>({ reducer: concat, default: () => [] }),
 });
@@ -103,7 +106,7 @@ export function buildDeliveryGraph(deps: FlowDeps, opts: { checkpointer?: BaseCh
     .addConditionalEdges("runReview", afterReview(deps), ["explainWork", "implement", "escalate"])
     .addConditionalEdges("escalate", afterEscalate, ["implement", "explainWork", END])
     .addEdge("explainWork", "approveMerge")
-    .addConditionalEdges("approveMerge", afterMerge, ["implement", END])
+    .addConditionalEdges("approveMerge", afterMerge, ["implement", "approveMerge", END])
     // Human gates need a checkpointer: that's what lets the graph pause and resume.
     .compile({ checkpointer: opts.checkpointer ?? new MemorySaver() });
 }

@@ -288,6 +288,26 @@ export async function mergeWorktree(
   }
 }
 
+/**
+ * Starts merging `base` into the worktree's branch without committing, so a
+ * fix round can resolve what stopped the merge gate. Conflicted files keep
+ * git's markers; the next merge at the gate commits the result as the merge.
+ * Returns the conflicted files, empty when the merge applied cleanly or
+ * `base` was already in. Work in the worktree is committed first, as the
+ * merge gate does, so the merge starts from a clean tree.
+ */
+export function startBaseMerge(workdir: string, base: string, message: string): string[] {
+  const run = (...args: string[]) => execFileSync("git", ["-C", workdir, ...args], { encoding: "utf8", stdio: "pipe" }).trim();
+  stageWork(workdir);
+  if (run("diff", "--cached", "--name-only")) run("commit", "-q", "-m", message);
+  try {
+    run("merge", "-q", "--no-commit", "--no-ff", base);
+  } catch {
+    // A conflict exits non-zero and leaves the markers for the fix round.
+  }
+  return run("diff", "--name-only", "--diff-filter=U").split("\n").filter(Boolean);
+}
+
 export type RemoveResult = { removed: boolean; why?: string };
 
 /**

@@ -59,8 +59,9 @@ escalate (gate) ─┬─ retry ──► implement
                  ├─ accept ─► explainWork
                  └─ abort ──► END
 
-explainWork ─► approveMerge (gate) ─┬─ fix ─────────────► implement
-                                    └─ merge or reject ─► END
+explainWork ─► approveMerge (gate) ─┬─ fix ───────────────────────► implement
+                                    ├─ merge that didn't land ────► approveMerge (gate)
+                                    └─ merge that landed, reject ─► END
 ```
 
 `buildDeliveryGraph` in `src/graph.ts` builds it. The flow has three gates, that is, points where the run pauses for you: the plan, only when it is risky or has gaps; an escalation, only when the flow is stuck; and the merge. `revise`, `retry` and `fix` can bring you back to a gate.
@@ -93,7 +94,8 @@ Plain code in `src/nodes/routing.ts` picks every branch, and `test/routing.test.
 | `escalate` | `abort` | END | `afterEscalate` |
 | `escalate` | `accept` | `explainWork` | `afterEscalate` |
 | `escalate` | `retry` | `implement` | `afterEscalate` |
-| `approveMerge` | `merge` or `reject` | END | `afterMerge` |
+| `approveMerge` | A `merge` that landed, or `reject` | END | `afterMerge` |
+| `approveMerge` | A `merge` that didn't land (`mergeProblem` set) | `approveMerge` | `afterMerge` |
 | `approveMerge` | `fix` | `implement` | `afterMerge` |
 
 Rows for the same node apply in order, so the first that holds wins. The risk scale runs `none`, `low`, `medium`, `high`, and the judge never rates `none`, so `autoApproveRisk: none` shows you every plan. Every edge the table leaves out is static: START to `makePlan`, `makePlan` to `assessRisk` and `explainWork` to `approveMerge`.
@@ -303,8 +305,8 @@ Walkthroughs help you follow the work. They are not project documentation, so th
 
 Gate. `src/nodes/approve-merge.ts`.
 
-- **Reads:** `walkthrough`, `review`, `checks`, `ledger`, `workdir`, `task`, `base`, `runId` and `log`. Config: `delivery.checks`, `delivery.afterMerge`, `delivery.retryAttempts`.
-- **Writes:** on `merge`, `outcome: "merged"`; on `reject`, `outcome: "rejected"`; on `fix`, a raised `attemptLimit`, `budgetFrom` and `fixNotes`. On a merge, `tasks.yaml` and `runs/<project>/journal.md`. Log entry `delivery.approveMerge` with what happened.
+- **Reads:** `walkthrough`, `review`, `checks`, `ledger`, `workdir`, `task`, `base`, `runId`, `mergeProblem` and `log`. Config: `delivery.checks`, `delivery.afterMerge`, `delivery.retryAttempts`.
+- **Writes:** on a `merge` that lands, `outcome: "merged"`; on one that doesn't, `mergeProblem` and no outcome; on `reject`, `outcome: "rejected"`; on `fix`, a raised `attemptLimit`, `budgetFrom` and `fixNotes`, and `mergeProblem` cleared. On a merge that lands, `tasks.yaml` and `runs/<project>/journal.md`. Log entry `delivery.approveMerge` with what happened.
 
 The gate shows:
 
@@ -315,8 +317,9 @@ The gate shows:
 - the branch and the worktree
 - the open review comments, numbered
 - every declined or conflicting item from any round
+- why the last merge didn't land, when it didn't
 
-Options: `merge`, `reject` and, when there are open comments, `fix`.
+Options: `merge`, `reject` and, when there are open comments or the last merge didn't land, `fix`.
 
 #### Fix
 
@@ -327,6 +330,8 @@ Options: `merge`, `reject` and, when there are open comments, `fix`.
 - Text alone: only your text.
 
 `decisionNote` wraps your own text with the open items, as at the escalate gate. The picked comments go as they are.
+
+After a merge that didn't land, `fix` first calls `startBaseMerge`: it commits the worktree and merges the base into the branch without committing. Conflicted files keep git's markers. `mergeFixNote` tells the agent which files to resolve, to keep the changes the base brought in and not to run git; when the base merged in cleanly, it says to make the checks pass on the result. That note goes first, then any comments your notes pick. The next `merge` commits the result as the merge.
 
 #### Merge
 
@@ -342,7 +347,7 @@ Online, `merge` takes these steps. Offline runs set the outcome and skip them.
 8. `runAfterMerge` runs `delivery.afterMerge` in the repo, in order, such as `pnpm install`, so your checkout matches the merged code. It stops at the first failure and reports the command and its last output line. The merge stands.
 9. It appends an entry to the journal.
 
-When a step stops the merge, the commits stay on the branch and the worktree stays. The log names the reason and the command to finish: `git -C /path/to/repo merge flows/<task>`, once you fix it in the worktree. The outcome is still `merged`, but the journal, the status in an outside artifacts folder and `delivery.afterMerge` wait for a merge that landed. Pushing stays with you.
+When a step stops the merge, the commits stay on the branch and the worktree stays. The run has no outcome yet: it sets `mergeProblem` and the merge gate opens again with the reason. Fix it in the worktree and choose `merge` to try again, or choose `fix` to have the agent resolve it. The journal, the status in an outside artifacts folder and `delivery.afterMerge` wait for a merge that lands. Pushing stays with you.
 
 `reject` ends the run and keeps the worktree and branch.
 
@@ -486,5 +491,5 @@ It explains the changes in the task's worktree when one exists. A merged task ha
 Run them with `pnpm test` from the engine root.
 
 - **`test/routing.test.ts`:** every conditional edge, early escalation, the cost limit, the agent's prompt, parsing declines and the answer block, `fix` comment picks, `delivery.afterMerge`, journal follow-ups and marking a task done.
-- **`test/worktree.test.ts`:** the worktree helpers against a throwaway git repo: creating, merging and removing worktrees, `unmetDependencies`, `replayDiff`, generated files and how agent steps print.
+- **`test/worktree.test.ts`:** the worktree helpers against a throwaway git repo: creating, merging and removing worktrees, resolving a merge conflict through `startBaseMerge`, `unmetDependencies`, `replayDiff`, generated files and how agent steps print.
 - **`test/walkthrough.test.ts`:** journal entries, how the gate picks the walkthrough's sections and the checks list in the walkthrough prompt.

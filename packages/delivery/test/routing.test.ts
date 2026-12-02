@@ -141,6 +141,7 @@ test("plan gate: revise writes a new plan, reject ends", () => {
 test("merge gate: fix goes back to implement, merge and reject end", () => {
   assert.equal(afterMerge(s({})), "implement");
   assert.equal(afterMerge(s({ outcome: "merged" })), END);
+  assert.equal(afterMerge(s({ mergeProblem: "main moved on and conflicts with flows/T-001 in b.txt" })), "approveMerge", "a merge that didn't land opens the gate again");
 });
 
 test("fix at the merge gate picks all comments, some by number, or your own text", () => {

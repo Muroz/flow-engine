@@ -74,6 +74,13 @@ export type DeliveryState = {
   /** Plain-language explanation of the work, written before the merge gate. */
   walkthrough?: { path: string; gist: string; howItWorks?: string; tree?: string };
 
+  /**
+   * Why the last merge at the merge gate didn't land, such as a conflict with
+   * a base that moved on. Set, the gate opens again; cleared by a merge that
+   * lands, a fix or a reject.
+   */
+  mergeProblem?: string;
+
   // ── result ──
   outcome?: "merged" | "rejected" | "escalated";
   log: LogEntry[];

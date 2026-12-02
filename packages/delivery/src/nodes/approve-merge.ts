@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { logEntry, setTaskStatusText, tasksPath, totalCost, type FlowDeps } from "@flows/core";
 import type { LangGraphRunnableConfig } from "@langchain/langgraph";
-import { mergeWorktree, removeWorktree } from "../agents/claude-code";
+import { mergeWorktree, removeWorktree, startBaseMerge } from "../agents/claude-code";
 import type { DeliveryState, DeliveryUpdate } from "../state";
 import { appendJournal } from "../walkthrough";
 import { decisionNote, findingLabel, findingNote, openItems } from "./review";
@@ -23,10 +23,21 @@ export function pickComments(comments: string[], notes: string | undefined, asNo
   return m[2]?.trim() ? [...picked, asNote(m[2].trim())] : picked;
 }
 
+/** The fix note for a merge that didn't land, after `startBaseMerge` ran. */
+export function mergeFixNote(base: string, conflicts: string[], problem: string): string {
+  return conflicts.length
+    ? `The merge gate couldn't merge this branch: ${problem}. ${base} is now being merged in, and these files have git conflict markers: ${conflicts.join(", ")}. ` +
+        `Resolve every marker, keeping what both sides meant: ${base}'s side comes from tasks merged since this one started, so keep their changes and fit this task's work around them. ` +
+        `Don't run git; the merge gate commits the result.`
+    : `The merge gate couldn't merge this branch: ${problem}. ${base} is now merged in without conflicts; make the checks pass on the result.`;
+}
+
 /**
  * Human gate, always open at the end. merge commits the worktree on
  * flows/<task>, fast-forwards the base to it, removes the worktree and branch
- * and adds the walkthrough to the journal; fix sends the review comments you pick back to the agent for
+ * and adds the walkthrough to the journal. A merge that doesn't land, such as
+ * one that conflicts with a base that moved on, sets `mergeProblem` and
+ * opens the gate again; nothing counts as merged until the base has it; fix sends the review comments you pick back to the agent for
  * `delivery.retryAttempts` more attempts; reject ends the run.
  *
  * Reads `walkthrough`, `review`, `checks`, `ledger`, `workdir` and `log`.
@@ -52,14 +63,25 @@ export const approveMerge =
         ...(comments.length
           ? ["", `fix sends comments back for ${deps.config.delivery.retryAttempts} more attempt(s): no notes for all, "1,3" for some, or your own text.`]
           : []),
+        ...(s.mergeProblem
+          ? [
+              "",
+              `The last merge didn't land: ${s.mergeProblem}.`,
+              `merge tries again, after you fix it in ${s.workdir ?? "the worktree"}. fix merges ${s.base} into the branch and sends the agent what's left to resolve.`,
+            ]
+          : []),
       ].join("\n"),
-      options: comments.length ? ["merge", "fix", "reject"] : ["merge", "reject"],
+      options: comments.length || s.mergeProblem ? ["merge", "fix", "reject"] : ["merge", "reject"],
     });
     if (d.decision === "fix") {
+      const mergeNote =
+        s.mergeProblem && s.workdir ? [mergeFixNote(s.base, startBaseMerge(s.workdir, s.base, `${s.task.id}: ${s.task.title}`), s.mergeProblem)] : [];
+      const picked = comments.length || !mergeNote.length || d.notes?.trim() ? pickComments(comments, d.notes, (t) => decisionNote(s.ledger ?? [], t)) : [];
       return {
+        mergeProblem: undefined,
         attemptLimit: raisedLimit(deps, s),
         budgetFrom: totalCost(s.log),
-        fixNotes: pickComments(comments, d.notes, (t) => decisionNote(s.ledger ?? [], t)),
+        fixNotes: [...mergeNote, ...picked],
         // Kept, so explainWork can reuse it when the fix only touches comments.
         log: [logEntry("delivery.approveMerge", { note: "fix" })],
       };
@@ -69,6 +91,7 @@ export const approveMerge =
     const merged = d.decision === "merge";
     const notes = [d.decision];
     let landed = merged && !deps.offline;
+    let problem: string | undefined;
     // A plan inside the repo gets the status in the merge commit itself.
     const statusFile = landed && s.workdir ? taskStatusFile(deps, s.workdir) : undefined;
     if (statusFile?.inRepo && markDone(statusFile.path, s.task.id)) notes.push(`marked ${s.task.id} done`);
@@ -83,10 +106,11 @@ export const approveMerge =
       };
       const r = await mergeWorktree(deps.config.repoDir, s.workdir, s.task.id, s.base, `${s.task.id}: ${s.task.title}`, verify);
       landed = r.merged;
+      if (!r.merged) problem = r.why ?? "the merge failed";
       const line = r.merged
         ? `committed ${r.commit?.slice(0, 7)} on flows/${s.task.id} and merged it into ${s.base}${r.caughtUp ? `, after merging in the newer ${s.base} and passing the checks again` : ""}`
         : `${r.commit ? `committed ${r.commit.slice(0, 7)} on flows/${s.task.id}, but ` : ""}not merged into ${s.base}: ${r.why}. ` +
-          `Fix it in ${s.workdir}, then finish with: git -C ${deps.config.repoDir} merge flows/${s.task.id}`;
+          `The merge gate opens again: fix it in ${s.workdir} and merge, or choose fix to have the agent resolve it`;
       say(config, `      ${line}`);
       notes.push(line);
       if (r.merged) {
@@ -109,10 +133,10 @@ export const approveMerge =
     }
     const journal = landed && s.walkthrough ? appendJournal(deps, s.task, s.walkthrough, s.runId, followUps) : undefined;
     if (journal) notes.push("journal updated");
-    return {
-      outcome: merged ? "merged" : "rejected",
-      log: [logEntry("delivery.approveMerge", { note: notes.join(", ") })],
-    };
+    const log = [logEntry("delivery.approveMerge", { note: notes.join(", ") })];
+    // A merge that didn't land isn't an outcome: the gate opens again with the reason.
+    if (problem) return { mergeProblem: problem, log };
+    return { outcome: merged ? "merged" : "rejected", mergeProblem: undefined, log };
   };
 
 /**

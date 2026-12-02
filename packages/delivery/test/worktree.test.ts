@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { ENGINE_ROOT } from "@flows/core";
-import { agentModel, describeEvent, ensureWorktree, generatedPaths, mergeWorktree, recordGenerated, removeWorktree, snapshotTree, treeDiff, unmetDependencies, untrackedPaths, worktreeDiff } from "../src/agents/claude-code";
+import { agentModel, describeEvent, ensureWorktree, generatedPaths, mergeWorktree, recordGenerated, removeWorktree, snapshotTree, startBaseMerge, treeDiff, unmetDependencies, untrackedPaths, worktreeDiff } from "../src/agents/claude-code";
 import { replayDiff } from "../src/agents/diff-file";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" });
@@ -367,4 +367,31 @@ test("runChecks records what the checks wrote and says it stays out of the chang
   assert.deepEqual(generatedPaths(dir), ["test-results/"]);
   assert.match(out.log![0]!.details!.join("\n"), /left out of the change, since the checks wrote them: test-results\//);
   assert.doesNotMatch(worktreeDiff(dir, "main"), /last-run/);
+});
+
+test("a conflict at the merge gate leaves markers for a fix round, and the next merge commits the resolution", async (t) => {
+  const { repo, dir } = movedBase(t, "resolve", "b.txt", "theirs\n");
+  const first = await mergeWorktree(repo, dir, "T-001", "main", "T-001: Add b");
+  assert.equal(first.merged, false);
+
+  const { mergeFixNote } = await import("../src/nodes/approve-merge");
+  const conflicts = startBaseMerge(dir, "main", "T-001: Add b");
+  assert.deepEqual(conflicts, ["b.txt"]);
+  assert.match(readFileSync(join(dir, "b.txt"), "utf8"), /^<<<<<<< /m, "the markers stay for the agent");
+  const note = mergeFixNote("main", conflicts, first.why!);
+  assert.match(note, /conflicts with flows\/T-001 in b\.txt\. main is now being merged in, and these files have git conflict markers: b\.txt\./);
+  assert.match(note, /Don't run git/);
+
+  // What a fix round does: resolve the markers, keeping both sides.
+  writeFileSync(join(dir, "b.txt"), "theirs\nnew\n");
+  const second = await mergeWorktree(repo, dir, "T-001", "main", "T-001: Add b");
+  assert.equal(second.merged, true, second.why);
+  assert.equal(readFileSync(join(repo, "b.txt"), "utf8"), "theirs\nnew\n");
+  assert.equal(git(repo, "rev-list", "--parents", "-n", "1", "main").trim().split(" ").length, 3, "the resolution is the merge commit");
+});
+
+test("startBaseMerge lists nothing when the base merges in cleanly", (t) => {
+  const { dir } = movedBase(t, "clean", "c.txt", "elsewhere\n");
+  assert.deepEqual(startBaseMerge(dir, "main", "T-001: Add b"), []);
+  assert.equal(readFileSync(join(dir, "c.txt"), "utf8"), "elsewhere\n");
 });
