@@ -1,3 +1,5 @@
+import { appendFileSync } from "node:fs";
+import { join } from "node:path";
 import { logEntry, runDir, writeRunFile, type FlowDeps, type PriorFinding, type TriagedFinding } from "@flows/core";
 import { conflictWith, isConflict, rank, type ReviewGraph, type ReviewState } from "@flows/review";
 import { treeDiff } from "../agents/claude-code";
@@ -56,6 +58,7 @@ export const review =
     const conflicts = all.filter((f) => !f.kept && isConflict(f));
     const recurring = out.verdict === "fix" ? recurringFindings(kept, ledger, round, delta !== undefined ? touchedFiles(delta) : undefined) : [];
     const reportPath = writeRunFile(runDir(deps.config, s.runId), `review-${round}.md`, out.report ?? "");
+    appendFileSync(join(runDir(deps.config, s.runId), "verify.jsonl"), all.map((f) => `${JSON.stringify(verifyLine(f, round))}\n`).join(""));
     return {
       review: {
         verdict: out.verdict ?? "escalate",
@@ -85,6 +88,31 @@ export const review =
       ],
     };
   };
+
+/**
+ * One finding's verification as a line of `verify.jsonl`: who raised it at
+ * what severity, which model checked it in which tier, its verdict, the main
+ * verifier's verdict when it was sampled, and what triage did with it.
+ * `flows report` compares the verifier models from these lines.
+ */
+export function verifyLine(f: TriagedFinding, round: number) {
+  const v = f.verification;
+  return {
+    round,
+    reviewer: f.reviewer,
+    title: f.title,
+    file: f.file,
+    severity: f.severity,
+    judgedSeverity: f.judgedSeverity,
+    tier: v?.tier,
+    model: v?.model,
+    verdict: v ? (v.checked ? v.verdict : "unchecked") : "none",
+    anchor: v?.anchor,
+    maxSeverity: v?.maxSeverity,
+    shadow: v?.shadow,
+    kept: f.kept,
+  };
+}
 
 /** A finding as a ledger entry, so later rounds know what was asked and what happened to it. */
 const toPrior = (f: TriagedFinding, round: number, status: PriorFinding["status"]): PriorFinding => ({

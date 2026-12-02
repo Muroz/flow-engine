@@ -193,6 +193,7 @@ test("a follow-up round tells the agent how to decline a note", async () => {
   const task = { id: "T-1", title: "Thing", requirementIds: [], adrRefs: [], dependsOn: [], acceptanceCriteria: ["works"], risk: "low" as const };
   assert.match(agentPrompt(s({ task, fixNotes: ["[major] X"] }), cfg), /JSON code block that answers every note[\s\S]*"status": "fixed\|declined\|already-done\|blocked"/);
   assert.match(agentPrompt(s({ task, fixNotes: ["[major] X"] }), cfg), /something the code already has, change nothing for it/);
+  assert.match(agentPrompt(s({ task, fixNotes: ["[major] X"] }), cfg), /reject or treat differently more input than before, the same table also shows that ordinary input still works/);
   assert.doesNotMatch(agentPrompt(s({ task }), cfg), /answers every note/);
   assert.match(agentPrompt(s({ task, fixNotes: ["[major] X"] }), cfg), /pick the smallest one that solves the problem/);
   assert.match(agentPrompt(s({ task }), cfg), /What you can run[\s\S]*Blocked: <note title or criterion>/, "every round, not only fix rounds");

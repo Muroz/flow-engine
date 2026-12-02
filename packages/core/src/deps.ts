@@ -5,6 +5,7 @@
  */
 import { modelFor, type ModelRole, type ProjectConfig } from "./config";
 import { JevJudge, LlmJudge, MockJudge, type Judge } from "./judge";
+import { RecordingModelClient } from "./usage";
 import {
   CLAUDE_CODE_PREFIX,
   ClaudeCodeClient,
@@ -55,10 +56,13 @@ export function createDeps(baseConfig: ProjectConfig, opts: DepsOptions = {}): F
   }
   if (viaClaudeCode.length) assertClaudeCodeAllowed(config, viaClaudeCode);
 
-  const model = new RoutingModelClient({
-    openrouter: orKey ? new OpenRouterClient(orKey, config.openrouterProvider) : undefined,
-    claudeCode: viaClaudeCode.length || claudeCode ? new ClaudeCodeClient() : undefined,
-  });
+  // Every call lands in the run's usage.jsonl once the CLI names the run (setUsageLog).
+  const model = new RecordingModelClient(
+    new RoutingModelClient({
+      openrouter: orKey ? new OpenRouterClient(orKey, config.openrouterProvider) : undefined,
+      claudeCode: viaClaudeCode.length || claudeCode ? new ClaudeCodeClient() : undefined,
+    }),
+  );
   const judge: Judge = engine === "jev" ? new JevJudge(jevKey!) : new LlmJudge(model, modelFor(config, "judge"));
   const backends: FlowDeps["backends"] = [];
   if (viaOpenRouter.length) backends.push("openrouter");
@@ -87,7 +91,7 @@ type RoleModel = { role: string; model: string };
  * agent reads it, and that agent runs on its own.
  */
 export function rolesInUse(config: ProjectConfig, engine: "jev" | "llm"): RoleModel[] {
-  const roles: ModelRole[] = ["planner", "reviewer", "verifier", ...(engine === "llm" ? (["judge"] as const) : [])];
+  const roles: ModelRole[] = ["planner", "reviewer", "verifier", ...(config.models.verifierMinor ? (["verifierMinor"] as const) : []), ...(engine === "llm" ? (["judge"] as const) : [])];
   const specialists = Object.entries(config.models.reviewers ?? {})
     .filter(([id]) => config.review?.reviewers.includes(id) ?? true)
     .map(([id, model]) => ({ role: `reviewer (${id})`, model }));
@@ -106,6 +110,8 @@ export function withClaudeCodeModels(config: ProjectConfig): ProjectConfig {
       reviewer: keep(config.models.reviewer ?? config.models.default),
       judge: keep(config.models.judge ?? config.models.default),
       verifier: keep(config.models.verifier ?? config.models.judge ?? config.models.default),
+      // Only a Claude Code model stays; otherwise minor findings go to `verifier` like the rest.
+      ...(config.models.verifierMinor && isClaudeCodeModel(config.models.verifierMinor) ? { verifierMinor: config.models.verifierMinor } : {}),
       // A specialist keeps its own model only when that is a Claude Code one; otherwise it runs on `reviewer`.
       reviewers: Object.fromEntries(Object.entries(config.models.reviewers ?? {}).filter(([, m]) => isClaudeCodeModel(m))),
     },

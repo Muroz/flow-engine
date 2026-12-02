@@ -28,6 +28,8 @@ export type CompletionRequest = {
    * Without it, the model sees only the prompt.
    */
   readRoot?: string;
+  /** Labels for the usage log only, such as the verifier's tier. The model never sees them. */
+  labels?: Record<string, string>;
 };
 
 /** Most tool rounds one OpenRouter call with `readRoot` may take before it must answer. */
@@ -37,7 +39,27 @@ export type CompletionResult = {
   text: string;
   model: string;
   costUsd?: number;
+  /** Tokens the call used, when the provider reports them. */
+  tokens?: TokenUsage;
 };
+
+/** Tokens one call used. Cache reads and writes are part of the input, counted apart because they're priced apart. */
+export type TokenUsage = { input: number; output: number; cacheRead: number; cacheWrite: number };
+
+export const addTokens = (a: TokenUsage | undefined, b: TokenUsage | undefined): TokenUsage | undefined =>
+  !a ? b : !b ? a : { input: a.input + b.input, output: a.output + b.output, cacheRead: a.cacheRead + b.cacheRead, cacheWrite: a.cacheWrite + b.cacheWrite };
+
+/** OpenRouter's `usage`, in the OpenAI form. */
+export function openRouterTokens(usage: any): TokenUsage | undefined {
+  if (typeof usage?.prompt_tokens !== "number") return undefined;
+  return { input: usage.prompt_tokens, output: usage.completion_tokens ?? 0, cacheRead: usage.prompt_tokens_details?.cached_tokens ?? 0, cacheWrite: 0 };
+}
+
+/** Claude Code's `usage`, in the Anthropic form. */
+export function claudeTokens(usage: any): TokenUsage | undefined {
+  if (typeof usage?.input_tokens !== "number") return undefined;
+  return { input: usage.input_tokens, output: usage.output_tokens ?? 0, cacheRead: usage.cache_read_input_tokens ?? 0, cacheWrite: usage.cache_creation_input_tokens ?? 0 };
+}
 
 export interface ModelClient {
   complete(req: CompletionRequest): Promise<CompletionResult>;
@@ -88,6 +110,7 @@ export class OpenRouterClient implements ModelClient {
       text: body.choices?.[0]?.message?.content ?? "",
       model: body.model ?? req.model,
       costUsd: typeof body.usage?.cost === "number" ? body.usage.cost : undefined,
+      ...(openRouterTokens(body.usage) ? { tokens: openRouterTokens(body.usage) } : {}),
     };
   }
 
@@ -100,6 +123,7 @@ export class OpenRouterClient implements ModelClient {
   private async completeWithTools(req: CompletionRequest, root: string): Promise<CompletionResult> {
     const messages: any[] = this.messages(req);
     let cost: number | undefined;
+    let tokens: TokenUsage | undefined;
     let model = req.model;
     for (let turn = 0; ; turn++) {
       const last = turn >= MAX_TOOL_TURNS;
@@ -112,10 +136,11 @@ export class OpenRouterClient implements ModelClient {
         throw e;
       }
       if (typeof body.usage?.cost === "number") cost = (cost ?? 0) + body.usage.cost;
+      tokens = addTokens(tokens, openRouterTokens(body.usage));
       model = body.model ?? model;
       const message = body.choices?.[0]?.message ?? {};
       const calls: any[] = message.tool_calls ?? [];
-      if (!calls.length || last) return { text: message.content ?? "", model, costUsd: cost };
+      if (!calls.length || last) return { text: message.content ?? "", model, costUsd: cost, ...(tokens ? { tokens } : {}) };
       messages.push({ role: "assistant", content: message.content ?? null, tool_calls: calls });
       for (const call of calls) {
         let args: Record<string, unknown> = {};
@@ -260,6 +285,7 @@ export class ClaudeCodeClient implements ModelClient {
       text: String(body.result ?? ""),
       model: used ? `${CLAUDE_CODE_PREFIX}${used}` : req.model,
       costUsd: typeof body.total_cost_usd === "number" ? body.total_cost_usd : undefined,
+      ...(claudeTokens(body.usage) ? { tokens: claudeTokens(body.usage) } : {}),
     };
   }
 }

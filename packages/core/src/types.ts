@@ -72,6 +72,11 @@ export type Verification = {
   anchor?: Anchor;
   /** False when the verifier gave no usable answer and the finding went through unchecked. */
   checked: boolean;
+  /** The model that gave this verdict, and the tier it checked: `minor` for findings rated minor or nit. */
+  model?: string;
+  tier?: "major" | "minor";
+  /** The `verifier` model's verdict on the same finding, when it was sampled to compare with the minor model. */
+  shadow?: { model: string; verdict: Verification["verdict"] | "unchecked"; agrees: boolean };
 };
 
 /** A finding after the judge has scored it. */

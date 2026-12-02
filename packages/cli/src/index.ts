@@ -20,7 +20,7 @@
  */
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { loadRows, reportText } from "./report";
+import { loadPlanningRows, loadRows, reportText, taskText } from "./report";
 import { parseArgs } from "node:util";
 import {
   allAdrs,
@@ -41,6 +41,7 @@ import {
   readyTasks,
   repoFiles,
   runDir,
+  setUsageLog,
   totalCost,
   writeRunFile,
   type DiffSource,
@@ -75,6 +76,7 @@ const { positionals, values: args } = parseArgs({
     brief: { type: "string" },
     done: { type: "string" },
     since: { type: "string" },
+    json: { type: "boolean", default: false },
     amend: { type: "string" },
     "include-follow-ups": { type: "boolean", default: false },
     sync: { type: "boolean", default: false },
@@ -118,7 +120,16 @@ const config = loadConfig(abs(args.repo)!, abs(args.artifacts));
 
 if (command === "report") {
   // No models needed: one row per delivery run, from the run folders.
-  console.log(reportText(loadRows(join(ENGINE_ROOT, "runs", config.project), args.since)));
+  const rows = loadRows(join(ENGINE_ROOT, "runs", config.project), { since: args.since, task: args.task });
+  const text = args.json
+    ? JSON.stringify({ deliveries: rows, planning: args.task ? [] : loadPlanningRows(join(ENGINE_ROOT, "runs", config.project), args.since) }, null, 2)
+    : args.task
+      ? rows.length
+        ? rows.map(taskText).join("\n\n")
+        : `No delivery run for ${args.task}.`
+      : reportText(rows);
+  // Exit only once stdout has taken it all: into a pipe, an early exit cuts the JSON at 64 KB.
+  await new Promise<void>((done) => process.stdout.write(`${text}\n`, () => done()));
   process.exit(0);
 }
 
@@ -213,6 +224,7 @@ async function runGated<S>(graph: Parameters<typeof drive>[0], input: unknown, r
 switch (command) {
   case "review": {
     const runId = newRunId("review");
+    setUsageLog(join(runDir(config, runId), "usage.jsonl"));
     const label = task ? `${task.id} ${task.title}` : args["diff-file"] ?? `${args.base}...${args.head}`;
     const state = (await streamReview({ input: { diff: loadDiff(config, diffSource), task, label } })) as ReviewState;
     const path = writeRunFile(runDir(config, runId), "review.md", state.report ?? "");
@@ -229,6 +241,7 @@ switch (command) {
     const unmet = resumed || deps.offline ? [] : unmetDependencies(config.repoDir, config.project, task.dependsOn, args.base!, done);
     if (unmet.length) throw new Error(`${task.id} depends on work that isn't in ${args.base} yet:\n${unmet.map((u) => `  - ${u}`).join("\n")}`);
     const runId = resumed?.runId ?? newRunId(`deliver-${task.id}`);
+    setUsageLog(join(runDir(config, runId), "usage.jsonl"));
     const graph = buildDeliveryGraph(deps, { checkpointer: checkpointer() });
     const final = await runGated<DeliveryState>(graph, { task, diffSource, base: args.base!, runId }, runId);
     if (!final) break;
@@ -244,6 +257,7 @@ switch (command) {
     if (args.amend && args.brief) throw new Error("plan takes --brief or --amend, not both");
     if (args.amend) {
       const runId = resumed?.runId ?? newRunId("amend");
+      setUsageLog(join(runDir(config, runId), "usage.jsonl"));
       const graph = buildAmendGraph(deps, {
         outDir: args.write ? config.artifactsDir : resolve(runDir(config, runId), "proposed"),
         detailDir: runDir(config, runId),
@@ -259,6 +273,7 @@ switch (command) {
     }
     if (!args.brief) throw new Error("plan needs --brief <file> or --amend <file>");
     const runId = resumed?.runId ?? newRunId("plan");
+    setUsageLog(join(runDir(config, runId), "usage.jsonl"));
     const graph = buildPlanningGraph(deps, {
       outDir: args.write ? config.artifactsDir : resolve(runDir(config, runId), "proposed"),
       detailDir: runDir(config, runId),
@@ -280,6 +295,7 @@ switch (command) {
       !args["diff-file"] && existsSync(worktree) ? worktreeDiff(worktree, args.base!) : loadDiff(config, diffSource);
     const last = lastDelivery(task.id);
     const runId = newRunId(`explain-${task.id}`);
+    setUsageLog(join(runDir(config, runId), "usage.jsonl"));
     const { walkthrough, log } = await writeWalkthrough(deps, { task, diff, runId, plan: last?.plan, review: last?.review, checks: last?.checks?.results });
     console.log(readFileSync(walkthrough.path, "utf8"));
     console.log(`\n📄 ${walkthrough.path} · cost $${(log.costUsd ?? 0).toFixed(4)}`);

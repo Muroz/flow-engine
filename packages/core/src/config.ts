@@ -29,6 +29,12 @@ export type ProjectConfig = {
     /** Checks each review finding against the code, the ADRs, the standards and earlier rounds. Falls back to `judge`. */
     verifier?: string;
     /**
+     * Checks the findings a reviewer rated minor or nit, which never block a
+     * merge, in place of `verifier`. A cheaper model fits, such as
+     * `claude-code/sonnet`. Falls back to `verifier`.
+     */
+    verifierMinor?: string;
+    /**
      * A model for one review specialist, by id, in place of `reviewer`. Use
      * it to put a specialist that rarely finds anything on a cheaper model,
      * such as `architecture: claude-code/opus@low`.
@@ -63,6 +69,13 @@ export type ProjectConfig = {
      * round. "all": every reviewer, every round.
      */
     laterRounds: "changed" | "all";
+    /**
+     * With `models.verifierMinor` set, the share of minor findings that
+     * `verifier` also checks, from 0 to 1, so the two can be compared. The
+     * minor model's verdict still decides. Each finding is picked by its
+     * title and file, so a rerun picks the same ones.
+     */
+    verifierShadowRate: number;
   };
 
   delivery: {
@@ -144,6 +157,7 @@ const DEFAULTS: Omit<ProjectConfig, "project" | "repoDir" | "artifactsDir"> = {
     ignore: [],
     categories: DEFAULT_CATEGORIES,
     laterRounds: "changed",
+    verifierShadowRate: 0,
   },
   delivery: {
     maxAttempts: 3,
@@ -226,6 +240,7 @@ export type ModelRole = Exclude<keyof ProjectConfig["models"], "reviewers">;
 export function modelFor(config: ProjectConfig, role: ModelRole): string {
   // The verifier does a judge's job with a longer answer, so it runs on the judge's model unless you name one.
   if (role === "verifier") return config.models.verifier ?? config.models.judge ?? config.models.default;
+  if (role === "verifierMinor") return config.models.verifierMinor ?? modelFor(config, "verifier");
   return config.models[role] ?? config.models.default;
 }
 

@@ -190,3 +190,28 @@ test("ClaudeCodeClient with readRoot turns on Read, Grep and Glob for that folde
   assert.equal(flag("--add-dir"), "/repo/worktree");
   assert.deepEqual(args.slice(args.indexOf("--allowedTools") + 1, args.indexOf("--allowedTools") + 4), ["Read", "Grep", "Glob"]);
 });
+
+test("every call through the recording client lands in the run's usage log, with tokens, labels and errors", async (t) => {
+  const { RecordingModelClient, setUsageLog } = await import("../src");
+  const { readFileSync } = await import("node:fs");
+  const dir = mkdtempSync(join(tmpdir(), "usage-"));
+  t.after(() => {
+    setUsageLog(undefined);
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const file = join(dir, "run", "usage.jsonl");
+  setUsageLog(file);
+  const tokens = { input: 10, output: 5, cacheRead: 100, cacheWrite: 20 };
+  const inner: ModelClient = { complete: async (r) => (r.tag === "bad" ? Promise.reject(new Error("401 expired\nmore")) : { text: "ok", model: "claude-code/claude-sonnet-5-5", costUsd: 0.01, tokens }) };
+  const client = new RecordingModelClient(inner);
+  await client.complete({ ...req, model: "claude-code/sonnet", labels: { tier: "minor" }, readRoot: "/repo" });
+  await assert.rejects(client.complete({ ...req, tag: "bad", model: "x/y" }), /401/);
+  const lines = readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.deepEqual(
+    lines.map(({ at, ms, ...rest }) => rest),
+    [
+      { tag: "review.security", requested: "claude-code/sonnet", readRepo: true, labels: { tier: "minor" }, model: "claude-code/claude-sonnet-5-5", tokens, costUsd: 0.01 },
+      { tag: "bad", requested: "x/y", model: "x/y", error: "401 expired" },
+    ],
+  );
+});

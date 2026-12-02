@@ -287,7 +287,8 @@ export function agentPrompt(s: DeliveryState, deps: FlowDeps): string {
       ? [
           `This is a follow-up round. The code from earlier rounds is already in place. Fix these notes:\n${bullets(s.fixNotes)}`,
           "Fix each note's whole class, not only the case it names. When a note shows one input the code mishandles, find the other inputs of the same kind and handle them too. " +
-            "Each fix comes with a test that fails without it; for a class of inputs, use one table-driven test. Change nothing the notes don't call for.",
+            "Each fix comes with a test that fails without it; for a class of inputs, use one table-driven test. Change nothing the notes don't call for. " +
+            "When a fix makes code reject or treat differently more input than before, the same table also shows that ordinary input still works: in one task, a fix that tightened a URL check also refused every plain https:// URL and cost two more rounds.",
           "When a note offers more than one fix, pick the smallest one that solves the problem, such as a depth cap over a new identity scheme. Every line you add is reviewed next round, and new machinery brings new findings. " +
             "A note marked \"beyond the task\" is a real problem the task doesn't ask you to solve. Apply it only when the fix is small and local; otherwise decline it, and a person will decide.",
           "If a note contradicts an ADR, a project standard, an acceptance criterion or a change an earlier round asked for, don't apply it. " +

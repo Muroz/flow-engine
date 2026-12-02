@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { ANCHORS, loadPrompt, writingRules, logEntry, modelFor, parseJsonReply, render, SEVERITIES, type Anchor, type FlowDeps, type Severity, type Verification } from "@flows/core";
@@ -67,6 +68,9 @@ export const verify =
     const diff = ctx.fullDiff ?? ctx.diff;
     const template = loadPrompt("review/verify");
     const model = modelFor(deps.config, "verifier");
+    // Findings a reviewer rated minor or nit never block a merge, so they may go to a cheaper model.
+    const minorModel = modelFor(deps.config, "verifierMinor");
+    const modelOf = (tier: Tier) => (tier === "minor" ? minorModel : model);
 
     // Unchanged files the verifier may read: a regular file inside the checkout.
     const workdir = state.input.workdir;
@@ -77,8 +81,10 @@ export const verify =
         }
       : undefined;
     let cost = 0;
-    const checkGroup = async (group: MergedFinding[], asked: string[] = []): Promise<VerifiedFinding[]> => {
+    const checkGroup = async (group: MergedFinding[], asked: string[] = [], shadow = false): Promise<VerifiedFinding[]> => {
       const file = group[0]!.file;
+      const tier = tierOf(group[0]!);
+      const use = shadow ? model : modelOf(tier);
       const related = [...new Set([...asked, ...group.flatMap((f) => relatedFiles(f, ctx.files, exists)).slice(0, MAX_RELATED)])];
       const user = render(template, {
         ...shared,
@@ -92,20 +98,23 @@ export const verify =
       try {
         const res = await deps.model.complete({
           tag: "review.verify",
-          model,
+          model: use,
+          labels: { tier: new Set(group.map(tierOf)).size > 1 ? "mixed" : tier, ...(shadow ? { shadow: "1" } : {}) },
           json: true,
           system: "You check code review findings before anyone acts on them. You are skeptical and cite evidence.",
           user,
           ...(workdir ? { readRoot: workdir } : {}),
         });
         cost += res.costUsd ?? 0;
-        const verifications = parseVerifications(res.text, group.length).map((v) => withoutNewAdrAnchor(v, newAdrs));
+        const verifications = parseVerifications(res.text, group.length).map((v, i) => ({ ...withoutNewAdrAnchor(v, newAdrs), model: res.model, tier: tierOf(group[i]!) }));
         return group.map((f, i) => ({ ...f, suggestion: verifications[i]!.fix ?? f.suggestion, verification: verifications[i]! }));
       } catch (e: any) {
-        return group.map((f) => ({ ...f, verification: UNCHECKED(String(e?.message ?? e).split("\n")[0]!) }));
+        return group.map((f) => ({ ...f, verification: { ...UNCHECKED(String(e?.message ?? e).split("\n")[0]!), model: use, tier: tierOf(f) } }));
       }
     };
-    const groups = batchByFile(merged);
+    // With two models, one tier per call, so each call goes to one model.
+    const groups =
+      minorModel === model ? batchByFile(merged) : [...batchByFile(merged.filter((f) => tierOf(f) === "major")), ...batchByFile(merged.filter((f) => tierOf(f) === "minor"))];
     const checked = new Map<MergedFinding, VerifiedFinding>();
     const results = await Promise.all(groups.map((g) => checkGroup(g)));
     groups.forEach((group, g) => group.forEach((f, i) => checked.set(f, results[g]![i]!)));
@@ -119,8 +128,27 @@ export const verify =
     });
     const again = await Promise.all(second.map(({ f, asked }) => checkGroup([f], asked)));
     second.forEach(({ f }, i) => checked.set(f, again[i]![0]!));
+
+    // A sample of the minor findings also goes to the main verifier, so the
+    // two models' verdicts can be compared later. The minor model's verdict
+    // still decides; the main one is recorded beside it.
+    const rate = deps.config.review?.verifierShadowRate ?? 0;
+    const sampled = minorModel !== model && rate > 0 ? merged.filter((f) => tierOf(f) === "minor" && sampledForShadow(f, rate)) : [];
+    const shadowGroups = batchByFile(sampled);
+    const shadowed = await Promise.all(shadowGroups.map((g) => checkGroup(g, [], true)));
+    shadowGroups.forEach((group, g) =>
+      group.forEach((f, i) => {
+        const main = shadowed[g]![i]!.verification;
+        const own = checked.get(f)!;
+        const verdict = main.checked ? main.verdict : "unchecked";
+        const ownVerdict = own.verification.checked ? own.verification.verdict : "unchecked";
+        checked.set(f, { ...own, verification: { ...own.verification, shadow: { model: main.model ?? model, verdict, agrees: verdict === ownVerdict } } });
+      }),
+    );
     // Back in the order aggregate gave them.
     const verified: VerifiedFinding[] = merged.map((f) => checked.get(f)!);
+    const minors = verified.filter((f) => f.verification.tier === "minor").length;
+    const agreed = sampled.filter((f) => checked.get(f)!.verification.shadow?.agrees).length;
 
     const count = (v: Verification["verdict"]) => verified.filter((f) => f.verification.checked && f.verification.verdict === v).length;
     // "unchecked" also covers a finding the verifier couldn't see enough code to judge.
@@ -131,7 +159,10 @@ export const verify =
         logEntry("review.verify", {
           model,
           costUsd: cost,
-          note: `${groups.length + second.length} call${groups.length + second.length === 1 ? "" : "s"}${second.length ? ` (${second.length} a second look with the files the verifier asked for)` : ""}: ${count("valid")} valid, ${count("invalid")} invalid, ${count("conflict")} conflict${unchecked ? `, ${unchecked} unchecked` : ""}`,
+          note: `${groups.length + second.length} call${groups.length + second.length === 1 ? "" : "s"}${second.length ? ` (${second.length} a second look with the files the verifier asked for)` : ""}: ${count("valid")} valid, ${count("invalid")} invalid, ${count("conflict")} conflict${unchecked ? `, ${unchecked} unchecked` : ""}` +
+            (minorModel !== model && minors ? `; ${minors} minor on ${minorModel}` : "") +
+            (sampled.length ? `; ${model} also checked ${sampled.length}, agreed on ${agreed}` : ""),
+          details: verified.map((f) => `${f.verification.tier ?? "?"} ${f.verification.model ?? "?"}: ${f.verification.checked ? f.verification.verdict : "unchecked"}${f.verification.shadow ? ` (${f.verification.shadow.model}: ${f.verification.shadow.verdict})` : ""} | ${f.title}`),
         }),
       ],
     };
@@ -149,6 +180,20 @@ export function repoAccess(workdir: string | undefined): string {
     "Before you answer \"unseen\" or rest a verdict on a file you weren't shown, read that file, such as `package.json` for a dependency or a caller for a wiring claim. A claim from an earlier round is no evidence: check it in the code.",
     "Read only what the findings need, and change nothing.",
   ].join("\n");
+}
+
+type Tier = "major" | "minor";
+
+/** The tier a finding is checked in, by the severity its reviewer gave it. */
+export const tierOf = (f: { severity: string }): Tier => (rank(f.severity as any) >= rank("major") ? "major" : "minor");
+
+/**
+ * Whether a minor finding is also checked by the main verifier, picked by a
+ * hash of its file and title so a rerun of the same round picks the same ones.
+ */
+export function sampledForShadow(f: { file?: string; title: string }, rate: number): boolean {
+  const h = createHash("sha1").update(`${f.file ?? ""}|${f.title}`).digest().readUInt32BE(0);
+  return h / 2 ** 32 < rate;
 }
 
 const VERDICTS = ["valid", "invalid", "conflict"] as const;

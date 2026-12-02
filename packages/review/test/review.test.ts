@@ -726,3 +726,37 @@ test("verify takes a second look at an unseen finding with the files the verifie
   assert.equal(out.verified![0]!.verification.verdict, "invalid");
   assert.match(out.log![0]!.note!, /^2 calls \(1 a second look/);
 });
+
+test("minor findings go to verifierMinor, a sample also goes to the verifier, and each verdict records its model", async () => {
+  const { MockModelClient } = await import("@flows/core");
+  const { verify, sampledForShadow } = await import("../src/nodes/verify");
+  const calls: { model: string; labels?: Record<string, string>; ids: number }[] = [];
+  const model = new MockModelClient().register((req) => {
+    const ids = (req.user.match(/### Finding \d+/g) ?? []).length;
+    calls.push({ model: req.model, labels: req.labels, ids });
+    const verdict = req.model === "cheap" ? "valid" : "invalid";
+    return JSON.stringify({ verdicts: Array.from({ length: ids }, (_, i) => ({ id: i + 1, verdict, evidence: "src/a.ts:1 `x`", anchor: "ordinary" })) });
+  });
+  const f = (title: string, severity: string) => ({ reviewer: "docs", severity, title, rationale: "r", file: "src/a.ts", alsoRaisedBy: [] });
+  const findings = [f("A blocking bug", "major"), f("Reword a comment", "minor"), f("Name who acts", "nit")];
+  const diff = "diff --git a/src/a.ts b/src/a.ts\n+++ b/src/a.ts\n+x\n";
+  const context = { diff, files: ["src/a.ts"], skipped: [], standards: [], adrs: [], allAdrs: [], newAdrs: [], prior: [], conventions: [] };
+  const config = { models: { default: "m", verifier: "main", verifierMinor: "cheap" }, conventions: [], review: { verifierShadowRate: 1 } };
+  const out = await verify({ config, model } as any)({ input: { diff, label: "t" }, merged: findings, context } as any);
+
+  assert.deepEqual(calls.map((c) => [c.model, c.labels?.tier, c.labels?.shadow, c.ids]), [
+    ["main", "major", undefined, 1],
+    ["cheap", "minor", undefined, 2],
+    ["main", "minor", "1", 2],
+  ]);
+  const v = out.verified!.map((x) => x.verification);
+  assert.deepEqual(v.map((x) => [x.tier, x.model, x.verdict]), [["major", "mock:main", "invalid"], ["minor", "mock:cheap", "valid"], ["minor", "mock:cheap", "valid"]], "the minor model's verdict decides");
+  assert.deepEqual(v[1]!.shadow, { model: "mock:main", verdict: "invalid", agrees: false });
+  assert.match(out.log![0]!.note!, /; 2 minor on cheap; main also checked 2, agreed on 0$/);
+
+  // The sample is stable: the same finding is in or out at a given rate, every time.
+  assert.equal(sampledForShadow({ file: "a", title: "t" }, 0), false);
+  assert.equal(sampledForShadow({ file: "a", title: "t" }, 1), true);
+  const picked = Array.from({ length: 400 }, (_, i) => sampledForShadow({ file: "f", title: `finding ${i}` }, 0.25)).filter(Boolean).length;
+  assert.ok(picked > 70 && picked < 130, `about a quarter picked, got ${picked}`);
+});
