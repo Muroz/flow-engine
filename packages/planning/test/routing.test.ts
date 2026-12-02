@@ -28,3 +28,9 @@ test("a check an ADR relies on that no task adds sends the breakdown back once, 
   assert.equal(afterCoverage(s({ gates, breakdownRounds: 1 })), "breakdown");
   assert.equal(afterCoverage(s({ gates, breakdownRounds: 2 })), "approvePlan");
 });
+
+test("proceed anyway at the clarify gate goes straight to the requirements", async () => {
+  const { afterClarify } = await import("../src/nodes/routing");
+  assert.equal(afterClarify({ briefComplete: true } as any), "writeRequirements");
+  assert.equal(afterClarify({ briefComplete: undefined } as any), "assessBrief");
+});

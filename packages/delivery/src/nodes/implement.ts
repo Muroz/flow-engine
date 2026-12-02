@@ -283,6 +283,7 @@ export function agentPrompt(s: DeliveryState, deps: FlowDeps): string {
       ? `Problems the tasks this one builds on left open. Reviewers may raise them again in this task's code. Fix one when your change touches that code and the fix is small; otherwise leave it:\n${bullets(openUpstream)}`
       : "",
     commandsSection(agentTools(deps.config.delivery)),
+    s.planNotes?.trim() ? `The task owner approved the plan with these notes. Follow them:\n${s.planNotes.trim()}` : "",
     s.fixNotes.length
       ? [
           `This is a follow-up round. The code from earlier rounds is already in place. Fix these notes:\n${bullets(s.fixNotes)}`,

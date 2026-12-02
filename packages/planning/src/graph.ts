@@ -1,10 +1,11 @@
 /**
  * The planning graph.
  *
- *   START → intake → assessBrief ─(gaps)─► askQuestions → clarify 🙋 ─┐
- *                        ▲  │ complete                                │
- *                        └──┼─────────────────────────────────────────┘
- *                           ▼
+ *   START → intake → assessBrief ─(gaps)─► askQuestions → clarify 🙋 ─(answered)─┐
+ *                        ▲  │ complete                         │ proceed anyway    │
+ *                        └──┼──────────────────────────────────┼───────────────────┘
+ *                           ▼                                  │
+ *                  ◄────────┴──────────────────────────────────┘
  *                  writeRequirements → approveScope 🙋 ─(revise)─┐
  *                        ▲                 │ approve              │
  *                        └─────────────────┼──────────────────────┘
@@ -28,6 +29,7 @@ import { Annotation, END, MemorySaver, START, StateGraph, type BaseCheckpointSav
 import {
   adjustOption,
   afterAssess,
+  afterClarify,
   afterCoverage,
   afterPick,
   afterPlanGate,
@@ -117,7 +119,7 @@ export function buildPlanningGraph(deps: FlowDeps, opts: PlanningGraphOptions) {
     .addEdge("intake", "assessBrief")
     .addConditionalEdges("assessBrief", afterAssess, ["writeRequirements", "askQuestions"])
     .addEdge("askQuestions", "clarify")
-    .addEdge("clarify", "assessBrief")
+    .addConditionalEdges("clarify", afterClarify, ["assessBrief", "writeRequirements"])
     .addEdge("writeRequirements", "approveScope")
     .addConditionalEdges("approveScope", afterScope, ["proposeOption", "writeRequirements", END])
     .addEdge("proposeOption", "compareOptions")

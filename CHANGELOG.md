@@ -4,6 +4,10 @@ What changed in the engine, newest first. Each entry ends with its commit.
 
 ## 2026-12-02
 
+- `flows runs` works without `--repo`; it used to fail on files in the runs folder such as `checkpoints.db`.
+- `proceed anyway` at the planning clarify gate goes straight to the requirements instead of asking the judge again.
+- An approved amendment's final `changes.md` keeps the conflicts to settle and the ones sent back to the task draft.
+- Notes you give when approving a delivery plan reach the agent as instructions in every round, and round 1 no longer calls itself a follow-up round.
 - Planning keeps tasks at size S or M: the breakdown and amend prompts split a task that would be L, with any new test harness in its own task first. A first plan warns about an L task at the plan gate, and an amendment sends one back to be split.
 - The verifier's prompt names the other files it sees as changed or not, since it can now be shown unchanged files a finding names.
 - `models.verifierMinor` checks the findings a reviewer rated minor or nit, so a cheaper model can take the findings that never block a merge. `review.verifierShadowRate` also sends a sample of them to the main verifier and records both verdicts. (6e1c312)

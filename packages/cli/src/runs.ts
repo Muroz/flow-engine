@@ -2,7 +2,7 @@
  * Run records: `run.json` in each run folder holds what `flows resume` needs
  * to rebuild a run, and what `flows runs` lists.
  */
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ENGINE_ROOT } from "@flows/core";
 import { SqliteSaver } from "@langchain/langgraph-checkpoint-sqlite";
@@ -42,11 +42,13 @@ export function findRun(runId: string): RunRecord | undefined {
 /** Runs that can be resumed, newest first. */
 export function openRuns(project?: string): RunRecord[] {
   if (!existsSync(RUNS)) return [];
-  const projects = project ? [project] : readdirSync(RUNS);
+  // runs/ also holds files such as checkpoints.db; only folders are projects.
+  const projects = project ? [project] : readdirSync(RUNS, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
   return projects
     .flatMap((p) => {
       const dir = join(RUNS, p);
       if (!existsSync(dir)) return [];
+      if (!statSync(dir).isDirectory()) return [];
       return readdirSync(dir).map((id) => join(dir, id, "run.json")).filter(existsSync);
     })
     .map((file) => JSON.parse(readFileSync(file, "utf8")) as RunRecord)

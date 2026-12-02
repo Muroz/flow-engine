@@ -28,6 +28,8 @@ export type DeliveryState = {
   plan?: DeliveryPlan;
   /** Your notes from "revise" at the plan gate, for the next plan. */
   planFeedback?: string;
+  /** Your notes from approving the plan. Every round's agent prompt carries them; they are instructions, not review notes. */
+  planNotes?: string;
   attempts: number; // stop rule counter, across the whole run
   /** The attempt count the stop rule allows. 0 means `delivery.maxAttempts`; a retry or fix raises it by `delivery.retryAttempts`. */
   attemptLimit: number;

@@ -10,7 +10,8 @@
  *                                                          ▼ pass                             │
  *                                                  runReview (subgraph) ─(fix, attempts left)─┤
  *                                                          │ pass                             │
- *            escalate (gate) ◄─(escalate, out of attempts or over budget)                     │
+ *            escalate (gate) ◄─(escalate: blocked, unchanged, stuck, recurring,              │
+ *                                  out of attempts or over budget)                            │
  *              │ retry ───────────────────────────────────────────────────────────────────────┤
  *              │ accept                                    ▼                                  │
  *              └─────────────────────────────────► explainWork                                │
@@ -19,8 +20,12 @@
  *                                                          ▼ merge or reject
  *                                                         END
  *
- * Three gates: the plan (only if risky), escalation (only if stuck) and the
- * merge. revise, retry and fix can bring you back to one. Each gate fits on
+ * Three gates: the plan (only if risky or a criterion needs a command the
+ * agent can't run), escalation and the merge. A fix verdict escalates early
+ * when another round can't change the answer: the agent was blocked by a
+ * denied command, changed nothing, declined a finding the reviewer raised
+ * again (stuck), or a finding came back with nothing it rests on changed
+ * (recurring). See `afterReview`. revise, retry and fix can bring you back to one. Each gate fits on
  * one screen.
  * `explainWork` writes a plain-language walkthrough before you decide to merge.
  */
@@ -68,6 +73,7 @@ export const DeliveryAnnotation = Annotation.Root({
   ledger: Annotation<DeliveryState["ledger"]>({ reducer: concat, default: () => [] }),
   fixNotes: Annotation<string[]>({ reducer: (_a, b) => b, default: () => [] }),
   planFeedback: Annotation<string | undefined>,
+  planNotes: Annotation<string | undefined>,
   escalation: Annotation<DeliveryState["escalation"]>,
   budgetFrom: Annotation<number>({ reducer: (_a, b) => b, default: () => 0 }),
   walkthrough: Annotation<DeliveryState["walkthrough"]>,

@@ -138,7 +138,7 @@ The judge rates `low`, `medium` or `high`, weighing data migrations, auth, payme
 Gate. `src/nodes/approve-plan.ts`.
 
 - **Reads:** `task` and `plan`.
-- **Writes:** on `approve`, `fixNotes` holding your notes, if any; on `revise`, `planFeedback`; on `reject`, `outcome: "rejected"`. Log entry `delivery.approvePlan` with your choice.
+- **Writes:** on `approve`, `planNotes` holding your notes, if any; on `revise`, `planFeedback`; on `reject`, `outcome: "rejected"`. Log entry `delivery.approvePlan` with your choice.
 
 The gate opens when `afterRisk` sends the run here. It shows the tool gaps with a hint to add the command to `delivery.agentTools`, the path gaps with a hint to correct the task, the plan's summary and numbered steps and the acceptance criteria. Options: `approve`, `revise` and `reject`.
 
@@ -146,7 +146,7 @@ The gate opens when `afterRisk` sends the run here. It shows the tool gaps with 
 
 Agent. `src/nodes/implement.ts`.
 
-- **Reads:** `task`, `plan`, `fixNotes`, `ledger`, `base`, `attempts`, `attemptLimit`, `runId` and `diffSource`. Config: `delivery.agent`, `delivery.agentTools`, `delivery.checks`, `delivery.copyToWorktree`, `models.implementer`, `claudeCode.model`, `standards`, `conventions` and the journal.
+- **Reads:** `task`, `plan`, `planNotes`, `fixNotes`, `ledger`, `base`, `attempts`, `attemptLimit`, `runId` and `diffSource`. Config: `delivery.agent`, `delivery.agentTools`, `delivery.checks`, `delivery.copyToWorktree`, `models.implementer`, `claudeCode.model`, `standards`, `conventions` and the journal.
 - **Writes:** `attempts` (one more), `workdir`, `diff`, `tree`, `agentNote` and `blocked`, plus `ledger` entries for notes the agent declined, found already done or couldn't finish. Run files `agent-<n>.json` and `agent-<n>.jsonl`, or `agent-<n>.log` when the agent fails. Log entry `delivery.implement` with the round, the attempt, the agent's list price and the counts of declines, denied commands and blocked notes. Its details hold one line per note addressed and per decline.
 
 `<n>` is the round: the count of `delivery.implement` log entries so far, which keeps growing across retries.
@@ -170,16 +170,17 @@ With `delivery.agent: diff-file`, or offline, the node replays a fixed diff inst
 7. **Conventions:** the project's `conventions`.
 8. **Inherited follow-ups:** the follow-ups the journal lists for each task in `dependsOn`, each prefixed with that task's id. The agent fixes one when its change touches that code and the fix is small, and leaves the rest. See [The journal](#the-journal).
 9. **Commands:** the tools and shell commands from `delivery.agentTools`, and the first allowed package runner that can run a script file, such as `pnpm exec`. Claude Code denies every other command, and nobody can approve one during a headless run. The agent runs one command per call, since the allow-list matches the start of the command line, and uses Read, Glob and Grep to look at files. It deletes any scratch file before it finishes. When no listed command can do what a note or criterion needs, it doesn't fake the result: it ends its reply with a line `Blocked: <note title or criterion> — <the command that was denied and what it was for>`.
-10. **Follow-up round:** only when `fixNotes` holds notes. See [Follow-up rounds](#follow-up-rounds).
-11. **Scope:** build only what the criteria, ADRs and standards ask for, add or update tests and don't commit. Files the checks write stay out of the change on their own, so the agent neither deletes nor commits them.
-12. **No plan task ids:** no ids such as `T-012` in code, comments or test names, since readers of the code don't have the plan and the docs reviewer flags each one. The agent may cite an ADR.
-13. **Check your own work:** name the test behind each acceptance criterion; make sure a test reaches each error path and branch it added; make sure some test fails when any one term of a compound condition is dropped; test the real wiring between parts, not a copy of it built in the test; and check each ADR clause against the code.
-14. **Run the checks last:** run every check again after the last edit, including the type checker, and report only what that last run printed.
-15. **Writing rules:** `prompts/_writing.md` for the developer audience, for any docs or comments it writes.
+10. **Your plan notes:** when you approved the plan with notes, they come here in every round, as instructions to follow.
+11. **Follow-up round:** only when `fixNotes` holds notes. See [Follow-up rounds](#follow-up-rounds).
+12. **Scope:** build only what the criteria, ADRs and standards ask for, add or update tests and don't commit. Files the checks write stay out of the change on their own, so the agent neither deletes nor commits them.
+13. **No plan task ids:** no ids such as `T-012` in code, comments or test names, since readers of the code don't have the plan and the docs reviewer flags each one. The agent may cite an ADR.
+14. **Check your own work:** name the test behind each acceptance criterion; make sure a test reaches each error path and branch it added; make sure some test fails when any one term of a compound condition is dropped; test the real wiring between parts, not a copy of it built in the test; and check each ADR clause against the code.
+15. **Run the checks last:** run every check again after the last edit, including the type checker, and report only what that last run printed.
+16. **Writing rules:** `prompts/_writing.md` for the developer audience, for any docs or comments it writes.
 
 #### Follow-up rounds
 
-When `fixNotes` holds notes from failed checks, a review or your gate notes, the prompt says this is a follow-up round and lists the notes. It tells the agent to:
+When `fixNotes` holds notes from failed checks, a review, or your notes from the escalate or merge gate, the prompt says this is a follow-up round and lists the notes. It tells the agent to:
 
 - **Fix the whole class:** when a note shows one input the code mishandles, find and handle the other inputs of the same kind, with one table-driven test for the class. Each fix comes with a test that fails without it.
 - **Show ordinary input still works:** when a fix makes the code reject or treat differently more input than before, the same table shows that ordinary input still works. For example, a fix that tightens a URL check must not also refuse every plain `https://` URL.

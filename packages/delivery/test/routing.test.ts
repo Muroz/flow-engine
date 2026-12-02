@@ -423,3 +423,13 @@ test("a finding that comes back with nothing it rests on changed stops the loop,
   const review = { verdict: "fix" as const, reason: "", findings: [], report: "", recurring: ["x"] };
   assert.equal(afterReview(deps)(s({ attempts: 2, review })), "escalate");
 });
+
+test("notes from approving the plan reach every round as instructions, not as a follow-up round's notes", async () => {
+  const { agentPrompt } = await import("../src/nodes");
+  const cfg = { ...deps, config: { ...deps.config, artifactsDir: "/nowhere", conventions: [], standards: [] } as unknown as ProjectConfig };
+  const task = { id: "T-1", title: "Thing", requirementIds: [], adrRefs: [], dependsOn: [], acceptanceCriteria: ["works"], risk: "low" as const };
+  const first = agentPrompt(s({ task, planNotes: "Use the existing store." }), cfg);
+  assert.match(first, /approved the plan with these notes\. Follow them:\nUse the existing store\./);
+  assert.doesNotMatch(first, /This is a follow-up round/);
+  assert.match(agentPrompt(s({ task, planNotes: "Use the existing store.", fixNotes: ["[major] X"] }), cfg), /Follow them:\nUse the existing store\.[\s\S]*This is a follow-up round/);
+});

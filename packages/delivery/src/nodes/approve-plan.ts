@@ -9,7 +9,7 @@ import { gate } from "./shared";
  * for the agent; revise sends your notes back to `makePlan`; reject ends the
  * run.
  *
- * Reads `task` and `plan`. Writes `fixNotes`, `planFeedback` or `outcome`.
+ * Reads `task` and `plan`. Writes `planNotes`, `planFeedback` or `outcome`.
  */
 export const approvePlan = async (s: DeliveryState): Promise<DeliveryUpdate> => {
   const d = gate({
@@ -43,5 +43,6 @@ export const approvePlan = async (s: DeliveryState): Promise<DeliveryUpdate> => 
   });
   const log = [logEntry("delivery.approvePlan", { note: d.decision })];
   if (d.decision === "revise") return { planFeedback: d.notes, log };
-  return d.decision === "approve" ? { fixNotes: d.notes ? [d.notes] : [], log } : { outcome: "rejected", log };
+  // Notes on approve are instructions for the agent, not review notes: as fix notes, round 1 called itself a follow-up round.
+  return d.decision === "approve" ? { ...(d.notes ? { planNotes: d.notes } : {}), log } : { outcome: "rejected", log };
 };

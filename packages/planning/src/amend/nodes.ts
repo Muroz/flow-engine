@@ -420,6 +420,16 @@ export const crossCheck =
     };
   };
 
+/** The conflicts still to settle and the ones the task draft settled, for the end of `changes.md`. */
+export function conflictSections(s: Pick<AmendState, "conflicts" | "settled">): string {
+  const open = s.conflicts ?? [];
+  const settled = s.settled ?? [];
+  return [
+    open.length ? `\n## Conflicts to settle\n\nThe review would fail these tasks every round, whatever the agent does. Revise with your choice for each.\n\n${open.map((c) => `- ${c}`).join("\n")}\n` : "",
+    settled.length ? `\n## Conflicts sent back to the task draft\n\nThe task draft was asked to make each task follow the plan. Revise if you'd rather change the plan.\n\n${settled.map((c) => `- ${c}`).join("\n")}\n` : "",
+  ].join("");
+}
+
 /** Human gate. Shows `changes.md`; approve writes the files, revise sends your notes to the drafts, starting with the requirements. */
 export const approveAmend =
   (detailDir: string) =>
@@ -427,10 +437,7 @@ export const approveAmend =
     const x = amendInput(s, today());
     const built = buildFiles(x);
     const conflicts = s.conflicts ?? [];
-    const conflictSection = conflicts.length
-      ? `\n## Conflicts to settle\n\nThe review would fail these tasks every round, whatever the agent does. Revise with your choice for each.\n\n${conflicts.map((c) => `- ${c}`).join("\n")}\n`
-      : "";
-    const detailPath = writeRunFile(detailDir, "changes.md", changesText(x, built, s.items, s.problems) + conflictSection);
+    const detailPath = writeRunFile(detailDir, "changes.md", changesText(x, built, s.items, s.problems) + conflictSections(s));
     const d = gate({
       gate: "amend-approve",
       title: `Approve amendment: ${x.reqs.added.length} requirement(s), ${x.adrs.length} ADR(s), ${x.tasks.added.length} new and ${x.tasks.updated.length} updated task(s)`,
@@ -487,6 +494,7 @@ export const emitAmend =
       ...[...built.adrFiles].map(([file, text]) => writeRunFile(outDir, join("docs/adr", file), text)),
       writeRunFile(outDir, mapPath(s.feedbackPath), `# Feedback, ${date}\n\nFrom ${basename(s.feedbackPath)}: each item and what answers it.\n\n${feedbackMapText(s.items, x.tasks.feedbackMap)}\n`),
     ];
-    writeRunFile(detailDir, "changes.md", changesText(x, built, s.items, s.problems));
+    // The same file the gate showed, so the conflicts you approved over stay on record.
+    writeRunFile(detailDir, "changes.md", changesText(x, built, s.items, s.problems) + conflictSections(s));
     return { emitted: files, log: [logEntry("amend.emit", { note: `${files.length} files → ${outDir}` })] };
   };

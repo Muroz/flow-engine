@@ -40,7 +40,7 @@ Each run gets a folder, `runs/<project>/<run id>/`, where the run id is a timest
 | `architecture.md` | Yes | No | Every option with its facts and trade-offs, from the architecture gate. |
 | `plan.md` | Yes | No | The task table, every warning and every task in full, from the plan gate. |
 | `amend-questions.md` | No | Yes | The feedback items, the questions and the full text of each ADR delivery wrote, from the settle gate. |
-| `changes.md` | No | Yes | What the amendment adds, changes, drops and decides. The approve gate writes it, and `emitAmend` writes it again. |
+| `changes.md` | No | Yes | What the amendment adds, changes, drops and decides. The approve gate writes it, and `emitAmend` writes it again with the same conflict sections. |
 | `proposed/` | Yes | Yes | The files the run emits, unless you pass `--write`. |
 
 Without `--write`, `emit` and `emitAmend` write to `proposed/` under the run folder. Read the proposal, then copy what you want into the project, or run again with `--write`.
@@ -52,10 +52,11 @@ Without `--write`, `emit` and `emitAmend` write to `proposed/` under the run fol
 ### Graph
 
 ```
-START → intake → assessBrief ─(gaps)─► askQuestions → clarify (gate) ─┐
-                     ▲  │ complete or 2 rounds                         │
-                     └──┼──────────────────────────────────────────────┘
-                        ▼
+START → intake → assessBrief ─(gaps)─► askQuestions → clarify (gate) ─(answered)─┐
+                     ▲  │ complete or 2 rounds             │ proceed anyway       │
+                     └──┼──────────────────────────────────┼──────────────────────┘
+                        ▼                                  │
+               ◄────────┴──────────────────────────────────┘
                writeRequirements → approveScope (gate) ─(revise)─┐
                      ▲                  │ approve  (discard ► END)│
                      └──────────────────┼─────────────────────────┘
@@ -190,6 +191,8 @@ The functions live in `src/nodes/routing.ts`. Every edge not listed here is stat
 |---|---|---|---|
 | `assessBrief` | `briefComplete` is true, or `discoveryRounds` is 2 or more | `writeRequirements` | `afterAssess` |
 | `assessBrief` | Otherwise | `askQuestions` | `afterAssess` |
+| `clarify` | You chose `proceed anyway` | `writeRequirements` | `afterClarify` |
+| `clarify` | You chose `answered` | `assessBrief` | `afterClarify` |
 | `approveScope` | `approve` | `proposeOption`, once per angle, through `proposeAll` | `afterScope` |
 | `approveScope` | `revise` | `writeRequirements` | `afterScope` |
 | `approveScope` | `discard` | END, nothing written | `afterScope` |
@@ -210,10 +213,10 @@ The breakdown therefore runs at most twice. What is still open after the second 
 
 The gate lists the discovery questions. Options:
 
-- **`answered`** adds your notes to the brief as answers.
-- **`proceed anyway`** does the same and sets `briefComplete`.
+- **`answered`** adds your notes to the brief as answers, and the judge assesses the brief again. The graph moves on once the judge calls the brief complete or two rounds have run.
+- **`proceed anyway`** adds your notes too, sets `briefComplete` and goes straight to `writeRequirements`, with no further check.
 
-With no notes, the brief gets "(no answers given — make reasonable assumptions and list them)". Either way the graph returns to `assessBrief`, which replaces `briefComplete` with the judge's new answer. So in practice both options lead to another check, and the graph moves on once the judge calls the brief complete or two rounds have run.
+With no notes, the brief gets "(no answers given — make reasonable assumptions and list them)".
 
 #### The scope gate
 
@@ -416,7 +419,7 @@ START → loadPlan → triageFeedback → settle (gate) ─(discard)─► END
 #### `emitAmend`
 
 - **Reads:** everything `numberAndCheck` reads, and `feedbackPath`.
-- **Does:** builds the files again and writes them to the output folder. See [What emitAmend writes](#what-emitamend-writes). It also writes `changes.md` to the run folder again, without the conflicts section the gate added.
+- **Does:** builds the files again and writes them to the output folder. See [What emitAmend writes](#what-emitamend-writes). It also writes `changes.md` to the run folder again, with the same conflict sections the gate showed, so the conflicts you approved over stay on record.
 - **Writes:** `emitted`. Log entry `amend.emit`.
 
 ### Routing
@@ -508,7 +511,7 @@ The title gives the counts of new requirements, new ADRs and new and updated tas
 3. Problems left after the fix rounds.
 4. New tasks with their risk and dependencies, updated tasks, dropped tasks with their reason and new ADRs.
 
-`changes.md` holds the problems left, the ADR problems the plan already had, the requirement changes, the ADR changes (new, accepted, deprecated and reworked ADRs and any repaired link), the task changes (including those marked done from the journal), the feedback map and a `Conflicts to settle` section.
+`changes.md` holds the problems left, the ADR problems the plan already had, the requirement changes, the ADR changes (new, accepted, deprecated and reworked ADRs and any repaired link), the task changes (including those marked done from the journal), the feedback map, a `Conflicts to settle` section and a `Conflicts sent back to the task draft` section, each when it has entries.
 
 Options:
 

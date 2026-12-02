@@ -49,3 +49,8 @@ test("tokens add up the agent's and the usage log's, and the verifier models are
   assert.match(reportText([row]), /Tokens: 60 \(15 input, 15 output, 15 cache reads, 15 cache writes\)\.\n\nVerifier models:/);
   assert.match(taskText(row), /^T-1 \(r-deliver-T-1\): unknown, 1 round\(s\)[\s\S]*Round 1: nothing blocking\n  verifier: valid \(minor\), valid \(minor\), invalid$/);
 });
+
+test("listing open runs skips files in the runs folder, such as checkpoints.db", async () => {
+  const { openRuns } = await import("../src/runs");
+  assert.doesNotThrow(() => openRuns());
+});

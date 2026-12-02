@@ -436,3 +436,10 @@ test("checkAmend sends a size L task back to be split", () => {
   const texts = checkAmend(x, buildFiles(x), 1).map((p) => p.text);
   assert.ok(texts.some((t) => /T-004 \(Overdue label\) is size L; split it/.test(t)), texts.join("\n"));
 });
+
+test("changes.md keeps the conflicts to settle and the ones sent back", async () => {
+  const { conflictSections } = await import("../src/amend/nodes");
+  const text = conflictSections({ conflicts: ["T-1 contradicts R-2."], settled: ["T-3 contradicts ADR-0004 clause 1."] });
+  assert.match(text, /## Conflicts to settle[\s\S]*- T-1 contradicts R-2\.[\s\S]*## Conflicts sent back to the task draft[\s\S]*- T-3 contradicts ADR-0004 clause 1\./);
+  assert.equal(conflictSections({ conflicts: [], settled: [] }), "");
+});
