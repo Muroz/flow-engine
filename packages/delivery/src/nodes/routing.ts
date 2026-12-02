@@ -34,13 +34,14 @@ export const afterChecks = (deps: FlowDeps) => (s: DeliveryState) => {
  * pass goes to the walkthrough, fix retries while attempts and budget last,
  * anything else escalates. A fix escalates early when another round can't
  * change the answer: the agent was blocked by a denied command, it changed
- * nothing since the last review, or the reviewer raised again a finding the
- * agent already declined.
+ * nothing since the last review, the reviewer raised again a finding the
+ * agent already declined, or a finding came back with nothing it rests on
+ * changed.
  */
 export const afterReview = (deps: FlowDeps) => (s: DeliveryState) => {
   const v = s.review?.verdict;
   if (v === "pass") return "explainWork";
-  if (s.blocked?.items.length || s.review?.unchanged || stuckFindings(s).length) return "escalate";
+  if (s.blocked?.items.length || s.review?.unchanged || s.review?.recurring?.length || stuckFindings(s).length) return "escalate";
   if (v === "fix" && attemptsLeft(deps, s) && !overBudget(deps, s)) return "implement";
   return "escalate";
 };

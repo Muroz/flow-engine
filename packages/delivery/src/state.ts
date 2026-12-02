@@ -58,6 +58,8 @@ export type DeliveryState = {
     reportPath?: string;
     /** A later round where the agent changed nothing since the last review. */
     unchanged?: boolean;
+    /** Blocking findings that came back with nothing they rest on changed (`recurringFindings`), one line each. */
+    recurring?: string[];
   };
   /** Every finding sent to the agent, declined by it, or left for you, across rounds. Later reviews see it. */
   ledger: PriorFinding[];

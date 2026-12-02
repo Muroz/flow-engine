@@ -87,6 +87,7 @@ export const verify =
         file_diff: fileDiff(diff, file, 8000),
         file_text: fileText(state.input.workdir, file),
         related_files: relatedText(state.input.workdir, diff, related),
+        repo_access: repoAccess(workdir),
       });
       try {
         const res = await deps.model.complete({
@@ -95,6 +96,7 @@ export const verify =
           json: true,
           system: "You check code review findings before anyone acts on them. You are skeptical and cite evidence.",
           user,
+          ...(workdir ? { readRoot: workdir } : {}),
         });
         cost += res.costUsd ?? 0;
         const verifications = parseVerifications(res.text, group.length).map((v) => withoutNewAdrAnchor(v, newAdrs));
@@ -134,6 +136,20 @@ export const verify =
       ],
     };
   };
+
+/**
+ * What the verifier may read beyond the files above. With a checkout it can
+ * read and search the whole repo, so a finding about any file, changed or
+ * not, gets settled; "unseen" is then only for code the repo doesn't hold.
+ */
+export function repoAccess(workdir: string | undefined): string {
+  if (!workdir) return "You can read only the files shown above.";
+  return [
+    `THE REPO: the whole checkout is at ${workdir}, with this diff applied. You can read and search any file in it with your tools.`,
+    "Before you answer \"unseen\" or rest a verdict on a file you weren't shown, read that file, such as `package.json` for a dependency or a caller for a wiring claim. A claim from an earlier round is no evidence: check it in the code.",
+    "Read only what the findings need, and change nothing.",
+  ].join("\n");
+}
 
 const VERDICTS = ["valid", "invalid", "conflict"] as const;
 

@@ -39,6 +39,8 @@ export const escalate =
       ? "The agent couldn't finish this work, because a command it needed was denied:"
       : stuck.length
       ? "The reviewer and the agent disagree, and another round won't change that. The agent declined these and the reviewer raised them again:"
+      : s.review?.verdict === "fix" && s.review.recurring?.length
+      ? `These findings came back with nothing they rest on changed, so another round won't settle them:\n${s.review.recurring.map((r) => `  ${r}`).join("\n")}`
       : s.review?.verdict === "fix" && s.review.unchanged
       ? "The agent changed nothing since the last review, and the review still asks for fixes."
       : !attemptsLeft(deps, s)

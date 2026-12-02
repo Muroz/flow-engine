@@ -7,6 +7,7 @@
  */
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
+import { READ_TOOL_SPECS, runReadTool } from "./read-tools";
 
 export type CompletionRequest = {
   model: string;
@@ -20,7 +21,17 @@ export type CompletionRequest = {
    * Used for tracing, and by the mock client to pick an offline response.
    */
   tag: string;
+  /**
+   * A folder the model may read and search while it answers, such as the
+   * worktree under review. Claude Code gets its Read, Grep and Glob tools on
+   * it; an OpenRouter model gets the same three through function calling.
+   * Without it, the model sees only the prompt.
+   */
+  readRoot?: string;
 };
+
+/** Most tool rounds one OpenRouter call with `readRoot` may take before it must answer. */
+export const MAX_TOOL_TURNS = 12;
 
 export type CompletionResult = {
   text: string;
@@ -71,9 +82,64 @@ export class OpenRouterClient implements ModelClient {
    * no credit, and any other 4xx, fails at once.
    */
   async complete(req: CompletionRequest): Promise<CompletionResult> {
+    if (req.readRoot) return this.completeWithTools(req, req.readRoot);
+    const body: any = await this.call(req, this.messages(req));
+    return {
+      text: body.choices?.[0]?.message?.content ?? "",
+      model: body.model ?? req.model,
+      costUsd: typeof body.usage?.cost === "number" ? body.usage.cost : undefined,
+    };
+  }
+
+  /**
+   * A call that may read the repo: the model asks for tool calls, they run
+   * here against `root`, and the results go back until it answers or the
+   * turns run out. A model with no tool support answers from the prompt
+   * alone, as without `readRoot`.
+   */
+  private async completeWithTools(req: CompletionRequest, root: string): Promise<CompletionResult> {
+    const messages: any[] = this.messages(req);
+    let cost: number | undefined;
+    let model = req.model;
+    for (let turn = 0; ; turn++) {
+      const last = turn >= MAX_TOOL_TURNS;
+      let body: any;
+      try {
+        body = await this.call(req, messages, last ? undefined : READ_TOOL_SPECS);
+      } catch (e: any) {
+        // OpenRouter answers 404 "No endpoints found that support tool use" for such a model.
+        if (turn === 0 && /tool/i.test(String(e?.message))) return this.complete({ ...req, readRoot: undefined });
+        throw e;
+      }
+      if (typeof body.usage?.cost === "number") cost = (cost ?? 0) + body.usage.cost;
+      model = body.model ?? model;
+      const message = body.choices?.[0]?.message ?? {};
+      const calls: any[] = message.tool_calls ?? [];
+      if (!calls.length || last) return { text: message.content ?? "", model, costUsd: cost };
+      messages.push({ role: "assistant", content: message.content ?? null, tool_calls: calls });
+      for (const call of calls) {
+        let args: Record<string, unknown> = {};
+        try {
+          args = JSON.parse(call.function?.arguments || "{}");
+        } catch {}
+        messages.push({ role: "tool", tool_call_id: call.id, content: runReadTool(root, String(call.function?.name), args) });
+      }
+      if (turn === MAX_TOOL_TURNS - 1) messages.push({ role: "user", content: "That was your last tool call. Answer now." });
+    }
+  }
+
+  private messages(req: CompletionRequest): any[] {
+    return [
+      { role: "system", content: req.system },
+      { role: "user", content: req.user },
+    ];
+  }
+
+  /** One request, retried as `retryAfterMs` says. Resolves with the response body. */
+  private async call(req: CompletionRequest, messages: any[], tools?: readonly unknown[]): Promise<any> {
     for (let attempt = 0; ; attempt++) {
-      const res = await this.send(req);
-      if (res.ok) return this.parse(res, req);
+      const res = await this.send(req, messages, tools);
+      if (res.ok) return res.json();
       const text = await res.text();
       const wait = attempt < this.retries.maxRetries ? retryAfterMs(res, text, attempt) : undefined;
       if (wait === undefined) throw new Error(`OpenRouter ${res.status} for ${req.tag}: ${text}`);
@@ -82,7 +148,7 @@ export class OpenRouterClient implements ModelClient {
     }
   }
 
-  private send(req: CompletionRequest): Promise<Response> {
+  private send(req: CompletionRequest, messages: any[], tools?: readonly unknown[]): Promise<Response> {
     return this.retries.fetch(`${this.baseUrl}/chat/completions`, {
       method: "POST",
       headers: {
@@ -92,26 +158,16 @@ export class OpenRouterClient implements ModelClient {
       },
       body: JSON.stringify({
         model: req.model,
-        messages: [
-          { role: "system", content: req.system },
-          { role: "user", content: req.user },
-        ],
+        messages,
         temperature: req.temperature ?? 0.2,
-        ...(req.json ? { response_format: { type: "json_object" } } : {}),
+        // Some providers refuse a JSON response format together with tools; the prompt asks for JSON anyway.
+        ...(tools ? { tools } : req.json ? { response_format: { type: "json_object" } } : {}),
         ...(this.provider ? { provider: this.provider } : {}),
         usage: { include: true }, // returns cost so every node can log it
       }),
     });
   }
 
-  private async parse(res: Response, req: CompletionRequest): Promise<CompletionResult> {
-    const body: any = await res.json();
-    return {
-      text: body.choices?.[0]?.message?.content ?? "",
-      model: body.model ?? req.model,
-      costUsd: typeof body.usage?.cost === "number" ? body.usage.cost : undefined,
-    };
-  }
 }
 
 /** How long to wait before retrying a failed call, or undefined when a retry won't help. */
@@ -162,9 +218,10 @@ export type ClaudeRunner = (args: string[], input: string) => Promise<string>;
  * The local Claude Code CLI as a plain completion model. It uses whatever
  * sign-in `claude` already has, so it needs no key of its own.
  *
- * Each call is a fresh headless session with every tool turned off, no
- * settings files, no MCP servers and no saved session: the model sees the
- * system prompt and the user message, nothing else. The part after the
+ * Each call is a fresh headless session with no settings files, no MCP
+ * servers and no saved session: the model sees the system prompt and the
+ * user message. Every tool is off, except Read, Grep and Glob on
+ * `readRoot` when the request gives one. The part after the
  * prefix goes to `--model` (`sonnet`, `opus` or a full model name), and a
  * level after `@` goes to `--effort`, as in `claude-code/opus@low`;
  * `claude-code/default` leaves the choice to Claude Code. There is no
@@ -179,7 +236,8 @@ export class ClaudeCodeClient implements ModelClient {
     const args = [
       "-p",
       "--output-format", "json",
-      "--tools", "",
+      // Only Read, Grep and Glob, and only with a folder to read: never a tool that writes or runs.
+      ...(req.readRoot ? ["--tools", "Read,Grep,Glob", "--allowedTools", "Read", "Grep", "Glob", "--add-dir", req.readRoot] : ["--tools", ""]),
       "--system-prompt", system,
       "--setting-sources", "",
       "--strict-mcp-config",

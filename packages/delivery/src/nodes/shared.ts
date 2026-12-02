@@ -67,6 +67,34 @@ export function stuckFindings(s: DeliveryState): TriagedFinding[] {
   );
 }
 
+/** The files a diff touches, from its `diff --git a/<path> b/<path>` headers. */
+export function touchedFiles(diff: string): string[] {
+  return [...new Set([...diff.matchAll(/^diff --git a\/(.+?) b\/(.+)$/gm)].flatMap((m) => [m[1]!, m[2]!]))];
+}
+
+/**
+ * The blocking findings that came back although nothing they rest on
+ * changed: the review sent the same finding last round, and the agent left
+ * the file it cites alone since, or the review sent it in each of the two
+ * rounds before. Another round would end the same way, whatever the agent
+ * wrote about it. In T-051 of repo-dashboard the same false finding came
+ * back three times; this doesn't depend on the agent saying it declined.
+ * `touched` is what changed since the last review, when known.
+ */
+export function recurringFindings(findings: TriagedFinding[], ledger: PriorFinding[], round: number, touched?: string[]): string[] {
+  const sentIn = (r: number, f: TriagedFinding) => ledger.find((p) => p.round === r && p.status === "sent" && similarTitle(p.title, f.title));
+  return findings
+    .filter((f) => rank(f.judgedSeverity) >= rank("major"))
+    .flatMap((f) => {
+      const last = sentIn(round - 1, f);
+      if (!last) return [];
+      const cited = [...new Set([last.file, f.file].filter((x): x is string => !!x))];
+      if (touched && cited.length && cited.every((file) => !touched.includes(file))) return [`${f.title} (round ${round - 1} sent it, and ${cited.join(" and ")} hasn't changed since)`];
+      if (sentIn(round - 2, f)) return [`${f.title} (sent in rounds ${round - 2} and ${round - 1})`];
+      return [];
+    });
+}
+
 /**
  * The findings the agent declined, or the flow left for you, that no later
  * round sent again, as journal follow-ups with the reason. They are real

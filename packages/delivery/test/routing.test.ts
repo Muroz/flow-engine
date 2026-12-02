@@ -191,8 +191,9 @@ test("a follow-up round tells the agent how to decline a note", async () => {
   const { agentPrompt } = await import("../src/nodes");
   const cfg = { ...deps, config: { ...deps.config, artifactsDir: "/nowhere", conventions: [], standards: [] } as unknown as ProjectConfig };
   const task = { id: "T-1", title: "Thing", requirementIds: [], adrRefs: [], dependsOn: [], acceptanceCriteria: ["works"], risk: "low" as const };
-  assert.match(agentPrompt(s({ task, fixNotes: ["[major] X"] }), cfg), /Declined: <note title> — <reason>/);
-  assert.doesNotMatch(agentPrompt(s({ task }), cfg), /Declined:/);
+  assert.match(agentPrompt(s({ task, fixNotes: ["[major] X"] }), cfg), /JSON code block that answers every note[\s\S]*"status": "fixed\|declined\|already-done\|blocked"/);
+  assert.match(agentPrompt(s({ task, fixNotes: ["[major] X"] }), cfg), /something the code already has, change nothing for it/);
+  assert.doesNotMatch(agentPrompt(s({ task }), cfg), /answers every note/);
   assert.match(agentPrompt(s({ task, fixNotes: ["[major] X"] }), cfg), /pick the smallest one that solves the problem/);
   assert.match(agentPrompt(s({ task }), cfg), /What you can run[\s\S]*Blocked: <note title or criterion>/, "every round, not only fix rounds");
   assert.match(agentPrompt(s({ task }), cfg), /Run one command per call/);
@@ -371,4 +372,53 @@ test("the agent hears what its dependencies left open, and never cites task ids 
   assert.match(prompt, /Don't cite plan task ids/);
   assert.match(prompt, /Files the flow's checks write[\s\S]*stay out of the change/);
   assert.doesNotMatch(agentPrompt(s({ task: { ...task, dependsOn: [] } }), cfg), /builds on left open/);
+});
+
+test("the agent's JSON answers become declines and blocks, and outrank its Declined: lines", async () => {
+  // From T-051 in repo-dashboard: "no change was needed" in prose was never read as a decline.
+  const { parseNoteAnswers, answeredDeclines } = await import("../src/nodes/implement");
+  const reply = [
+    "I fixed the regex. postcss was already listed.",
+    "```json",
+    '{"notes": [',
+    '  {"title": "Add postcss to devDependencies in package.json", "status": "already-done", "evidence": "package.json:44"},',
+    '  {"title": "Report `<img` in icon strings", "status": "fixed", "evidence": "scripts/check.mts:104"},',
+    '  {"title": "Record the fixtures", "status": "blocked", "evidence": "git was denied"},',
+    '  {"title": "", "status": "declined"}, {"title": "Odd", "status": "maybe"}',
+    "]}",
+    "```",
+  ].join("\n");
+  const answers = parseNoteAnswers(reply);
+  assert.deepEqual(answers.map((a) => [a.title, a.status]), [
+    ["Add postcss to devDependencies in package.json", "already-done"],
+    ["Report <img in icon strings", "fixed"],
+    ["Record the fixtures", "blocked"],
+  ]);
+  const ledger = [{ round: 2, reviewer: "spec", severity: "major" as const, title: "Add postcss to devDependencies in package.json", rationale: "", status: "sent" as const }];
+  const declined = answeredDeclines(answers, ledger, 3);
+  assert.equal(declined.length, 1);
+  assert.equal(declined[0]!.status, "declined");
+  assert.equal(declined[0]!.reviewer, "spec", "matched to the note it answers");
+  assert.equal(declined[0]!.note, "already done: package.json:44");
+  assert.deepEqual(parseNoteAnswers("no block here"), []);
+});
+
+test("a finding that comes back with nothing it rests on changed stops the loop, whatever the agent wrote", async () => {
+  // From T-051 in repo-dashboard: "add postcss to package.json" came back three times.
+  const { recurringFindings, touchedFiles } = await import("../src/nodes/shared");
+  const f = (title: string, file: string, judgedSeverity = "major") => ({ title, file, judgedSeverity, reviewer: "spec" }) as any;
+  const sent = (round: number, title: string, file: string) => ({ round, reviewer: "spec", severity: "major" as const, title, file, rationale: "", status: "sent" as const });
+  const pkg = "Add postcss to devDependencies in package.json";
+  const ledger = [sent(1, pkg, "scripts/check.mts"), sent(2, pkg, "scripts/check.mts")];
+  const delta = "diff --git a/test/check.test.ts b/test/check.test.ts\n--- a/test/check.test.ts\n+++ b/test/check.test.ts\n";
+  assert.deepEqual(touchedFiles(delta), ["test/check.test.ts"]);
+
+  assert.match(recurringFindings([f(pkg, "scripts/check.mts")], ledger.slice(0, 1), 2, touchedFiles(delta))[0]!, /round 1 sent it, and scripts\/check\.mts hasn't changed since/);
+  assert.deepEqual(recurringFindings([f(pkg, "scripts/check.mts")], ledger.slice(0, 1), 2, ["scripts/check.mts"]), [], "the agent changed the cited file, so the finding may be new");
+  assert.match(recurringFindings([f(pkg, "test/check.test.ts")], ledger, 3, ["test/check.test.ts"])[0]!, /sent in rounds 1 and 2/, "two rounds in a row, even when a file changed");
+  assert.deepEqual(recurringFindings([f(pkg, "scripts/check.mts", "minor")], ledger.slice(0, 1), 2, []), [], "a minor finding never blocks");
+  assert.deepEqual(recurringFindings([f("Something new", "scripts/check.mts")], ledger, 3, []), []);
+
+  const review = { verdict: "fix" as const, reason: "", findings: [], report: "", recurring: ["x"] };
+  assert.equal(afterReview(deps)(s({ attempts: 2, review })), "escalate");
 });

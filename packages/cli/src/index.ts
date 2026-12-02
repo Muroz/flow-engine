@@ -19,7 +19,8 @@
  * through `pnpm --dir <engine> flows …` (pnpm sets INIT_CWD to that directory).
  */
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
+import { loadRows, reportText } from "./report";
 import { parseArgs } from "node:util";
 import {
   allAdrs,
@@ -73,6 +74,7 @@ const { positionals, values: args } = parseArgs({
     task: { type: "string" },
     brief: { type: "string" },
     done: { type: "string" },
+    since: { type: "string" },
     amend: { type: "string" },
     "include-follow-ups": { type: "boolean", default: false },
     sync: { type: "boolean", default: false },
@@ -107,12 +109,18 @@ if (command === "resume") {
 }
 
 if (!command || !args.repo) {
-  console.error("usage: flows <review|deliver|plan|tasks|adrs|explain|runs|resume> --repo <dir> [options]  (see packages/cli/src/index.ts)");
+  console.error("usage: flows <review|deliver|plan|tasks|adrs|explain|report|runs|resume> --repo <dir> [options]  (see packages/cli/src/index.ts)");
   process.exit(1);
 }
 
 const abs = (p: string | undefined) => (p === undefined ? undefined : resolve(here, p));
 const config = loadConfig(abs(args.repo)!, abs(args.artifacts));
+
+if (command === "report") {
+  // No models needed: one row per delivery run, from the run folders.
+  console.log(reportText(loadRows(join(ENGINE_ROOT, "runs", config.project), args.since)));
+  process.exit(0);
+}
 
 if (command === "adrs") {
   // No models needed: list the ADRs, check each against the template and

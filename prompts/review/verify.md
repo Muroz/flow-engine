@@ -36,6 +36,8 @@ THE CITED FILE AS IT IS NOW:
 OTHER CHANGED FILES (THE CITED FILE'S TESTS, FOR A TESTS FINDING, AND THE FILES THE FINDINGS NAME), AS THEY ARE NOW:
 {{related_files}}
 
+{{repo_access}}
+
 Judge the problem the finding names, not the fix it suggests. A finding has two parts: the problem (what is wrong in the code) and the suggestion (how to fix it). Reviewers often name a real problem and suggest a fix that breaks a rule they never saw. That finding is valid, with a better fix.
 
 Answer each finding with one of four verdicts:

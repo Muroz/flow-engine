@@ -114,6 +114,7 @@ To try delivery, set `delivery.agent: claude-code` in a low-risk project's `.flo
 | `flows tasks --repo <dir> [--done T-001,T-002] [--sync]` | Prints the task list and marks which tasks are done, dropped or ready to start. `--sync` marks done every task the delivery journal shows as merged. It also lists paths in open tasks that don't fit the repo, and exits 1 when there are any. Needs no keys. |
 | `flows adrs --repo <dir>` | Lists the ADRs with their status, date, clause count and relations. Exits with code 1 if an ADR departs from the template or a link is broken. Needs no keys. |
 | `flows runs [--repo <dir>]` | Lists paused runs. |
+| `flows report --repo <dir> [--since <date or run id>]` | One row per delivery run, by default the last 20: outcome, rounds, cost, cost after round 1, blocking findings sent more than once, findings the verifier couldn't check and escalations. It ends with the runs worth a look and why. Needs no keys. |
 | `flows resume <run id>` | Picks a paused run up at the gate where you paused it. |
 | `flows explain --repo <dir> --task <id> [--base main] [--diff-file <f>]` | Writes a plain-language walkthrough of a task's changes. Delivery writes one before every merge gate; use this for work you want explained again. |
 

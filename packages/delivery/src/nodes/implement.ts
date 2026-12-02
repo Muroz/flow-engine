@@ -82,10 +82,16 @@ export const implement =
       writeRunFile(dir, `agent-${round}.jsonl`, run.events);
       costUsd = run.costUsd;
       if (run.costUsd !== undefined) note += `, agent list price $${run.costUsd.toFixed(2)}`;
-      agentNote = resultText(run.result);
-      declined = parseDeclines(agentNote, s.ledger ?? [], round);
+      const reply = resultText(run.result);
+      agentNote = reply;
+      const answers = parseNoteAnswers(reply);
+      declined = mergeDeclines(parseDeclines(reply, s.ledger ?? [], round), answeredDeclines(answers, s.ledger ?? [], round));
       if (declined.length) note += `, declined ${declined.length}`;
-      const items = parseBlocked(agentNote);
+      const lines = parseBlocked(reply);
+      const items = [
+        ...lines,
+        ...answers.filter((a) => a.status === "blocked" && !lines.some((b) => sameTitle(b.title, a.title))).map((a) => ({ title: a.title, reason: a.evidence })),
+      ];
       const denied = deniedCommands(run.result);
       if (denied.length) note += `, ${denied.length} command(s) denied`;
       blocked = { items: items.map((b) => `${b.title} — ${b.reason}`), denied };
@@ -119,6 +125,51 @@ function resultText(resultLine: string): string {
   } catch {
     return "";
   }
+}
+
+export type NoteAnswer = { title: string; status: "fixed" | "declined" | "already-done" | "blocked"; evidence: string };
+
+/**
+ * The agent's answer to each note, from the JSON block that ends its reply.
+ * The engine reads decisions from this, not from prose: in T-051 of
+ * repo-dashboard the agent wrote "no change was needed" twice, the engine
+ * saw no decline, and the same false finding came back for three rounds.
+ * The last block that holds a `notes` list wins; none gives an empty list,
+ * and the `Declined:` and `Blocked:` lines still count.
+ */
+export function parseNoteAnswers(text: string): NoteAnswer[] {
+  const blocks = [...text.matchAll(/```(?:json)?\s*([\s\S]*?)```/g)].map((m) => m[1]!).reverse();
+  for (const block of blocks) {
+    let body: any;
+    try {
+      body = JSON.parse(block);
+    } catch {
+      continue;
+    }
+    if (!Array.isArray(body?.notes)) continue;
+    return body.notes
+      .map((n: any) => ({ title: String(n?.title ?? "").replace(/[*`]/g, "").trim(), status: String(n?.status ?? "").trim().toLowerCase(), evidence: String(n?.evidence ?? "").trim() }))
+      .filter((n: any) => n.title && ["fixed", "declined", "already-done", "blocked"].includes(n.status));
+  }
+  return [];
+}
+
+/** Declined and already-done answers as ledger entries, matched to the note they answer. */
+export function answeredDeclines(answers: NoteAnswer[], ledger: PriorFinding[], round: number): PriorFinding[] {
+  return answers
+    .filter((a) => a.status === "declined" || a.status === "already-done")
+    .map((a) => {
+      const reason = a.status === "already-done" ? `already done: ${a.evidence}` : a.evidence;
+      const sent = [...ledger].reverse().find((p) => p.status === "sent" && sameTitle(p.title, a.title));
+      return sent
+        ? { ...sent, round, status: "declined" as const, note: reason }
+        : { round, reviewer: "unknown", severity: "minor" as const, title: a.title, rationale: "", status: "declined" as const, note: reason };
+    });
+}
+
+/** Both sources of declines, each note once: the JSON answer wins over a `Declined:` line. */
+function mergeDeclines(lines: PriorFinding[], answered: PriorFinding[]): PriorFinding[] {
+  return [...answered, ...lines.filter((l) => !answered.some((a) => sameTitle(a.title, l.title)))];
 }
 
 /**
@@ -240,8 +291,10 @@ export function agentPrompt(s: DeliveryState, deps: FlowDeps): string {
           "When a note offers more than one fix, pick the smallest one that solves the problem, such as a depth cap over a new identity scheme. Every line you add is reviewed next round, and new machinery brings new findings. " +
             "A note marked \"beyond the task\" is a real problem the task doesn't ask you to solve. Apply it only when the fix is small and local; otherwise decline it, and a person will decide.",
           "If a note contradicts an ADR, a project standard, an acceptance criterion or a change an earlier round asked for, don't apply it. " +
-            "If a note asks for something the code already has, change nothing for it, and cite the file and line that shows it. " +
-            "End your reply with one line per note you didn't apply, for either reason, in the form `Declined: <note title> — <reason>`. A person will decide.",
+            "If a note asks for something the code already has, change nothing for it, and cite the file and line that shows it.",
+          "End your reply with a JSON code block that answers every note, in this form:\n" +
+            "```json\n{\"notes\": [{\"title\": \"<the note's title>\", \"status\": \"fixed|declined|already-done|blocked\", \"evidence\": \"<file:line for fixed or already-done; the reason for declined or blocked>\"}]}\n```\n" +
+            "`declined` is a note you didn't apply because it contradicts a rule or an earlier round; `already-done` one the code already met; `blocked` one a denied command stopped. A person decides every note you don't fix.",
         ].join("\n\n")
       : "",
     "Build only what the acceptance criteria, the ADRs and the standards ask for. Add or update tests. Do not commit. " +

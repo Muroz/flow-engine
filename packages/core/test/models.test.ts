@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
-import { ClaudeCodeClient, OpenRouterClient, RoutingModelClient, type ClaudeRunner, type ModelClient } from "../src";
+import { ClaudeCodeClient, OpenRouterClient, RoutingModelClient, runReadTool, type ClaudeRunner, type ModelClient } from "../src";
 
 /** A fake `claude` that records its arguments and replies with a canned JSON result. */
 function fakeClaude(reply: Record<string, unknown>) {
@@ -110,4 +114,79 @@ test("an @effort suffix on a Claude Code model goes to --effort", async () => {
   await new ClaudeCodeClient(run).complete({ tag: "t", model: "claude-code/opus", system: "s", user: "u" });
   assert.equal(seen.includes("--effort"), false, "no suffix leaves the model's default");
   assert.throws(() => claudeCodeModel("claude-code/opus@lowest"), /Unknown effort "lowest"/);
+});
+
+// ── Reading the repo ────────────────────────────────────────────────────────
+
+function repoWithPackageJson(t: { after: (fn: () => void) => void }) {
+  const root = mkdtempSync(join(tmpdir(), "read-tools-"));
+  const outside = mkdtempSync(join(tmpdir(), "read-tools-out-"));
+  t.after(() => [root, outside].forEach((d) => rmSync(d, { recursive: true, force: true })));
+  execFileSync("git", ["init", "-q", root]);
+  writeFileSync(join(root, "package.json"), '{\n  "devDependencies": {\n    "postcss": "^8.5.34"\n  }\n}\n');
+  mkdirSync(join(root, "scripts"));
+  writeFileSync(join(root, "scripts", "check.mts"), "import postcss from 'postcss';\n");
+  writeFileSync(join(outside, "secret.txt"), "token\n");
+  symlinkSync(join(outside, "secret.txt"), join(root, "link.txt"));
+  return root;
+}
+
+test("the read tools read, search and list inside the repo, and nothing outside it", (t) => {
+  const root = repoWithPackageJson(t);
+  assert.equal(runReadTool(root, "read_file", { path: "package.json", start_line: 3, end_line: 3 }), '3\t    "postcss": "^8.5.34"');
+  assert.match(runReadTool(root, "search", { pattern: "postcss" }), /package\.json:3:.*postcss[\s\S]*scripts\/check\.mts:1:/);
+  assert.equal(runReadTool(root, "search", { pattern: "nothing-matches-this" }), "(no matches)");
+  assert.match(runReadTool(root, "list_files", { path: "scripts" }), /^scripts\/check\.mts$/m);
+  assert.match(runReadTool(root, "read_file", { path: "../etc/passwd" }), /outside the repo/);
+  assert.match(runReadTool(root, "read_file", { path: "/etc/passwd" }), /outside the repo/);
+  assert.match(runReadTool(root, "read_file", { path: "link.txt" }), /outside the repo/, "a symlink out of the repo");
+});
+
+test("OpenRouter with readRoot runs the model's tool calls in the repo until it answers, and adds up the cost", async (t) => {
+  const root = repoWithPackageJson(t);
+  const bodies: any[] = [];
+  const replies = [
+    { choices: [{ message: { content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "read_file", arguments: '{"path":"package.json"}' } }] } }], usage: { cost: 0.01 } },
+    { choices: [{ message: { content: '{"verdicts":[{"id":1,"verdict":"invalid"}]}' } }], model: "m", usage: { cost: 0.02 } },
+  ];
+  const client = new OpenRouterClient("key", undefined, undefined, {
+    fetch: async (_url, init) => {
+      bodies.push(JSON.parse(String(init!.body)));
+      return new Response(JSON.stringify(replies[bodies.length - 1]), { status: 200 });
+    },
+  });
+  const res = await client.complete({ ...req, model: "openai/gpt-5.5", readRoot: root });
+  assert.equal(res.text, '{"verdicts":[{"id":1,"verdict":"invalid"}]}');
+  assert.ok(Math.abs(res.costUsd! - 0.03) < 1e-9);
+  assert.deepEqual(bodies[0].tools.map((x: any) => x.function.name), ["read_file", "search", "list_files"]);
+  assert.equal(bodies[0].response_format, undefined, "tools and a JSON response format don't mix on every provider");
+  const result = bodies[1].messages.at(-1);
+  assert.equal(result.role, "tool");
+  assert.match(result.content, /"postcss": "\^8\.5\.34"/);
+});
+
+test("OpenRouter with readRoot falls back to a plain call for a model without tool support", async (t) => {
+  const root = repoWithPackageJson(t);
+  const bodies: any[] = [];
+  const client = new OpenRouterClient("key", undefined, undefined, {
+    fetch: async (_url, init) => {
+      bodies.push(JSON.parse(String(init!.body)));
+      return bodies.length === 1
+        ? new Response('{"error":{"message":"No endpoints found that support tool use"}}', { status: 404 })
+        : new Response(JSON.stringify({ choices: [{ message: { content: "{}" } }] }), { status: 200 });
+    },
+  });
+  assert.equal((await client.complete({ ...req, model: "x/y", readRoot: root })).text, "{}");
+  assert.equal(bodies[1].tools, undefined);
+  assert.deepEqual(bodies[1].response_format, { type: "json_object" });
+});
+
+test("ClaudeCodeClient with readRoot turns on Read, Grep and Glob for that folder only", async () => {
+  const claude = fakeClaude({ result: "{}" });
+  await new ClaudeCodeClient(claude.run).complete({ ...req, model: "claude-code/opus", readRoot: "/repo/worktree" });
+  const { args } = claude.calls[0]!;
+  const flag = (name: string) => args[args.indexOf(name) + 1] ?? "";
+  assert.equal(flag("--tools"), "Read,Grep,Glob");
+  assert.equal(flag("--add-dir"), "/repo/worktree");
+  assert.deepEqual(args.slice(args.indexOf("--allowedTools") + 1, args.indexOf("--allowedTools") + 4), ["Read", "Grep", "Glob"]);
 });

@@ -112,7 +112,7 @@ With no checks listed, the step counts as passed and the review runs on its own.
 
 ## Agent notes and declines
 
-Each failed check or kept review finding becomes a note for the next attempt. When the verifier found that a reviewer's own fix would break a rule, the note ends with the verifier's fix instead. In a follow-up round, the agent's prompt says to fix each note's whole class rather than only the case it names, to add a test that fails without each fix, and to change nothing the notes don't call for. When a note contradicts an ADR, a project standard, an acceptance criterion or an earlier round's request, the agent leaves it alone and ends its reply with a line such as `Declined: Move the client under src/lib — ADR-0007 puts it in src/db`. Delivery records each decline, and the next review and the escalate gate show it, so a person decides instead of the agent and the reviewer going back and forth.
+Each failed check or kept review finding becomes a note for the next attempt. When the verifier found that a reviewer's own fix would break a rule, the note ends with the verifier's fix instead. In a follow-up round, the agent's prompt says to fix each note's whole class rather than only the case it names, to add a test that fails without each fix, and to change nothing the notes don't call for. When a note contradicts an ADR, a project standard, an acceptance criterion or an earlier round's request, the agent leaves it alone, and when the code already does what a note asks, it changes nothing for it. It ends its reply with a JSON block that answers every note as `fixed`, `declined`, `already-done` or `blocked`, with a file and line or a reason. Delivery reads its decisions from that block, so prose such as "no change was needed" can't hide a decline. It still reads `Declined:` and `Blocked:` lines, such as `Declined: Move the client under src/lib — ADR-0007 puts it in src/db`, and the block wins where both answer a note. Delivery records each decline and already-done answer, and the next review and the escalate gate show it, so a person decides instead of the agent and the reviewer going back and forth.
 
 ## Cost
 
@@ -131,6 +131,7 @@ The escalate gate opens when the agent changes nothing, the flow runs out of att
 - **Blocked:** the agent reported work it couldn't do because a command was denied.
 - **Unchanged:** the agent changed nothing since the last review.
 - **Declined:** a blocking finding matches one the agent already declined. The agent gave its reason and the reviewer raised it again, so only you can settle it. Titles match when at least half their words are shared, since reviewers reword them between rounds.
+- **Recurring:** a blocking finding came back with nothing it rests on changed: the review sent it last round and the files it cites haven't changed since, or it sent it in each of the two rounds before. This doesn't depend on the agent saying it declined.
 
 It shows:
 

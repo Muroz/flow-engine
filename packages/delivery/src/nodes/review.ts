@@ -2,7 +2,7 @@ import { logEntry, runDir, writeRunFile, type FlowDeps, type PriorFinding, type 
 import { conflictWith, isConflict, rank, type ReviewGraph, type ReviewState } from "@flows/review";
 import { treeDiff } from "../agents/claude-code";
 import type { DeliveryState, DeliveryUpdate } from "../state";
-import { roundOf } from "./shared";
+import { recurringFindings, roundOf, touchedFiles } from "./shared";
 
 /**
  * A review finding as a note for the agent, with the reviewer's reason and
@@ -54,6 +54,7 @@ export const review =
     const all = out.findings ?? [];
     const kept = all.filter((f) => f.kept).sort((a, b) => rank(b.judgedSeverity) - rank(a.judgedSeverity));
     const conflicts = all.filter((f) => !f.kept && isConflict(f));
+    const recurring = out.verdict === "fix" ? recurringFindings(kept, ledger, round, delta !== undefined ? touchedFiles(delta) : undefined) : [];
     const reportPath = writeRunFile(runDir(deps.config, s.runId), `review-${round}.md`, out.report ?? "");
     return {
       review: {
@@ -64,6 +65,7 @@ export const review =
         report: out.report ?? "",
         reportPath,
         ...(delta !== undefined && !delta.trim() ? { unchanged: true } : {}),
+        ...(recurring.length ? { recurring } : {}),
       },
       fixNotes: kept.map(findingNote),
       reviewedTree: s.tree,
