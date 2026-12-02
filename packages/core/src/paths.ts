@@ -35,6 +35,16 @@ export function namedPaths(text: string): { path: string; asExisting: boolean }[
   });
 }
 
+/**
+ * The repo-relative file paths a text mentions, in backticks or not, such as
+ * test/unit/fetchHelp.test.ts. A task that creates a file often names it in
+ * plain prose, so counting only backticked paths as planned flagged a test
+ * file its task clearly created, and every retry redrafted the ADRs for it.
+ */
+export function mentionedPaths(text: string): string[] {
+  return [...new Set([...text.matchAll(/(?:^|[\s(`'"])((?:[\w@.-]+\/)+[\w@-][\w@.-]*\.[A-Za-z]\w*)(?=[\s)`'",.;:]|$)/g)].map((m) => m[1]!.replace(/\.$/, "")))];
+}
+
 /** The folders that hold at least one test file, shortest first. */
 export function testFolders(files: string[]): string[] {
   return [...new Set(files.filter((f) => TEST_PATH.test(f)).map((f) => dirname(f)))].sort((a, b) => a.length - b.length || a.localeCompare(b));

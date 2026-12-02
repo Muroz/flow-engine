@@ -70,3 +70,11 @@ test("planPathGaps checks todo tasks only, and counts what another todo task cre
     ["T-003"],
   );
 });
+
+test("mentionedPaths finds file paths in plain prose as well as in backticks", async () => {
+  const { mentionedPaths } = await import("../src/paths");
+  assert.deepEqual(
+    mentionedPaths("It also creates test/unit/fetchHelp.test.ts, the unit test ADR-0038 names. See `src/renderer/fetchHelp.tsx`. Version 1.2.3 and e.g. are not paths."),
+    ["test/unit/fetchHelp.test.ts", "src/renderer/fetchHelp.tsx"],
+  );
+});

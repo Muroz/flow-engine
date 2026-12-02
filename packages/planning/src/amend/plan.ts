@@ -17,6 +17,7 @@ import {
   INVERSE,
   loadJournal,
   loadTasks,
+  mentionedPaths,
   namedPaths,
   parseAdrText,
   pathGaps,
@@ -436,7 +437,9 @@ export function pathProblems(x: AmendInput): Problem[] {
   const changed = new Set([...x.tasks.added, ...x.tasks.updated].map((t) => t.id));
   const todo = [...x.plan.tasks.filter((t) => t.status === "todo" && !changed.has(t.id)), ...x.tasks.added, ...x.tasks.updated];
   const created = (except?: string) =>
-    todo.filter((t) => t.id !== except).flatMap((t) => textOf(t).flatMap((c) => namedPaths(c).filter((p) => !p.asExisting).map((p) => p.path)));
+    todo
+      .filter((t) => t.id !== except)
+      .flatMap((t) => textOf(t).flatMap((c) => [...namedPaths(c).filter((p) => !p.asExisting).map((p) => p.path), ...mentionedPaths(c).filter((p) => !namedPaths(c).some((n) => n.path === p && n.asExisting))]));
   const problems: Problem[] = [];
   for (const t of [...x.tasks.added, ...x.tasks.updated]) {
     for (const gap of pathGaps(textOf(t), files, { planned: created(t.id) })) problems.push({ node: "tasks", text: `${t.id} (${t.title}): ${gap}` });

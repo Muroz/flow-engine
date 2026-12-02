@@ -443,3 +443,14 @@ test("changes.md keeps the conflicts to settle and the ones sent back", async ()
   assert.match(text, /## Conflicts to settle[\s\S]*- T-1 contradicts R-2\.[\s\S]*## Conflicts sent back to the task draft[\s\S]*- T-3 contradicts ADR-0004 clause 1\./);
   assert.equal(conflictSections({ conflicts: [], settled: [] }), "");
 });
+
+test("an ADR's test file counts as planned when a task names it in plain prose", () => {
+  const { config, runsDir } = fixture();
+  const plan = { ...loadCurrentPlan(config, runsDir), files: ["src/items.ts", "test/items.test.ts"] };
+  const x = input(plan, {
+    tasks: { added: [task({ id: "T-004", description: "Adds the dialog. It also creates test/help.test.ts, the test ADR-0003 names." })], updated: [], dropped: [], feedbackMap: [{ item: 1, answeredBy: ["T-004"] }] },
+    adrs: [{ id: "ADR-0003", title: "Help is offline", context: "R-3.", clauses: ["The dialog renders offline (enforced by `test/help.test.ts`)."], consequences: "None.", relations: [] }],
+  });
+  const texts = checkAmend(x, buildFiles(x), 1).map((p) => p.text);
+  assert.ok(!texts.some((t) => /help\.test\.ts/.test(t)), texts.join("\n"));
+});
