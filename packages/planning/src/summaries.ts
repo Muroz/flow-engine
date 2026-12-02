@@ -124,6 +124,16 @@ const ENFORCER = /\b(lint\w*|eslint|stylelint|tsc|typecheck|tests?|specs?|assert
 const ONE_MOMENT = /\b(then|when this task (?:starts|begins)|at the start of this task|before this task|in this diff)\b/i;
 
 /**
+ * "each" that refers back to files the sentence names, as in "New files
+ * `A.tsx` and `B.tsx` each export a component". That covers a fixed list a
+ * diff shows, not every file of a kind.
+ */
+function eachOfNamed(sentence: string): boolean {
+  const m = OVER_CODE.exec(sentence);
+  return !!m && m[1]!.toLowerCase() === "each" && /`[^`\s]+\.\w+`/.test(sentence.slice(0, m.index));
+}
+
+/**
  * The sentences in `criteria` that state a rule over many files or rules,
  * such as "No rule sets `outline: none` without a ring", and don't name what
  * enforces it. A sentence about one moment, such as a migration of the files
@@ -135,7 +145,7 @@ export function unenforcedRules(criteria: string[]): string[] {
   return criteria.flatMap((c) =>
     c
       .split(/(?<=[.;])\s+(?=[A-Z`])/)
-      .filter((sentence) => OVER_CODE.test(sentence) && !ENFORCER.test(sentence) && !ONE_MOMENT.test(sentence)),
+      .filter((sentence) => OVER_CODE.test(sentence) && !ENFORCER.test(sentence) && !ONE_MOMENT.test(sentence) && !eachOfNamed(sentence)),
   );
 }
 

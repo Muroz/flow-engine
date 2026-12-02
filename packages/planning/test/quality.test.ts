@@ -61,6 +61,8 @@ test("a rule over many files must name what enforces it", () => {
   assert.deepEqual(unenforcedRules(["No other file under `src/renderer` contains `@font-face`."]), ["No other file under `src/renderer` contains `@font-face`."]);
   assert.deepEqual(unenforcedRules(["No file under `src/renderer` imports `electron`, and `pnpm lint:deps` fails on one that does."]), [], "names a script");
   assert.deepEqual(unenforcedRules(["A unit test asserts that no module but `remoteUrl.ts` parses a remote URL."]), [], "names a test");
+  assert.deepEqual(unenforcedRules(["New files `FolderOpenIcon.tsx`, `TerminalIcon.tsx` and `GearIcon.tsx` each export a component that returns an inline `<svg>`."]), [], "each of the files it names");
+  assert.deepEqual(unenforcedRules(["Each component under `src/renderer` uses `IconButton` for an icon-only control."]), ["Each component under `src/renderer` uses `IconButton` for an icon-only control."], "each of a kind, not of named files");
   assert.deepEqual(unenforcedRules(["It does not report the declaration when, for each selector of that rule, the same stylesheet has a `:focus-visible` rule."]), [], "describes what the task's own check reports");
   assert.deepEqual(unenforcedRules(["It cancels every request whose scheme is not file:."]), [], "about behaviour, not files");
   // False positives from repo-dashboard's plan: a one-off migration and a scenario's outcome.

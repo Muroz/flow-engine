@@ -464,6 +464,16 @@ export const approveAmend =
     };
   };
 
+/**
+ * Where the feedback map goes: named after the feedback file, so two amends
+ * on one day each keep their own. Named by date, the second repo-dashboard
+ * amend of a day replaced the first one's map.
+ */
+export const mapPath = (feedbackPath: string) => {
+  const name = basename(feedbackPath).replace(/\.md$/i, "");
+  return `plan/${/^feedback\b/.test(name) ? name : `feedback-${name}`}.md`;
+};
+
 /** Deterministic. Writes the PRD, tasks, changed ADRs and the feedback map to `outDir`. */
 export const emitAmend =
   (outDir: string, detailDir: string) =>
@@ -475,7 +485,7 @@ export const emitAmend =
       writeRunFile(outDir, "docs/prd.md", built.prd),
       writeRunFile(outDir, "plan/tasks.yaml", built.tasksText),
       ...[...built.adrFiles].map(([file, text]) => writeRunFile(outDir, join("docs/adr", file), text)),
-      writeRunFile(outDir, `plan/feedback-${date}.md`, `# Feedback, ${date}\n\nFrom ${basename(s.feedbackPath)}: each item and what answers it.\n\n${feedbackMapText(s.items, x.tasks.feedbackMap)}\n`),
+      writeRunFile(outDir, mapPath(s.feedbackPath), `# Feedback, ${date}\n\nFrom ${basename(s.feedbackPath)}: each item and what answers it.\n\n${feedbackMapText(s.items, x.tasks.feedbackMap)}\n`),
     ];
     writeRunFile(detailDir, "changes.md", changesText(x, built, s.items, s.problems));
     return { emitted: files, log: [logEntry("amend.emit", { note: `${files.length} files → ${outDir}` })] };

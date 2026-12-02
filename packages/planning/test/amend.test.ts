@@ -25,7 +25,7 @@ import {
   type AmendState,
   type CurrentPlan,
 } from "../src";
-import { problemsText } from "../src/amend/nodes";
+import { mapPath, problemsText } from "../src/amend/nodes";
 
 const PRD = `# PRD
 
@@ -278,7 +278,7 @@ test("an offline amend runs both gates, fixes its own draft once and writes the 
   assert.match(readFileSync(join(out, "proposed", "docs", "prd.md"), "utf8"), /- R-10: An item past its due date shows an Overdue label\./);
   assert.match(readFileSync(join(out, "proposed", "docs", "adr", "0002-edits-are-debounced.md"), "utf8"), /## Status\nDeprecated/);
   assert.match(readFileSync(join(out, "changes.md"), "utf8"), /Deprecated ADR-0002: edits save at once/);
-  assert.match(readFileSync(join(out, "proposed", "plan", `feedback-${new Date().toLocaleDateString("en-CA")}.md`), "utf8"), /\| Let me export the list \| R-11 \|/);
+  assert.match(readFileSync(join(out, "proposed", "plan", "feedback.md"), "utf8"), /\| Let me export the list \| R-11 \|/);
 });
 
 test("a link only one ADR records gets its other side, and old problems don't send the draft back", () => {
@@ -423,4 +423,9 @@ test("a conflict goes back to the task draft once, a revise starts from the last
     assert.match(after.find((p) => p.tag === tag)!.user, /YOUR LAST DRAFT\. Start from it/, `${tag} starts from its last draft on a revise`);
   }
   assert.equal(state.__interrupt__[0].value.gate, "amend-approve");
+});
+
+test("the feedback map is named after the feedback file, so two amends on one day keep both", () => {
+  assert.equal(mapPath("/x/qa/feedback-2026-12-02-design.md"), "plan/feedback-2026-12-02-design.md");
+  assert.equal(mapPath("/x/notes.md"), "plan/feedback-notes.md");
 });
