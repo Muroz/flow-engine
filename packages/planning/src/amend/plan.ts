@@ -95,7 +95,8 @@ export function loadCurrentPlan(config: ProjectConfig, runsDir = join(ENGINE_ROO
     tasks,
     unmarkedDone,
     adrs,
-    born: bornAdrs(runsDir, done, new Set(adrs.map((a) => a.ref.id))),
+    // Only a proposed ADR still waits for your answer: one you accepted, or that a later ADR superseded, is settled.
+    born: bornAdrs(runsDir, done, new Set(adrs.filter((a) => a.ref.status === "proposed").map((a) => a.ref.id))),
     followUps: journal.flatMap((j) => j.followUps.map((text) => ({ taskId: j.taskId, text }))),
     files: repoFiles(config.repoDir),
     scripts: repoScripts(config.repoDir),

@@ -152,6 +152,15 @@ test("loadCurrentPlan marks journal tasks done and finds the ADRs delivery wrote
   assert.deepEqual(plan.followUps, [{ taskId: "T-002", text: "[docs: minor] Reword the save comment" }]);
 });
 
+test("an ADR delivery wrote that you already accepted isn't asked about again", () => {
+  // The second repo-dashboard amend asked again about nine ADRs the first one had accepted.
+  const { config, runsDir } = fixture();
+  const file = join(config.artifactsDir, "docs", "adr", "0002-edits-are-debounced.md");
+  writeFileSync(file, readFileSync(file, "utf8").replace(/## Status\n\w+/, "## Status\nAccepted"));
+  assert.match(readFileSync(file, "utf8"), /## Status\nAccepted/);
+  assert.deepEqual(loadCurrentPlan(config, runsDir).born, []);
+});
+
 test("numbering continues after the highest id the plan uses", () => {
   const { config, runsDir } = fixture();
   const x = input(loadCurrentPlan(config, runsDir));
