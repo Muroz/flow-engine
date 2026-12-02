@@ -4,6 +4,8 @@ What changed in the engine, newest first. Each entry ends with its commit.
 
 ## 2026-12-02
 
+- An amend revise reads the feedback file again. Items added since triage join the plan, the feedback map and the check that every item has an answer; an unchanged file costs no model call.
+- The amend path check counts a path a task names in plain prose, not only in backticks, as one the task creates. (ba97235)
 - `flows runs` works without `--repo`; it used to fail on files in the runs folder such as `checkpoints.db`.
 - `proceed anyway` at the planning clarify gate goes straight to the requirements instead of asking the judge again.
 - An approved amendment's final `changes.md` keeps the conflicts to settle and the ones sent back to the task draft.

@@ -99,16 +99,20 @@ const draftReqs = (r?: RequirementDraft) =>
   ].join("\n") || "(none)";
 const proposed = (plan: CurrentPlan, id: string) => plan.adrs.find((a) => a.ref.id === id);
 
+/** The feedback file, plus the reviews' open follow-ups when asked for. */
+export function feedbackText(path: string, plan: CurrentPlan, includeFollowUps: boolean): string {
+  const text = readFileSync(path, "utf8");
+  if (!includeFollowUps || !plan.followUps.length) return text;
+  return `${text}\n\n## Follow-ups the reviews left open\n${plan.followUps.map((f) => `- ${f.taskId}: ${f.text}`).join("\n")}`;
+}
+
 /** Deterministic. Reads the feedback file and the plan as it stands. */
 export const loadPlan =
   (runsDir?: string) =>
   (deps: FlowDeps) =>
   async (s: AmendState): Promise<AmendUpdate> => {
     const plan = loadCurrentPlan(deps.config, runsDir);
-    let feedback = readFileSync(s.feedbackPath, "utf8");
-    if (s.includeFollowUps && plan.followUps.length) {
-      feedback += `\n\n## Follow-ups the reviews left open\n${plan.followUps.map((f) => `- ${f.taskId}: ${f.text}`).join("\n")}`;
-    }
+    const feedback = feedbackText(s.feedbackPath, plan, s.includeFollowUps);
     const done = plan.tasks.filter((t) => t.status === "done").length;
     return {
       plan,
@@ -122,26 +126,56 @@ export const loadPlan =
   };
 
 /** Generative. Splits the feedback into items, maps each to the plan, and drafts the questions for you. */
+async function triage(deps: FlowDeps, plan: CurrentPlan, feedback: string, known: string[]) {
+  const res = await deps.model.complete({
+    tag: "amend.triage",
+    model: modelFor(deps.config, "planner"),
+    json: true,
+    system: "You are a product-minded senior engineer reading feedback on a delivered app against its plan.",
+    user: render(loadPrompt("planning/amend-triage"), {
+      feedback,
+      known: known.length ? numbered(known) : "(none)",
+      requirements: reqLines(plan),
+      tasks: plan.tasks.map((t) => `- ${t.id} [${t.status}] ${t.title}`).join("\n"),
+      adrs: plan.adrs.map((a) => `- ${adrHeading(a.ref)} [${a.ref.status}]`).join("\n"),
+    }),
+  });
+  const r = parseJsonReply<{ items?: { text?: unknown; touches?: unknown }[]; questions?: unknown[] }>(res.text, {});
+  const seen = new Set(known);
+  const items = (r.items ?? []).map((i) => String(i.text ?? "").trim()).filter((t) => t && !seen.has(t));
+  const questions = (r.questions ?? []).map(String).filter(Boolean);
+  return { items, questions, res };
+}
+
 export const triageFeedback =
   (deps: FlowDeps) =>
   async (s: AmendState): Promise<AmendUpdate> => {
-    const plan = s.plan!;
-    const res = await deps.model.complete({
-      tag: "amend.triage",
-      model: modelFor(deps.config, "planner"),
-      json: true,
-      system: "You are a product-minded senior engineer reading feedback on a delivered app against its plan.",
-      user: render(loadPrompt("planning/amend-triage"), {
-        feedback: s.feedback ?? "",
-        requirements: reqLines(plan),
-        tasks: plan.tasks.map((t) => `- ${t.id} [${t.status}] ${t.title}`).join("\n"),
-        adrs: plan.adrs.map((a) => `- ${adrHeading(a.ref)} [${a.ref.status}]`).join("\n"),
-      }),
-    });
-    const r = parseJsonReply<{ items?: { text?: unknown; touches?: unknown }[]; questions?: unknown[] }>(res.text, {});
-    const items = (r.items ?? []).map((i) => String(i.text ?? "").trim()).filter(Boolean);
-    const questions = (r.questions ?? []).map(String).filter(Boolean);
+    const { items, questions, res } = await triage(deps, s.plan!, s.feedback ?? "", []);
     return { items, questions, log: [logEntry("amend.triage", { model: res.model, costUsd: res.costUsd, note: `${items.length} items, ${questions.length} questions` })] };
+  };
+
+/**
+ * Generative, only when the feedback file changed. Runs before a revise
+ * redrafts. Items added to the file since triage join the end of `items`,
+ * so the feedback map and the check that every item has an answer cover
+ * them; the items already split keep their numbers. Questions about the new
+ * items go to the drafts unanswered, to settle with stated assumptions.
+ */
+export const refreshFeedback =
+  (deps: FlowDeps) =>
+  async (s: AmendState): Promise<AmendUpdate> => {
+    const feedback = feedbackText(s.feedbackPath, s.plan!, s.includeFollowUps);
+    if (feedback === s.feedback) return { log: [logEntry("amend.refresh", { note: "feedback unchanged" })] };
+    const { items, questions, res } = await triage(deps, s.plan!, feedback, s.items);
+    const asked = questions.length
+      ? `\n\nQuestions about the items added on revise, not answered: make reasonable assumptions and say which in the task descriptions.\n${numbered(questions)}`
+      : "";
+    return {
+      feedback,
+      items: [...s.items, ...items],
+      answers: s.answers + asked,
+      log: [logEntry("amend.refresh", { model: res.model, costUsd: res.costUsd, note: `${items.length} new item(s), ${questions.length} question(s)` })],
+    };
   };
 
 /**
@@ -458,7 +492,7 @@ export const approveAmend =
         ...x.tasks.dropped.map((t) => `- ${t.id} dropped${t.reason ? `: ${t.reason}` : ""}`),
         ...x.adrs.map((a) => `+ ${a.id} ${a.title}`),
         "",
-        "revise sends your notes to each draft, which changes only what they name.",
+        "revise sends your notes to each draft, which changes only what they name. Items you add to the feedback file first join the plan and its feedback map.",
       ].join("\n"),
       options: ["approve", "revise", "discard"],
       detailPath,

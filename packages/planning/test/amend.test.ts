@@ -454,3 +454,44 @@ test("an ADR's test file counts as planned when a task names it in plain prose",
   const texts = checkAmend(x, buildFiles(x), 1).map((p) => p.text);
   assert.ok(!texts.some((t) => /help\.test\.ts/.test(t)), texts.join("\n"));
 });
+
+test("a revise picks up items added to the feedback file, and leaves the items alone when the file is unchanged", async () => {
+  const { config, runsDir } = fixture();
+  const model = new MockModelClient();
+  const prompts: { tag: string; user: string }[] = [];
+  model.register((req) => {
+    prompts.push({ tag: req.tag, user: req.user });
+    // The second triage sees the items already split and returns only the new one.
+    if (req.tag === "amend.triage" && req.user.includes("Let me print the list") && !req.user.includes("ITEMS ALREADY SPLIT:\n(none)"))
+      return JSON.stringify({ items: [{ text: "Let me print the list" }], questions: ["Item 3: which paper size? Options: A4 (recommended) or Letter."] });
+    return undefined;
+  });
+  const deps = { config, model, judge: new MockJudge() } as unknown as FlowDeps;
+  registerPlanningMocks(deps);
+  const out = mkdtempSync(join(tmpdir(), "amend-out-"));
+  dirs.push(out);
+  const feedback = join(config.artifactsDir, "feedback.md");
+  writeFileSync(feedback, "- Show which items are overdue\n- Let me export the list\n");
+  const graph = buildAmendGraph(deps, { outDir: join(out, "proposed"), detailDir: out, runsDir });
+  const thread = { configurable: { thread_id: "amend-refresh" } };
+  await graph.invoke({ feedbackPath: feedback, includeFollowUps: false }, thread);
+  let state: any = await graph.invoke(new Command({ resume: { decision: "continue" } }), thread);
+  assert.equal(state.__interrupt__[0].value.gate, "amend-approve");
+  assert.match(state.__interrupt__[0].value.summary, /Items you add to the feedback file first join the plan/);
+
+  let before = prompts.length;
+  state = await graph.invoke(new Command({ resume: { decision: "revise", notes: "Keep T-004." } }), thread);
+  assert.equal(prompts.slice(before).filter((p) => p.tag === "amend.triage").length, 0, "an unchanged file costs no model call");
+  assert.equal(state.items.length, 2);
+
+  writeFileSync(feedback, "- Show which items are overdue\n- Let me export the list\n- Let me print the list\n");
+  before = prompts.length;
+  state = await graph.invoke(new Command({ resume: { decision: "revise", notes: "Add the print item." } }), thread);
+  const triage = prompts.slice(before).find((p) => p.tag === "amend.triage")!;
+  assert.match(triage.user, /ITEMS ALREADY SPLIT:\n1\. Show which items are overdue\n2\. Let me export the list/);
+  assert.deepEqual(state.items, ["Show which items are overdue", "Let me export the list", "Let me print the list"], "new items join the end, so the old numbers hold");
+  assert.match(state.answers, /not answered: make reasonable assumptions[\s\S]*which paper size/);
+  const tasks = prompts.slice(before).find((p) => p.tag === "amend.tasks")!;
+  assert.match(tasks.user, /3\. Let me print the list/, "the task draft maps the new item");
+  assert.ok(state.problems.some((p: any) => /feedback item 3 has no answer/.test(p.text)), "the check holds the map to the new item");
+});

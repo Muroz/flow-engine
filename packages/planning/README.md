@@ -333,8 +333,8 @@ Delivery never edits an existing ADR's Context, Decision or Consequences, so a c
 START → loadPlan → triageFeedback → settle (gate) ─(discard)─► END
                                          │ continue
                                          ▼
-          ┌────────────► amendRequirements → amendAdrs → amendTasks ◄──────────┐
-          │                     ▲               ▲             │                │
+     refreshFeedback ──► amendRequirements → amendAdrs → amendTasks ◄──────────┐
+          ▲                     ▲               ▲             │                │
           │                     │  problems,    │             ▼                │
           │                     └─ earliest ────┴───── numberAndCheck ─────────┤ task problems
           │                        failing draft              │ none, or       │
@@ -370,6 +370,12 @@ START → loadPlan → triageFeedback → settle (gate) ─(discard)─► END
 - **Reads:** `feedback`, and from `plan` the requirements, the tasks with their status and the ADR headings with their status. Prompt `amend-triage.md`.
 - **Does:** splits the feedback into one item per request, in the owner's words, and drafts at most six questions whose answers change the plan. The model also lists the requirements and tasks each item touches, which helps it read the plan; the code keeps only the item text.
 - **Writes:** `items` and `questions`. Log entry `amend.triage`.
+
+#### `refreshFeedback`
+
+- **Reads:** `feedbackPath`, `includeFollowUps`, `feedback`, `items`, `answers` and `plan`. Runs on each `revise` at the approve gate.
+- **Does:** reads the feedback file again, with the follow-ups added the way `loadPlan` adds them. When the text matches `feedback`, it makes no model call and changes nothing. Otherwise it calls the model with tag `amend.triage` and prompt `amend-triage.md`, passing the items already split under ITEMS ALREADY SPLIT, so the model returns only the new ones. The code drops any returned item whose text matches one already split and adds the rest to the end of `items`, so the earlier items keep their numbers. The settle gate doesn't run again: questions about the new items go into `answers` as unanswered, and the drafts settle them with stated assumptions.
+- **Writes:** when the file changed, `feedback`, `items` and `answers`. Log entry `amend.refresh`, with "feedback unchanged" or the counts of new items and questions.
 
 #### `settle` (gate)
 
@@ -437,7 +443,7 @@ The functions live in `src/amend/graph.ts`.
 | `crossCheck` | `fixRounds` is 0, which only happens when `crossCheck` sent conflicts back | `amendTasks` | `afterCross` |
 | `crossCheck` | Otherwise | `approveAmend` | `afterCross` |
 | `approveAmend` | `approve` | `emitAmend` | `afterApprove` |
-| `approveAmend` | `revise` | `amendRequirements` | `afterApprove` |
+| `approveAmend` | `revise` | `refreshFeedback`, then `amendRequirements` | `afterApprove` |
 | `approveAmend` | `discard` | END, nothing written | `afterApprove` |
 
 The draft nodes run in a fixed chain, so a problem sent back to `amendRequirements` redrafts the ADRs and tasks too.
@@ -516,7 +522,7 @@ The title gives the counts of new requirements, new ADRs and new and updated tas
 Options:
 
 - **`approve`** writes the files.
-- **`revise`** adds your notes to `answers` under `Owner's notes on the last draft:`, resets the rounds and redrafts from `amendRequirements`. Each draft node gets its last draft through `problemsText`, so it changes only what your notes name.
+- **`revise`** adds your notes to `answers` under `Owner's notes on the last draft:`, resets the rounds, picks up any items you added to the feedback file through `refreshFeedback`, and redrafts from `amendRequirements`. To add a request, add it to the feedback file before you revise, so it gets a row in the feedback map; a request given only in the notes gets none. Each draft node gets its last draft through `problemsText`, so it changes only what your notes name.
 - **`discard`** ends the run without writing anything.
 
 ### What emitAmend writes

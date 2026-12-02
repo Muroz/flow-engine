@@ -5,13 +5,13 @@
  *   START → loadPlan → triageFeedback → settle 🙋 ─(discard)─► END
  *                                          │ continue
  *                                          ▼
- *            ┌──────────────► amendRequirements → amendAdrs → amendTasks
- *            │                      ▲                ▲            │
- *            │                      └── problems ────┴────────────┤ numberAndCheck
- *            │ revise                  (at most 2 rounds)          ▼
- *            │                                                 crossCheck
- *            │                                                     ▼
- *            └──────────────────────────────────────────── approveAmend 🙋 → emitAmend → END
+ *          refreshFeedback ─► amendRequirements → amendAdrs → amendTasks
+ *                 ▲                 ▲                ▲            │
+ *                 │                 └── problems ────┴────────────┤ numberAndCheck
+ *                 │                    (at most 2 rounds)         ▼
+ *                 │ revise                                    crossCheck
+ *                 │                                               ▼
+ *                 └─────────────────────────────────────── approveAmend 🙋 → emitAmend → END
  */
 import type { FlowDeps, LogEntry } from "@flows/core";
 import { Annotation, END, MemorySaver, START, StateGraph, type BaseCheckpointSaver } from "@langchain/langgraph";
@@ -24,6 +24,7 @@ import {
   emitAmend,
   loadPlan,
   numberAndCheck,
+  refreshFeedback,
   settle,
   triageFeedback,
   type AmendState,
@@ -79,8 +80,8 @@ export const afterCheck = (s: AmendState) => {
  */
 export const afterCross = (s: AmendState) => (s.fixRounds === 0 ? "amendTasks" : "approveAmend");
 
-/** approve writes the files, revise redrafts from the requirements, discard ends the run. */
-export const afterApprove = (s: AmendState) => (s.decision === "approve" ? "emitAmend" : s.decision === "revise" ? "amendRequirements" : END);
+/** approve writes the files, revise rereads the feedback and redrafts from the requirements, discard ends the run. */
+export const afterApprove = (s: AmendState) => (s.decision === "approve" ? "emitAmend" : s.decision === "revise" ? "refreshFeedback" : END);
 
 export type AmendGraphOptions = {
   /** Where `emitAmend` writes: a proposal folder, or the artifacts folder with --write. */
@@ -104,6 +105,7 @@ export function buildAmendGraph(deps: FlowDeps, opts: AmendGraphOptions) {
     .addNode("crossCheck", crossCheck(deps))
     .addNode("approveAmend", approveAmend(opts.detailDir))
     .addNode("emitAmend", emitAmend(opts.outDir, opts.detailDir))
+    .addNode("refreshFeedback", refreshFeedback(deps))
     .addEdge(START, "loadPlan")
     .addEdge("loadPlan", "triageFeedback")
     .addEdge("triageFeedback", "settle")
@@ -113,7 +115,8 @@ export function buildAmendGraph(deps: FlowDeps, opts: AmendGraphOptions) {
     .addEdge("amendTasks", "numberAndCheck")
     .addConditionalEdges("numberAndCheck", afterCheck, ["amendRequirements", "amendAdrs", "amendTasks", "crossCheck"])
     .addConditionalEdges("crossCheck", afterCross, ["amendTasks", "approveAmend"])
-    .addConditionalEdges("approveAmend", afterApprove, ["emitAmend", "amendRequirements", END])
+    .addConditionalEdges("approveAmend", afterApprove, ["emitAmend", "refreshFeedback", END])
+    .addEdge("refreshFeedback", "amendRequirements")
     .addEdge("emitAmend", END)
     .compile({ checkpointer: opts.checkpointer ?? new MemorySaver() });
 }
