@@ -247,18 +247,20 @@ test("unmetDependencies flags uncommitted and unmerged dependencies, and clears 
     rmSync(join(ENGINE_ROOT, "runs", project), { recursive: true, force: true });
     rmSync(repo, { recursive: true, force: true });
   });
-  assert.deepEqual(unmetDependencies(repo, project, ["T-000"], "main"), [], "no worktree or branch: done outside flows");
+  const none = new Set<string>();
+  assert.deepEqual(unmetDependencies(repo, project, ["T-000"], "main", new Set(["T-000"])), [], "no worktree or branch, and the plan or journal says done");
+  assert.match(unmetDependencies(repo, project, ["T-000"], "main", none)[0]!, /T-000: not delivered yet/, "no worktree or branch, and nothing says done: never started");
 
   const dir = ensureWorktree(repo, project, "T-001", "main");
   writeFileSync(join(dir, "b.txt"), "new\n");
-  assert.match(unmetDependencies(repo, project, ["T-001"], "main")[0]!, /T-001: its worktree has uncommitted work/);
+  assert.match(unmetDependencies(repo, project, ["T-001"], "main", none)[0]!, /T-001: its worktree has uncommitted work/);
 
   git(dir, "add", "-A");
   git(dir, "commit", "-q", "-m", "work");
-  assert.match(unmetDependencies(repo, project, ["T-001"], "main")[0]!, /branch flows\/T-001 is not merged into main/);
+  assert.match(unmetDependencies(repo, project, ["T-001"], "main", none)[0]!, /branch flows\/T-001 is not merged into main/);
 
   git(repo, "merge", "-q", "--ff-only", "flows/T-001");
-  assert.deepEqual(unmetDependencies(repo, project, ["T-001"], "main"), []);
+  assert.deepEqual(unmetDependencies(repo, project, ["T-001"], "main", none), [], "a merged branch counts even before the plan says done");
 });
 
 test("replayDiff applies the diff in the task's worktree, fresh on every attempt", (t) => {

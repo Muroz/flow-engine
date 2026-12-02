@@ -6,7 +6,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { gateGaps, repoScripts } from "../quality";
-import { unenforcedRules } from "../summaries";
+import { adrBodyEdits, unenforcedRules } from "../summaries";
 import {
   addRelationText,
   adrsAddedBy,
@@ -374,6 +374,9 @@ export function checkAmend(x: AmendInput, built: AmendFiles, itemCount: number):
     const where = `${t.id} (${t.title})`;
     if (!t.acceptanceCriteria?.length) problems.push({ node: "tasks", text: `${where} has no acceptance criteria` });
     if (!t.outOfScope?.length) problems.push({ node: "tasks", text: `${where} has no out-of-scope list` });
+    for (const c of adrBodyEdits(t.acceptanceCriteria ?? [], x.plan.adrs.map((a) => a.ref.id))) {
+      problems.push({ node: "tasks", text: `${where}: "${c}" changes an existing ADR's text, which delivery never edits. Put the change in a new ADR that amends the clause, and limit the old ADR to an "Amended by" line in its Relations` });
+    }
     for (const rule of unenforcedRules(t.acceptanceCriteria ?? [])) {
       problems.push({ node: "tasks", text: `${where}: "${rule}" is a rule over many files that names no check; name the lint rule, script or test that enforces it, and add that check if it doesn't exist` });
     }

@@ -320,6 +320,19 @@ test("checkAmend sends back paths that don't fit the repo, to the draft that wro
   assert.match(problems[0]!.text, /tests live in `e2e\/`/);
 });
 
+test("checkAmend sends back a criterion that rewrites an existing ADR, but not one that adds a link", () => {
+  // From T-050 in repo-dashboard: three review rounds on text the agent is told never to write.
+  const { config, runsDir } = fixture();
+  const plan = loadCurrentPlan(config, runsDir);
+  const file = `docs/adr/${plan.adrs[0]!.file}`;
+  const rewrite = `\`${file}\` near line 24 says \`rev-parse\` still runs before a refused fetch.`;
+  const link = `\`${file}\` gains an "Amended by ADR-0009 clause 1" line in its Relations.`;
+  const x = input(plan, { tasks: { added: [task({ id: "T-004", acceptanceCriteria: [rewrite, link] })], updated: [], dropped: [], feedbackMap: [{ item: 1, answeredBy: ["T-004"] }] } });
+  const texts = checkAmend(x, buildFiles(x), 1).filter((p) => /existing ADR's text/.test(p.text)).map((p) => p.text);
+  assert.equal(texts.length, 1, texts.join("\n"));
+  assert.match(texts[0]!, /near line 24 says .* changes an existing ADR's text, which delivery never edits/);
+});
+
 test("checkAmend sends back a rule over many files with no check, and a check a new ADR names that nothing adds", () => {
   const { config, runsDir } = fixture();
   const plan = { ...loadCurrentPlan(config, runsDir), files: ["src/items.ts"], scripts: ["lint: eslint ."] };

@@ -139,6 +139,23 @@ export function unenforcedRules(criteria: string[]): string[] {
   );
 }
 
+/** A file under the ADR folder, such as `docs/adr/0014-a-fetch-is-refused.md`, by its number. */
+const ADR_FILE = /\badr\/(\d{4})-[\w.-]*\.md\b/gi;
+/** The parts of an existing ADR a later change may touch. */
+const ADR_LINKS = /\b(Status|Relations|Amended by|Superseded by|Supersedes|Amends)\b/;
+
+/**
+ * The criteria that change an existing ADR's file anywhere but its Status or
+ * Relations. Delivery never edits an ADR's Context, Decision or
+ * Consequences, so such a criterion can't pass: the agent writes an amending
+ * ADR and the review fails the task each round. T-050 in repo-dashboard spent
+ * three rounds that way. `existing` holds the ids of ADRs already on disk.
+ */
+export function adrBodyEdits(criteria: string[], existing: string[]): string[] {
+  const numbers = new Set(existing.map((id) => id.match(/\d{4}/)?.[0]).filter(Boolean));
+  return criteria.filter((c) => [...c.matchAll(ADR_FILE)].some((m) => numbers.has(m[1]!)) && !ADR_LINKS.test(c));
+}
+
 /**
  * Problems a reviewer would otherwise fill in with its own idea, one line
  * each: a task with no description or criteria, a vague or unbounded
