@@ -429,3 +429,10 @@ test("the feedback map is named after the feedback file, so two amends on one da
   assert.equal(mapPath("/x/qa/feedback-2026-12-02-design.md"), "plan/feedback-2026-12-02-design.md");
   assert.equal(mapPath("/x/notes.md"), "plan/feedback-notes.md");
 });
+
+test("checkAmend sends a size L task back to be split", () => {
+  const { config, runsDir } = fixture();
+  const x = input(loadCurrentPlan(config, runsDir), { tasks: { added: [task({ id: "T-004", estimate: "L" })], updated: [], dropped: [], feedbackMap: [{ item: 1, answeredBy: ["T-004"] }] } });
+  const texts = checkAmend(x, buildFiles(x), 1).map((p) => p.text);
+  assert.ok(texts.some((t) => /T-004 \(Overdue label\) is size L; split it/.test(t)), texts.join("\n"));
+});

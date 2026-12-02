@@ -110,31 +110,33 @@ To try delivery, set `delivery.agent: claude-code` in a low-risk project's `.flo
 | `flows review --repo <dir> [--base main --head HEAD \| --diff-file <f>] [--task <id>]` | Reviews a diff. With `--task`, the spec reviewer checks the diff against that task's acceptance criteria. |
 | `flows deliver --repo <dir> --task <id> [--base main] [--diff-file <f>]` | Takes one task from plan to merge gate. `delivery.agent` in `.flows.yaml` picks who writes the code. |
 | `flows plan --repo <dir> --brief <file> [--write]` | Turns a brief into a PRD, ADRs and tasks. Writes a proposal under `runs/` unless you pass `--write`. |
-| `flows plan --repo <dir> --amend <file> [--include-follow-ups] [--write]` | Turns feedback on a delivered plan into new requirements, ADRs and tasks, written into the existing plan. Writes a proposal under `runs/` unless you pass `--write`. |
+| `flows plan --repo <dir> --amend <file> [--include-follow-ups] [--write]` | Turns feedback on a delivered plan into new requirements, ADRs and tasks, written into the existing plan. `--include-follow-ups` adds the follow-ups the reviews left open. Writes a proposal under `runs/` unless you pass `--write`. |
 | `flows tasks --repo <dir> [--done T-001,T-002] [--sync]` | Prints the task list and marks which tasks are done, dropped or ready to start. `--sync` marks done every task the delivery journal shows as merged. It also lists paths in open tasks that don't fit the repo, and exits 1 when there are any. Needs no keys. |
 | `flows adrs --repo <dir>` | Lists the ADRs with their status, date, clause count and relations. Exits with code 1 if an ADR departs from the template or a link is broken. Needs no keys. |
-| `flows runs [--repo <dir>]` | Lists paused runs. |
-| `flows report --repo <dir> [--since <date or run id>] [--task <id>] [--json]` | One row per delivery run, by default the last 20: outcome, rounds, cost, cost after round 1, tokens, blocking findings sent more than once, findings the verifier couldn't check and escalations. Then where the money went by stage, token totals, each verifier model's verdicts and how often the main verifier agreed with the minor one, and the runs worth a look and why. `--task` shows one task's runs in detail: cost by stage and the blocking findings each round sent back. `--json` prints the delivery rows and the plan and amend runs' costs for other tools. Needs no keys. |
-| `flows resume <run id>` | Picks a paused run up at the gate where you paused it. |
 | `flows explain --repo <dir> --task <id> [--base main] [--diff-file <f>]` | Writes a plain-language walkthrough of a task's changes. Delivery writes one before every merge gate; use this for work you want explained again. |
+| `flows report --repo <dir> [--since <date or run id>] [--task <id>] [--json]` | Shows how delivery runs went, by default the last 20: one row per run with its rounds, cost, cost after round 1, tokens and the findings and escalations that made it loop, then where the money went, each verifier model's verdicts and the runs worth a look. `--task` shows one task's rounds in detail, and `--json` prints the rows and the plan and amend runs' costs for other tools. Needs no keys. [Reading `flows report`](packages/cli/README.md#reading-flows-report) explains each part. |
+| `flows runs [--repo <dir>]` | Lists runs that haven't finished: paused, or stopped between gates. Needs no keys. |
+| `flows resume <run id>` | Picks a run up where it stopped. |
 
-Every command also takes these options:
+Every command takes `--repo` except `runs` and `resume`. These options apply wherever they make sense:
 
 - `--artifacts <dir>` reads `.flows.yaml`, `docs/` and `plan/` from a separate workspace. Use it for client repos that shouldn't carry your files.
+- `--base <ref>` and `--head <ref>`, by default `main` and `HEAD`, name the diff to read: `git diff <base>...<head>`. Delivery branches from `--base` and merges into it.
+- `--diff-file <file>` reads the diff from a file instead of git.
 - `--offline` swaps every model and judge for mocks. Setting `FLOWS_OFFLINE=1` does the same.
 - `--claude-code` runs every model role on your local Claude Code, so the run needs no OpenRouter key. Setting `FLOWS_CLAUDE_CODE=1` does the same.
-- `--yes` accepts the first option at every gate.
+- `--yes` accepts the first option at every gate. Without it, you can also pipe the answers in; see [Answering gates](packages/cli/README.md#answering-gates).
 
 > **Warning:** `flows plan --write` writes `docs/prd.md`, `docs/adr/*.md` and `plan/tasks.yaml` straight into the artifacts folder and replaces files with the same names. Run without `--write` first and read the proposal.
 
 ## Model backends
 
-Each model role (`planner`, `reviewer`, `verifier`, `judge` and `implementer`) picks its backend by its model ID in `.flows.yaml`:
+Each model role (`planner`, `implementer`, `reviewer`, `judge`, `verifier` and `verifierMinor`, plus any review specialist with its own model under `models.reviewers`) picks its backend by its model ID in `.flows.yaml`:
 
 - An OpenRouter slug, such as `openai/gpt-5.5`, goes through OpenRouter with `OPENROUTER_API_KEY`.
-- `claude-code/<model>`, such as `claude-code/opus`, runs the `claude` CLI on your machine with its own sign-in. `claude-code/default` lets Claude Code pick the model.
+- `claude-code/<model>`, such as `claude-code/opus`, runs the `claude` CLI on your machine with its own sign-in. `claude-code/default` lets Claude Code pick the model, and a level after `@`, as in `claude-code/opus@low`, sets its effort.
 
-You can mix them. This config keeps the reviewer on another vendor through OpenRouter and runs everything else locally:
+You can mix them. This config keeps the reviewer on another vendor through OpenRouter and runs everything else locally. The verifier would otherwise run on the judge's model, so it names its own:
 
 ```yaml
 models:
@@ -142,11 +144,14 @@ models:
   implementer: claude-code/opus
   reviewer: openai/gpt-5.5
   judge: claude-code/haiku
+  verifier: claude-code/opus
 ```
 
 The run asks for `OPENROUTER_API_KEY` only when at least one role uses OpenRouter. The first line of each run names the judge and the backends, for example `judge llm · models openrouter+claude-code`.
 
 OpenRouter gives you models from every vendor with one key, which matters because the reviewer should differ from the implementer. It also applies `openrouter.provider` to every call. Claude Code costs nothing beyond your Claude plan and needs no key, but every role on it runs on Anthropic models. It is also slower: each call starts a new `claude` process, about two seconds before the model starts. Jev is separate from both and always calls TypeSafe directly.
+
+Whichever backend answers, each model call lands in the run's `usage.jsonl` with its tokens, cost and time.
 
 [docs/configuration.md](docs/configuration.md#models) covers the details.
 
@@ -154,22 +159,23 @@ OpenRouter gives you models from every vendor with one key, which matters becaus
 
 ```
 packages/
-  core/       shared contracts, config, OpenRouter client, judges, artifact I/O, prompts, gate types
+  core/       shared contracts, config, model clients and read tools, usage log, judges, artifact I/O, prompts, gate types
   review/     specialist reviewers, dedupe, verification, judge triage, verdict, report
   delivery/   plan, risk, implement, checks, review subgraph, gates
   planning/   discovery, scope, architecture options, ADRs, tasks, coverage check
-  cli/        the flows command and the terminal gate driver
+  cli/        the flows command, the terminal gate driver and flows report
 prompts/      one markdown prompt per generative node
 examples/     sample-project: config, ADR, tasks and a diff that is bad on purpose
-docs/         wiring guide, configuration reference and flow design guide
+docs/         wiring guide, configuration reference, flow design guide and project skills
 scripts/      verify.sh
+.claude/      the flow-retro and flow-report skills for Claude Code
 bin/          flows, the wrapper the shell alias points at
 runs/         run output, git-ignored
 ```
 
 Each package has its own README: [core](packages/core/README.md), [review](packages/review/README.md), [delivery](packages/delivery/README.md), [planning](packages/planning/README.md) and [cli](packages/cli/README.md). [prompts](prompts/README.md) and [the sample project](examples/sample-project/README.md) have one too.
 
-To add a flow or change how one works, read [Designing flows](docs/designing-flows.md) first.
+To add a flow or change how one works, read [Designing flows](docs/designing-flows.md) first. [Project skills](docs/skills.md) covers the two skills that read the run folders: `flow-retro` finds out why runs looped, and `flow-report` writes a report across a project's runs. [CHANGELOG.md](CHANGELOG.md) records what changed and when.
 
 ## Project repos and client repos
 

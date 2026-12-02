@@ -185,6 +185,7 @@ export function taskWarnings(tasks: PlannedTask[], adrs: DraftAdr[]): string[] {
     }
     for (const rule of unenforcedRules(t.acceptanceCriteria)) out.push(`${t.id}: "${rule}" names no check; say which lint rule, script or test enforces it`);
     if (t.risk !== "low" && !t.outOfScope?.length) out.push(`${t.id}: ${t.risk} risk with nothing out of scope`);
+    if (t.estimate === "L") out.push(`${t.id}: size L; split it into S or M tasks, with any new test harness in its own task first`);
     for (const id of t.adrRefs) if (!byId.has(id.match(/ADR-\d{4}/)?.[0] ?? id)) out.push(`${t.id}: cites ${id}, which the plan doesn't have`);
     for (const ref of clauseRefs([...t.acceptanceCriteria, t.description ?? ""].join("\n"))) {
       const adr = byId.get(ref.id);

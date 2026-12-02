@@ -1,0 +1,139 @@
+# Changelog
+
+What changed in the engine, newest first. Each entry ends with its commit.
+
+## 2026-12-02
+
+- Planning keeps tasks at size S or M: the breakdown and amend prompts split a task that would be L, with any new test harness in its own task first. A first plan warns about an L task at the plan gate, and an amendment sends one back to be split.
+- The verifier's prompt names the other files it sees as changed or not, since it can now be shown unchanged files a finding names.
+- `models.verifierMinor` checks the findings a reviewer rated minor or nit, so a cheaper model can take the findings that never block a merge. `review.verifierShadowRate` also sends a sample of them to the main verifier and records both verdicts. (6e1c312)
+- Every model call lands in the run's `usage.jsonl` with its node, model, tokens, cost and time, and each finding's verifier model, tier and verdict lands in `verify.jsonl`. (6e1c312)
+- `flows report` shows tokens, cost by stage and the verifier models compared, and gains `--task` for one task's rounds and `--json` with plan and amend costs. (6e1c312)
+- The agent keeps a test that ordinary input still works when a fix rejects more input. (6e1c312)
+- Two Claude Code skills: `flow-retro` traces loops to their cause and to any earlier fix, and `flow-report` writes a report across a project's runs. (6e1c312)
+
+## 2026-12-01
+
+- The verifier can read and search the whole worktree. Claude Code gets Read, Grep and Glob on it, and an OpenRouter model gets three tools of the same kind through function calling, confined to the folder. (a1a5db8)
+- The agent ends a follow-up round with a JSON answer for each note: `fixed`, `declined`, `already-done` or `blocked`. (a1a5db8)
+- A blocking finding that comes back when nothing it rests on changed goes to the escalate gate. (a1a5db8)
+- `flows report` shows each delivery run's rounds, cost after round 1, findings sent more than once, unchecked findings and escalations, and lists the runs worth a look. (a1a5db8)
+- The verifier also reads an unchanged file a finding names by its path, such as `package.json`. (bc56e9a)
+- The agent declines a note the code already meets and cites the line, so a re-raised note stops after one round. (bc56e9a)
+- An amend names its feedback map after the feedback file, so two amends on one day no longer overwrite each other's map. (a68c49d)
+- The unenforced-rule check no longer flags "each" after a fixed list of named files. (a68c49d)
+- The amend's first gate asks about an ADR a delivery wrote only while that ADR is still proposed. (bdfdecf)
+- `deliver` refuses a task whose dependency never started; the plan or the journal must say the dependency is done. (fe14b23)
+- An amendment criterion that rewrites an existing ADR's body goes back to the task draft, since delivery never edits an old ADR's body. (fe14b23)
+- The planning prompts prefer a linter rule on parsed code over a script that scans text. (fe14b23)
+- An amend retry or revise keeps the last draft and changes only what the problems and notes name. (a8403f0)
+- The amend's conflict check sends conflicts back to the task draft once; only those left reach the gate. (a8403f0)
+- The unenforced-rule check skips one-off migrations and what a test scenario shows after a step. (395a6e4)
+- ADR clauses name the check that enforces them, the breakdown adds any check the repo lacks, and planning loops once on gaps. (ab1728f)
+- Files the checks write stay out of the diff and the commit, declined findings join the journal's follow-ups, and an agent sees what its task's dependencies left open. (ab1728f)
+
+## 2026-11-30
+
+- Planning looks for acceptance criteria that contradict a requirement, an ADR clause or another task: `checkCoverage` in a first plan and a new `crossCheck` step in amend mode. (fac2fe9)
+- When the base branch moved on during a run, the merge brings the newer base into the task branch and runs the checks again before the fast-forward. (ee95732)
+- A fix verdict goes to the escalate gate when a blocking finding matches one the agent declined, or when the agent changed nothing since the last review. (400894f)
+- Delivery checks the paths a task names against the base branch and opens the plan gate for a path that doesn't fit. `flows tasks` lists such paths and exits 1. (400894f)
+- A drafted task keeps only the ids in `adrRefs`, `requirementIds` and `dependsOn`. (1e27799)
+- `flows plan --amend <feedback>` turns feedback on a delivered plan into changes to the requirements, ADRs and tasks. (c5482c2)
+- Tasks have a status: `todo`, `done` or `dropped`. A merge marks its task done, `deliver` refuses a done or dropped task, and `flows tasks --sync` marks done what the journal shows as merged. (c5482c2)
+- When the verifier can't see the code a finding rests on, it gets one more call with up to four of the files it asked for. (05101fc)
+- `delivery.maxCostUsd` takes a limit per plan risk, by default $10 for low, $15 for medium and $25 for high. (05101fc)
+- The review report gives each kept finding's anchor and the verifier's evidence. (af8c09d)
+- An ADR the diff itself adds no longer puts a finding in the task's scope. (af8c09d)
+- Agent notes, review summaries and journal follow-ups label each finding with the reviewer that raised it. (6ef0d44)
+- The verifier checks up to five findings on one file in a single call, and sees the cited file's changed tests for a tests finding. (dcdeb39)
+- `models.reviewers` gives one specialist its own model, and an `@effort` suffix on a `claude-code/` model goes to `claude --effort`. (dcdeb39)
+- The spec reviewer runs in every later round, and the walkthrough lists the checks the run used. (dcdeb39)
+
+## 2026-11-29
+
+- The verifier sees the list of changed files and can answer "unseen"; such a finding goes on unchecked instead of being dropped. (f4a6452)
+- Later review rounds run only the reviewers the round's changes need, on the files the round changed. (f4a6452)
+- The triage table splits misleading comments (`docs`, minor) from wording (`wording`, nit). (f4a6452)
+- Duplicate findings match on word stems with filler words left out. (f4a6452)
+- The agent re-runs every check after its last edit. (f4a6452)
+- The report shows how sure the judge is of each severity. (f4a6452)
+- A `retry` or `fix` raises the attempt limit instead of rewinding the count. (f4a6452)
+
+## 2026-11-28
+
+- `delivery.afterMerge` runs commands such as `pnpm install` in the repo after a merge lands. (aebc2ae)
+- The cost limit counts the coding agent at list price, and its default rises from $5 to $10. (0e8e72a)
+- The verifier sees the writing rules the docs reviewer uses. (0e8e72a)
+- Before it replies, the agent names the test behind each criterion and checks its code against the ADR clauses. (0e8e72a)
+- Minor findings left at a pass go under the task's journal entry as follow-ups. (0e8e72a)
+- The agent's prompt lists the commands it may run; a `Blocked:` line sends a fix verdict to the escalate gate with the denied commands. (9d3abf0)
+- A criterion that needs a command the agent can't run opens the plan gate. (9d3abf0)
+- The verifier names what ties each valid finding to the task; a finding tied to nothing is minor at most. (dcf1955)
+- Fix notes carry the reviewer's whole suggestion, and the agent may decline a note marked beyond the task. (dcf1955)
+- A merge removes the task's worktree and deletes `flows/<task>`. (d1eb1c3)
+
+## 2026-11-15
+
+- After the first round, review runs only the specialists the round needs; `review.laterRounds: all` restores every specialist. (3b09b44)
+- Every reviewer reports a whole class of bad input in one finding, and the agent fixes the whole class with a test. (3b09b44)
+- ADRs follow one template with numbered clauses, so a later ADR can amend one clause. `flows adrs` checks the format. (7261282)
+- The agent writes an amending ADR instead of editing an existing ADR's decision. (7261282)
+- Tasks gain a description and an `outOfScope` list. (7261282)
+- A note at the escalate or merge gate carries the open items it decides. (90eb439)
+
+## 2026-11-05
+
+- The verifier judges the problem a finding names, not its suggested fix. (c3477e8)
+- The judge names each finding's kind, and a triage table sets the severity. `review.categories` changes the table, and findings no kind fits go to `runs/<project>/triage-gaps.md`. (c3477e8)
+- Rewrite the root README with a lexicon, and trim the package READMEs. (f9cf577, 8307987)
+
+## 2026-11-04
+
+- The judge sees only the lines near each finding. (a40f523)
+- `bin/flows` runs the CLI so the shell alias keeps review's exit code 2. (52ca26a)
+- OpenRouter calls that fail with a rate limit, a server error or a 402 for the in-flight budget wait and retry, up to three times. (991d095)
+- A live review confirmed the Jev client against TypeSafe's API, so the README drops that known limit. (981db73)
+- The `diff-file` agent replays its diff in the task's worktree. (7ac315f)
+- The escalate gate routes on your choice, not the attempt count. (9a94bd6)
+- The merge gate shows the walkthrough's "How it works" section. (5a4ea3f)
+- Correct and fill in the READMEs, the configuration and wiring guides and the flow design guide. (b78b8b5, 79204a2, 684b9e1, 8d8e1b3, 203d970, 3ea8090)
+
+## 2026-10-13
+
+- `merge` commits the work on `flows/<task>` and fast-forwards the base to it. (c889128)
+- `deliver` refuses a run while a dependency's work isn't in the base, and a round with no changes goes to the escalate gate. (c889128)
+
+## 2026-10-09
+
+- A verify step checks every finding against the whole file, the ADRs, the standards, the criteria and earlier rounds. `models.verifier` picks its model. (edd498a)
+- Delivery keeps a ledger of findings sent, declined and escalated, and later rounds see it. (edd498a)
+- `delivery.copyToWorktree` copies untracked files such as `.env` into the agent's worktree. (71681c3)
+- Review skips generated files, and `review.ignore` adds patterns. (68d3f7a)
+- `delivery.maxCostUsd` and `delivery.retryAttempts` bound a run's cost and retries. (68d3f7a)
+- The CLI streams the agent's tool calls, each check's result and the review's findings. (68d3f7a)
+- `standards` lists project rules files for the agent and the reviewers. (68d3f7a)
+- ADRs carry a status and relations, and `flows adrs` checks the links. (68d3f7a)
+- `claudeCode.model` picks the local Claude Code model. (68d3f7a)
+
+## 2026-10-07
+
+- Planning gates show short summaries, link to the full text and offer `back` and `pause`. Runs are saved to `runs/checkpoints.db`, and `flows resume` and `flows runs` pick them up. (f1deca1)
+- An empty line is never an answer; `discard`, `reject` and `abort` ask to confirm. (f1deca1)
+- Delivery writes `walkthrough.md` before the merge gate, a merge adds the task to `runs/<project>/journal.md`, and `flows explain` writes a walkthrough on request. (f9df3aa)
+- A new `docs` reviewer checks docs and comments against shared writing rules. (f9df3aa)
+
+## 2026-09-30
+
+- A model ID of `claude-code/<model>` runs that role on the local `claude` CLI, and `--claude-code` moves every role there. (31b8f6a)
+- Jev's severity comes from its probabilities, not its score. (b9dfba8)
+- Under `judge.engine: auto`, a project with `openrouter.provider.only` uses the LLM judge, not Jev. (bee1a27)
+
+## 2026-09-29
+
+- Document every package, the configuration and the wiring steps. (f4cf623)
+- The engine requires Node 20.12, the first release with `process.loadEnvFile`. (483eeff)
+- `delivery.agent: claude-code` runs Claude Code as the delivery agent in a worktree per task. (6e55aaf)
+- The CLI resolves relative paths against the folder you ran it from. (6e55aaf)
+- The default models move to current OpenRouter slugs. (0ed19bc)
+- First release: planning, delivery and review graphs, all runnable offline. (c02b8bf)

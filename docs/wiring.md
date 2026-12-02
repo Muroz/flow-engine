@@ -174,6 +174,8 @@ Delivery ships with two agents. `diff-file` replays a fixed diff in the task's w
 3. Saves the agent's final result as `agent-<round>.json` and every event it streamed as `agent-<round>.jsonl` in the run folder. A failed run writes `agent-<round>.log` instead.
 4. Stages everything in the worktree and diffs it against `--base`. Checks and review work on that diff.
 
+The review's verifier can also read and search the whole worktree, so it can check a finding against a file the diff doesn't touch.
+
 To turn it on:
 
 1. Install Claude Code and sign in, so `claude` runs from your shell.
@@ -217,7 +219,7 @@ To use a different agent, replace `runClaudeCode` in `packages/delivery/src/agen
 
 Saved runs are built. The planning and delivery graphs save every step to `runs/checkpoints.db`. At any gate you can choose `pause`, and `flows resume <run id>` picks the run up later, even after a restart. [Answering gates](../packages/cli/README.md#answering-gates) covers `back`, `pause` and the other choices.
 
-Gates away from the terminal aren't built yet. A gate still waits for an answer typed in the terminal. To approve from your phone, you would need two more changes:
+Gates away from the terminal aren't built yet. A gate still waits for an answer on standard input: typed in the terminal, or piped in by a script, as [Piped answers](../packages/cli/README.md#piped-answers) shows. To approve from your phone, you would need two more changes:
 
 1. **Answer a gate without the terminal.** Add a command that takes the decision as arguments, such as `flows resume <run id> --decision approve --notes "..."`. It resumes the graph with `graph.invoke(new Command({ resume: { decision, notes } }), { configurable: { thread_id: runId } })` and stops at the next gate.
 2. **Send a notification** when a run pauses at a gate, through whatever reaches you: ntfy.sh, Slack or a chat bot you already run. Map a reply such as "approve T-002" to that command.
@@ -229,7 +231,35 @@ The graphs themselves don't change. That is the point of the `GateRequest` and `
 None of this is built yet.
 
 - **Open PRs.** `merge` fast-forwards the base on your machine. To review on GitHub instead, have `approveMerge` push `flows/<task>` and run `gh pr create --fill --head flows/<task>` in place of the fast-forward.
-- **Run tasks in order.** `flows tasks` shows what's ready, from each task's `status`. A merge sets its task to `done`. `deliver` refuses a task that is `done` or `dropped`, and one whose dependencies aren't in the base. A dependency counts as in the base when its `flows/<task>` branch is merged into it, or, with no branch left, when `tasks.yaml` marks it `done` or the journal records its merge. A dependency that was never started has none of these, so it blocks the task. A small loop that runs `deliver` for each ready task turns `tasks.yaml` into a work queue. The worktrees are isolated, so tasks can run in parallel. After a batch, `flows report` shows which tasks looped and why. It reads each run folder: `state.json`, the agent's `agent-<n>.json`, `usage.jsonl` with one line per model call (its node, model, tokens, cost and time) and `verify.jsonl` with each finding's verifier model, tier and verdict. Runs from before usage logging have the agent's tokens only.
+- **Run tasks in order.** `flows tasks` shows what's ready, from each task's `status`. A merge sets its task to `done`. `deliver` refuses a task that is `done` or `dropped`, and one whose dependencies aren't in the base. A dependency counts as in the base when its `flows/<task>` branch is merged into it, or, with no branch left, when `tasks.yaml` marks it `done` or the journal records its merge. A dependency that was never started has none of these, so it blocks the task. A small loop that runs `deliver` for each ready task turns `tasks.yaml` into a work queue. The worktrees are isolated, so tasks can run in parallel. After a batch, `flows report` shows which tasks looped and why; [Reading `flows report`](../packages/cli/README.md#reading-flows-report) explains its output. In Claude Code, the `flow-retro` skill traces each loop to its cause, and `flow-report` writes a report across all of a project's runs; see [Project skills](skills.md).
 - **Tracing.** Add `@langfuse/langchain` and pass its callback handler in the `invoke` config to see each node's latency and cost. The `log` in state already records the model and cost for each node.
 - **Evals before prompt tuning.** Collect 10 to 20 real diffs with known issues under `evals/review/`, and record which findings should appear. Re-run them after every prompt or model change. Without them, you can't tell whether a change helped.
 - **Replanning.** When `escalate` shows that the task itself was wrong, write `runs/<project>/<run id>/replan.md`. Then re-run planning from `breakdown` with that note instead of starting over.
+
+## Where runs write
+
+Every run writes to the engine's `runs/` folder, which git ignores. Your project only ever gets the files you approve: merged code, and with `--write`, the plan.
+
+```
+runs/
+  checkpoints.db                 CLI: saved steps of every gated run
+  verify.log                     scripts/verify.sh
+  <project>/
+    journal.md                   delivery's approveMerge: one entry per merged task
+    triage-gaps.md               review's triage: findings the triage table didn't fit
+    worktrees/<task>/            delivery: the agent's worktree on flows/<task>
+    <run id>/
+      run.json                   CLI: what resume needs, and the run's status
+      state.json                 CLI: the final state, with the log and the ledger
+      usage.jsonl                every model call: node, model, tokens, cost, time
+      review.md                  CLI: the review report, or delivery's last round
+      review-<n>.md              delivery's runReview: round n's report
+      verify.jsonl               delivery's runReview: each finding's verifier model and verdict
+      agent-<n>.json, .jsonl     delivery's implement: the agent's result and events
+      walkthrough.md             delivery's explainWork, or flows explain
+      scope.md, architecture.md, plan.md        planning's gates
+      amend-questions.md, changes.md            the amend gates
+      proposed/                  planning and amend, without --write
+```
+
+A run id is the start time and the flow, such as `2026-12-02T12-41-14-513Z-deliver-T-056`. [Run files](../packages/cli/README.md#run-files) describes each file.

@@ -1,16 +1,25 @@
 # Configuration
 
-Each project keeps its flow settings in `.flows.yaml`. `loadConfig` in `packages/core/src/config.ts` reads it from the artifacts folder: the repo itself, or the folder you pass with `--artifacts`. Every key is optional. Without the file, every setting takes the default below.
+Each project keeps its flow settings in `.flows.yaml`. `loadConfig` in `packages/core/src/config.ts` reads it from the artifacts folder: the repo itself, or the folder you pass with `--artifacts`. Every key is optional. Without the file, every setting takes the default below, from `DEFAULTS` in the same file.
 
 ## Example
 
+This file sets every key. Most projects need only a few of them.
+
 ```yaml
 project: sample-project
+# artifacts: ../workspace    # where docs/ and plan/ live, relative to this file
 
 models:
   default: anthropic/claude-sonnet-5.5
+  planner: anthropic/claude-sonnet-5.5
+  implementer: claude-code/opus
   reviewer: openai/gpt-5.5
   judge: openai/gpt-5.4-mini
+  verifier: claude-code/opus
+  verifierMinor: claude-code/sonnet
+  reviewers:
+    architecture: claude-code/opus@low
 
 openrouter:
   provider:
@@ -27,7 +36,9 @@ review:
   minConfidence: 0.6
   escalateAtSeverity: blocker
   dropSeverities: [nit]
-  ignore: ["src/generated/**"]
+  ignore: ["src/generated/**", "*.generated.ts"]
+  laterRounds: changed
+  verifierShadowRate: 0.2
   categories:
     missingTests: minor
     pii:
@@ -35,13 +46,15 @@ review:
       severity: blocker
 
 delivery:
+  agent: claude-code
   maxAttempts: 3
-  autoApproveRisk: low
-  agent: diff-file
-  maxCostUsd: { low: 10, medium: 15, high: 25 }
   retryAttempts: 1
+  autoApproveRisk: low
+  maxCostUsd: { low: 10, medium: 15, high: 25 }
   checks:
     - npm test --silent
+  agentTools: [Read, Edit, Write, Glob, Grep, "Bash(npm test --silent)", "Bash(npm exec:*)"]
+  copyToWorktree: [.env]
   afterMerge:
     - npm install
 
@@ -68,24 +81,26 @@ conventions:
 A model ID picks its backend:
 
 - An OpenRouter slug, such as `openai/gpt-5.5`, goes through OpenRouter. Check the list at [openrouter.ai/models](https://openrouter.ai/models).
-- `claude-code/<model>` runs the local `claude` CLI with its own sign-in. The part after the slash goes to `claude --model`: an alias such as `sonnet`, `opus` or `haiku`, or a full model name. `claude-code/default` lets Claude Code pick.
+- `claude-code/<model>` runs the local `claude` CLI with its own sign-in. The part after the slash goes to `claude --model`: an alias such as `sonnet`, `opus` or `haiku`, or a full model name. `claude-code/default` lets Claude Code pick. A level after `@`, as in `claude-code/opus@low`, goes to `claude --effort`: `low`, `medium`, `high`, `xhigh` or `max`. Any other level fails the call.
 
-Each role can use either backend, and one run can mix them.
+Each role can use either backend, and one run can mix them. `modelFor` in `config.ts` picks a role's model, and falls back as the Default column shows.
 
 | Key | Default | Used by |
 |---|---|---|
 | `models.default` | `anthropic/claude-sonnet-5.5` | Any role you don't set. |
-| `models.planner` | `models.default` | Delivery's plan and walkthrough, and every planning node except `compareOptions`. |
-| `models.implementer` | `models.default` | The Claude Code agent, when `delivery.agent` is `claude-code`. A `claude-code/<model>` ID sets its `--model`. With an OpenRouter slug, the agent uses `claudeCode.model`. |
+| `models.planner` | `models.default` | Delivery's plan and walkthrough, every planning node except `compareOptions`, and every amend node. |
+| `models.implementer` | `models.default` | The Claude Code agent, when `delivery.agent` is `claude-code`. A `claude-code/<model>` ID sets its `--model`. With an OpenRouter slug, the agent uses `claudeCode.model`. The agent ignores an `@` level. |
 | `models.reviewer` | `openai/gpt-5.5` | The review specialists and planning's `compareOptions`. Keep it on a different vendor from the implementer, so the checker isn't grading its own work. |
-| `models.judge` | `openai/gpt-5.4-mini` | The LLM judge. Only used when Jev isn't. |
-| `models.verifier` | `models.judge` | Checks each review finding before the agent sees it. It reads the whole file, every ADR and standard, and earlier rounds' findings, then calls the finding valid, invalid, a conflict or unseen. An unseen finding rests on code the verifier wasn't shown, and goes on unchecked. It always calls this model, even when Jev is the judge. |
+| `models.reviewers` | none | A model for one review specialist, by id, in place of `models.reviewer`. For example, `architecture: claude-code/opus@low` runs a specialist that rarely finds anything at lower effort. Without an `@` level, Claude Code uses the model's own default, which is `medium` for Opus 5.5. The flows start `claude` without your settings files, so your own `effortLevel` doesn't apply. An entry for a specialist that `review.reviewers` leaves out does nothing. |
+| `models.judge` | `openai/gpt-5.4-mini` | The LLM judge. A run calls it only when Jev isn't the judge. |
+| `models.verifier` | `models.judge`, then `models.default` | Checks each review finding before the agent sees it. It reads the whole cited file, every ADR and standard, the writing rules and earlier rounds' findings, then calls each finding valid, invalid, a conflict or unseen. An unseen finding rests on code the verifier wasn't shown, and goes on unchecked. In delivery, the verifier can also read and search the task's whole worktree; see [Read tools](../packages/core/README.md#read-tools). A run always calls this model, even when Jev is the judge. |
 | `models.verifierMinor` | `models.verifier` | Checks the findings a reviewer rated minor or nit, which never block a merge. A cheaper model fits here, such as `claude-code/sonnet`. Each finding's verdict records the model and tier that gave it, in the run's `verify.jsonl`. |
-| `models.reviewers` | none | A model for one review specialist, by id, in place of `models.reviewer`, for example `architecture: claude-code/opus@low` to run a specialist that rarely finds anything at lower effort. A level after `@` on a `claude-code/` model goes to `claude --effort` (`low`, `medium`, `high`, `xhigh` or `max`); without one, Claude Code uses the model's default, which is `medium` for Opus 5.5. flow-engine starts `claude` without your settings files, so your own `effortLevel` doesn't apply. With `--claude-code`, a specialist keeps its own model only when that is a `claude-code/` model; otherwise it runs on `models.reviewer`. |
 
-`createDeps` in `packages/core/src/deps.ts` checks the roles a run will call before it starts. It fails with the list of roles that need `OPENROUTER_API_KEY` when the key is missing. With `--claude-code`, or `FLOWS_CLAUDE_CODE=1`, it moves every role that isn't already on `claude-code/` to `claude-code/<claudeCode.model>`, which is `claude-code/opus` unless you set `claudeCode.model`. That includes the judge and the verifier.
+`createDeps` in `packages/core/src/deps.ts` lists the roles a run will call before it starts: `planner`, `reviewer`, `verifier`, `verifierMinor` when you set it, `judge` when the LLM judge answers, and each specialist in `models.reviewers` that `review.reviewers` runs. `implementer` isn't on that list, because the agent starts `claude` itself. When `OPENROUTER_API_KEY` is missing, the run fails and names the roles that need it.
 
-Each Claude Code call runs `claude -p` from the system temp folder with every tool off, no settings files, no MCP servers and no saved session. The model sees the node's system prompt and message and nothing else, so a project's `CLAUDE.md` never leaks in. Claude Code has no temperature setting, so the flows can't lower it for judges. The cost the report shows is Claude Code's list-price figure. On a Claude plan, that isn't what you pay.
+With `--claude-code`, or `FLOWS_CLAUDE_CODE=1`, `withClaudeCodeModels` moves every role that isn't already on `claude-code/` to `claude-code/<claudeCode.model>`, which is `claude-code/opus` unless you set `claudeCode.model`. That includes the judge and the verifier. `models.verifierMinor` and each entry in `models.reviewers` stay only when they already name a `claude-code/` model. Otherwise minor findings go to the verifier and the specialist runs on `models.reviewer`.
+
+Each Claude Code call runs `claude -p` from the system temp folder with no settings files, no MCP servers and no saved session. Every tool is off, except Read, Grep and Glob on the worktree for a verifier call in delivery. The model sees the node's system prompt and message and nothing else, so a project's `CLAUDE.md` never leaks in. Claude Code has no temperature setting, so the flows can't lower it for judges. The cost the report shows is Claude Code's list-price figure. On a Claude plan, that isn't what you pay.
 
 Claude Code sends prompts straight to Anthropic, so `openrouter.provider` can't restrict it. A project whose `openrouter.provider.only` list leaves out `anthropic` refuses `claude-code/` models and `--claude-code`.
 
@@ -102,28 +117,37 @@ Jev calls go straight to TypeSafe, not through OpenRouter, so `openrouter.provid
 
 | Key | Default | Meaning |
 |---|---|---|
-| `review.reviewers` | All six | Which specialists run. `spec` only runs with a task that has acceptance criteria. `architecture` only runs when there are ADRs, conventions or a standard listed for it. `docs` only runs when the diff changes docs or adds comments. |
+| `review.reviewers` | `[spec, correctness, security, tests, architecture, docs]` | Which specialists run. `spec` only runs with a task that has acceptance criteria. `architecture` only runs when there are ADRs, conventions or a standard listed for it. `docs` only runs when the diff changes docs or adds comments. |
 | `review.minConfidence` | `0.6` | Applies only to findings the verifier couldn't check: the judge drops those it is less sure of than this. The verifier decides the rest, dropping invalid findings and sending conflicts to you. |
 | `review.escalateAtSeverity` | `blocker` | A finding this severe that the judge is unsure of goes to you instead of being dropped, and so does a conflict with a rule this severe. `major` makes the flow ask you more often. Findings the verifier ruled out never count as unsure. |
 | `review.dropSeverities` | `[nit]` | Severities that never reach you. Add `minor` to see only blocking issues. |
+| `review.ignore` | `[]` | File patterns that review and walkthroughs skip, added to `DEFAULT_REVIEW_IGNORE`. A pattern without a slash matches the file name in any folder, such as `*.generated.ts`. `**` matches any number of folders. |
 | `review.categories` | The built-in table | Changes to the triage table, the kinds of problem the judge picks from and the severity each sets. A severity alone, such as `missingTests: minor`, changes a built-in kind. `{ description, severity }` adds a kind, or replaces a built-in one; the judge reads the description. `other` is reserved. Loading the config fails on a bad entry and names it, and every run prints a warning when the table has more than 15 kinds. See [Severity](../packages/review/README.md#severity). |
-| `review.laterRounds` | `changed` | Which reviewers run after a task's first review round. `changed` runs `spec`, the reviewers whose area the round's changes touch, and each reviewer with a finding from the last round. A change to code gets `correctness`, `security` and `tests`, plus `architecture` for a new file or a changed import and `docs` for a new comment; a change to tests only gets `tests`; a change to docs or comments only gets `docs`; a new or edited ADR gets `architecture` and `docs`. `changed` also shows those reviewers only the files the round changed. `all` runs every reviewer on the whole diff every round. |
-| `review.verifierShadowRate` | `0` | With `models.verifierMinor` set, the share of minor findings that `models.verifier` also checks, from 0 to 1, so you can compare the two models. The minor model's verdict still decides; the other is recorded beside it, and `flows report` shows how often they agree. A finding is picked by its title and file, so a rerun picks the same ones. |
-| `review.ignore` | `[]` | File patterns that review and walkthroughs skip, added to the built-in list of lockfiles, build output, source maps and snapshots. A pattern without a slash matches the file name in any folder, such as `*.generated.ts`. `**` matches any number of folders. |
+| `review.laterRounds` | `changed` | Which reviewers run after a task's first review round. `changed` runs `spec`, the reviewers whose area the round's changes touch, and each reviewer with a finding from the last round. A change to code gets `correctness`, `security` and `tests`, plus `architecture` for a new file or a changed import and `docs` for a new comment. A change to tests only gets `tests`, and a change to docs or comments only gets `docs`. A new or edited ADR gets `architecture` and `docs`. `changed` also shows those reviewers only the files the round changed; the verifier still reads the whole diff. `all` runs every reviewer on the whole diff every round. |
+| `review.verifierShadowRate` | `0` | With `models.verifierMinor` set to a different model from `models.verifier`, the share of minor findings that `models.verifier` also checks, from 0 to 1, so you can compare the two models. The minor model's verdict still decides; the other goes beside it in `verify.jsonl`, and `flows report` shows how often they agree. A finding is picked by a hash of its title and file, so a rerun picks the same ones. |
+
+`DEFAULT_REVIEW_IGNORE` in `config.ts` holds the generated files no reviewer can judge:
+
+- Lock files: `pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `bun.lockb`, `Cargo.lock`, `poetry.lock` and `go.sum`.
+- Minified files: `*.min.js` and `*.min.css`.
+- Source maps and snapshots: `*.map` and `*.snap`.
+- Build output: `**/dist/**`, `**/build/**`, `**/.next/**` and `**/coverage/**`.
+
+The review report names the files it skipped.
 
 ### Delivery
 
 | Key | Default | Meaning |
 |---|---|---|
 | `delivery.agent` | `diff-file` | Who writes the code. `diff-file` replays the diff from `--diff-file`, or `--base...--head`, in a git worktree per task on every attempt, for demos, tests and running a ready-made patch through checks and review. `claude-code` runs Claude Code in a git worktree per task. `--offline` always uses `diff-file`. |
-| `delivery.agentTools` | Read and edit tools, plus one `Bash(<check>)` rule per check | The Claude Code tool allow-list, in Claude Code's `--allowedTools` syntax. The agent and the planner both see it. A criterion that needs a command outside it opens the plan gate, and a round where the agent reports `Blocked:` sends a fix verdict to the escalate gate. Allow a script runner such as `Bash(pnpm exec:*)` to let the agent run scripts that use git or node. |
-| `delivery.afterMerge` | `[]` | Shell commands delivery runs in the repo after a merge lands, such as `pnpm install`, so your own checkout matches the merged code. They run in order and stop at the first failure. A failure doesn't undo the merge: the merge note names the command for you to run again. Checks that should block a merge, such as a build, belong in `delivery.checks`. |
-| `delivery.copyToWorktree` | `[]` | Files git doesn't track, such as `.env`, that the agent's worktree needs. Delivery copies each one from the repo into the worktree when the worktree doesn't have it yet, and keeps an existing copy, since the agent may have changed it. |
 | `delivery.checks` | `[]` | Shell commands run after each attempt, in the agent's worktree when there is one and in the repo when there isn't. Each has ten minutes. With none, checks count as passed. |
+| `delivery.agentTools` | `[Read, Edit, Write, Glob, Grep]` plus one `Bash(<check>)` rule per check | The Claude Code tool allow-list, in Claude Code's `--allowedTools` syntax. The agent and the planner both see it. A criterion that needs a command outside it opens the plan gate, and a round where the agent reports `Blocked:` sends a fix verdict to the escalate gate. Allow a script runner such as `Bash(pnpm exec:*)` to let the agent run scripts that use git or node. |
+| `delivery.copyToWorktree` | `[]` | Files git doesn't track, such as `.env`, that the agent's worktree needs. Delivery copies each one from the repo into the worktree when the worktree doesn't have it yet, and keeps an existing copy, since the agent may have changed it. |
+| `delivery.afterMerge` | `[]` | Shell commands delivery runs in the repo after a merge lands, such as `pnpm install`, so your own checkout matches the merged code. They run in order and stop at the first failure. A failure doesn't undo the merge: the merge note names the command for you to run again. Checks that should block a merge, such as a build, belong in `delivery.checks`. |
 | `delivery.maxAttempts` | `3` | The stop rule. After this many failed attempts, the flow asks you. |
-| `delivery.autoApproveRisk` | `low` | Plans at or below this risk skip the plan gate, unless a criterion needs a command the agent can't run or the task names a path that doesn't fit the repo. `none` shows you every plan. `medium` only stops for high-risk plans. |
-| `delivery.maxCostUsd` | `{ low: 10, medium: 15, high: 25 }` | Model spend in US dollars after which a run stops and asks you. Give one number for every run, or a limit for each plan risk; a risk you leave out keeps its default. It counts every call at list price, the Claude Code agent's included, even when your Claude plan covers it. In the repo-dashboard runs a whole low-risk task cost $2 to $9, a medium-risk one $10 to $14 and a high-risk one about $20. A `retry` or `fix` starts the count again. `0` turns the limit off. |
 | `delivery.retryAttempts` | `1` | Extra attempts you get when you choose `retry` at the escalate gate or `fix` at the merge gate. It raises the attempt limit; the count keeps going. |
+| `delivery.autoApproveRisk` | `low` | Plans at or below this risk skip the plan gate, unless a criterion needs a command the agent can't run or the task names a path that doesn't fit the repo. `none` shows you every plan. `medium` only stops for high-risk plans. |
+| `delivery.maxCostUsd` | `{ low: 10, medium: 15, high: 25 }` | Model spend in US dollars after which a run stops at the escalate gate and asks you. Give one number for every run, or a limit for each plan risk; a risk you leave out keeps its default. `costLimit` in `config.ts` picks the limit. It counts every call at list price, the Claude Code agent's included, even when your Claude plan covers it. As a guide, in one project's runs a whole low-risk task cost $2 to $9, a medium-risk one $10 to $14 and a high-risk one about $20. A `retry` or `fix` starts the count again. `0` turns the limit off. |
 
 ### Claude Code
 
@@ -135,8 +159,8 @@ Jev calls go straight to TypeSafe, not through OpenRouter, so `openrouter.provid
 
 | Key | Default | Meaning |
 |---|---|---|
-| `conventions` | `[]` | Free-text team rules. The architecture reviewer checks against them, and the Claude Code agent gets them in its prompt. |
-| `standards` | `[]` | Project rules files, relative to the artifacts folder. Each entry has a `path` and the `reviewers` that check against it. A plain path is shorthand for `reviewers: [architecture]`. The Claude Code agent is told to read every file before it starts; each reviewer gets the text of its own. Commit the files to the base branch, because the agent reads them in its worktree. A missing file prints a warning and is skipped. |
+| `conventions` | `[]` | Free-text team rules. The architecture reviewer and the verifier check against them, and the Claude Code agent gets them in its prompt. |
+| `standards` | `[]` | Project rules files, relative to the artifacts folder. Each entry has a `path` and the `reviewers` that check against it. A plain path is shorthand for `reviewers: [architecture]`. The Claude Code agent reads every file before it starts, the verifier gets them all, and each reviewer gets the text of its own. Commit the files to the base branch, because the agent reads them in its worktree. A missing file prints a warning and is skipped. |
 
 ## Environment variables
 

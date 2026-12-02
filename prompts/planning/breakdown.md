@@ -11,6 +11,7 @@ Rules:
 - **Rules over many files:** a criterion that says no file, rule, import or component of some kind may do something, or that every one must, names the lint rule, script or test that enforces it. Never leave the coding agent to invent its own checker inside a feature task; the review then spends rounds on that checker's edge cases.
 - **Identifiers that can go stale:** when a task passes an id, list position, path or cached value across a process or network boundary, or keeps it for later, a criterion says what happens when what it points at has changed or gone, and a test covers that case.
 - **Out of scope:** list what a reviewer might expect but this task doesn't do, especially work a later task does ("file watching: T-009") and hardening beyond the stated trust level. Required for medium and high risk tasks.
+- **Size:** S or M, never L. A task you would rate L splits into smaller tasks with dependencies between them. A new test harness, such as an e2e suite, a fixture recorder or a lint script, goes in its own task ahead of the features that use it. In repo-dashboard an L task cost about 2.6 times an S one and looped more, and T-033, a worktree UI built together with a new layout-shift e2e suite, cost $13 in its first round alone.
 - **Risk:** high for anything touching auth, payments, data migrations, public APIs, running external programs, or reading input the user didn't write.
 
 REQUIREMENTS:
@@ -27,4 +28,4 @@ PREVIOUS BREAKDOWN:
 
 {{gaps}}
 
-Reply with a single JSON object: {"tasks": [{"id": "T-001", "title": "...", "description": "...", "requirementIds": ["R-1"], "adrRefs": ["ADR-0001"], "dependsOn": [], "acceptanceCriteria": ["..."], "outOfScope": ["..."], "risk": "low|medium|high", "estimate": "S|M|L"}]}
+Reply with a single JSON object: {"tasks": [{"id": "T-001", "title": "...", "description": "...", "requirementIds": ["R-1"], "adrRefs": ["ADR-0001"], "dependsOn": [], "acceptanceCriteria": ["..."], "outOfScope": ["..."], "risk": "low|medium|high", "estimate": "S|M"}]}

@@ -1,92 +1,221 @@
 # @flows/delivery
 
-The delivery flow takes one planned task from plan to merge gate. It writes a plan, decides whether you need to see it, has an agent write the code, runs your checks and runs the review flow. It loops until the work passes or a stop rule hands it to you.
+The delivery flow takes one planned task from plan to merge. It writes a plan, decides whether you need to see it, has an agent write the code in its own git worktree, runs your checks and runs the review flow. It loops until the work passes or a stop rule hands it to you, then writes a walkthrough and asks you to merge.
+
+You start it with `flows deliver`:
+
+```bash
+pnpm flows deliver --repo /path/to/repo --task T-003 [--base main] [--diff-file change.diff]
+```
+
+`pnpm deliver:sample --yes` runs the whole flow offline against the sample project, with mock models.
 
 ## How a task moves through it
 
 1. **Plan.** A model reads the task from `plan/tasks.yaml`, its acceptance criteria and the ADRs it links to, and writes a short numbered plan.
-2. **Risk.** A judge rates how risky it is to carry out the plan without a person reading it first, looking for things such as data migrations, auth, payments and public API changes. It never rates lower than the risk the planning flow gave the task. A plan above `delivery.autoApproveRisk`, `low` by default, waits for you to approve it.
-3. **Implement.** A coding agent writes the code in its own git worktree on branch `flows/<task>`, so your checkout never changes. See [Agents](#agents).
-4. **Checks.** Your own commands, such as tests, lint and a build, run against the agent's code. A failure goes back to the agent as a note, and the flow returns to step 3. See [Checks](#checks).
+2. **Risk.** A judge rates how risky the plan is to carry out without a person reading it first. It never rates lower than the risk the planning flow gave the task. A plan above `delivery.autoApproveRisk` waits for you to approve it.
+3. **Implement.** A coding agent writes the code in a git worktree on branch `flows/<task>`, so your checkout never changes.
+4. **Checks.** Your own commands, such as tests, lint and a build, run in the worktree. A failure goes back to the agent as a note, and the flow returns to step 3.
 5. **Review.** Once the checks pass, the [review flow](../review/README.md) reads the change. If it asks for fixes, they go back to the agent as notes, and the flow returns to step 3.
-6. **Stop rule.** After `delivery.maxAttempts` attempts, 3 by default, or the model spend `delivery.maxCostUsd` sets for the plan's risk, the flow stops and asks you what to do. It also asks when the review wants a person to decide, or when another round can't change the answer. See [When the flow gets stuck](#when-the-flow-gets-stuck).
-7. **Walkthrough.** A model writes a plain-language account of the work for someone who hasn't read the code. See [Walkthroughs](#walkthroughs).
-8. **Merge gate.** You see the walkthrough, the checks and the review, then choose `merge`, `fix` or `reject`.
+6. **Stop rule.** The flow stops and asks you when it runs out of attempts or budget, when the review wants a person or when another round can't change the answer.
+7. **Walkthrough.** A model writes a plain-language account of the work.
+8. **Merge gate.** You read the walkthrough, the checks and the review, then choose `merge`, `fix` or `reject`.
+
+## Before a run
+
+The CLI in `packages/cli/src/index.ts` checks three things before it starts a delivery run:
+
+1. The task named by `--task` exists in `plan/tasks.yaml`.
+2. The task's `status` is `todo`. A task with no `status` counts as `todo`. The CLI refuses a task that is `done` or `dropped`, since there is nothing to deliver.
+3. Every task in its `dependsOn` is already in the base branch, `--base`, which defaults to `main`. `unmetDependencies` in `src/agents/claude-code.ts` decides this for each dependency, in this order:
+   - Its worktree exists and holds uncommitted work: it blocks.
+   - Its `flows/<task>` branch exists: it counts as in the base when the branch is merged into the base, that is, the branch is an ancestor of the base.
+   - It has no branch: it counts as in the base when `tasks.yaml` marks it `done` or the journal records its merge. A dependency that was never started has none of these, so it blocks.
+
+The CLI stops with one line per blocking dependency. `flows resume` and `--offline` runs skip the status and dependency checks.
 
 ## Graph
 
 ```
-START → makePlan ◄──(revise)──────────────── approvePlan (gate)
-           ▼                                    ▲      │ approve
-        assessRisk ─(above autoApproveRisk)─────┘      ▼
-           └─(otherwise)──────────────────────────► implement ◄───────────────────────────┐
-                                                       ▼ (no changes: escalate)           │
-                                                   runChecks ─(fail, attempts left)───────┤
-                                                       ▼ pass                             │
-                                               runReview (subgraph) ─(fix, attempts left)─┤
-                                                       │ pass                             │
-         escalate (gate) ◄─(escalate, out of attempts, over budget or stuck)              │
-           │ retry ───────────────────────────────────────────────────────────────────────┤
-           │ accept                                    ▼                                  │
-           └─────────────────────────────────► explainWork                                │
-                                                       ▼                                  │
-                                              approveMerge (gate) ─(fix)──────────────────┘
-                                                       ▼ merge or reject
-                                                      END
+START ─► makePlan ─► assessRisk ─┬─ at or below autoApproveRisk, no gaps ─► implement
+                                 └─ otherwise ───────────────────────────► approvePlan
+
+approvePlan (gate) ─┬─ approve ─► implement
+                    ├─ revise ──► makePlan
+                    └─ reject ──► END
+
+implement ─┬─ empty diff, online run ─► escalate
+           └─ otherwise ──────────────► runChecks
+
+runChecks ─┬─ every check passed ───────────────► runReview
+           ├─ a check failed, attempts and budget left ─► implement
+           └─ a check failed, otherwise ────────► escalate
+
+runReview ─┬─ pass ─────────────────────────────────────────────► explainWork
+           ├─ fix, attempts and budget left, no early escalation ─► implement
+           └─ otherwise ────────────────────────────────────────► escalate
+
+escalate (gate) ─┬─ retry ──► implement
+                 ├─ accept ─► explainWork
+                 └─ abort ──► END
+
+explainWork ─► approveMerge (gate) ─┬─ fix ─────────────► implement
+                                    └─ merge or reject ─► END
 ```
 
-The flow has three gates: the plan, only when it is risky; an escalation, only when the flow is stuck; and the merge. `revise`, `retry` and `fix` can bring you back to a gate. Each gate fits on one screen and links to a file with the full text.
+`buildDeliveryGraph` in `src/graph.ts` builds it. The flow has three gates, that is, points where the run pauses for you: the plan, only when it is risky or has gaps; an escalation, only when the flow is stuck; and the merge. `revise`, `retry` and `fix` can bring you back to a gate.
 
-| Node | Kind | What it does |
-|---|---|---|
-| `makePlan` | Generative | Writes a short plan from the task, its acceptance criteria and its ADRs. After a `revise`, it rewrites the plan from your notes. |
-| `assessRisk` | Judge | Rates the plan low, medium or high. It never rates below the risk that planning gave the task. |
-| `approvePlan` | Gate | Shows you the numbered steps and the acceptance criteria when the risk is above `delivery.autoApproveRisk`, a criterion needs a command the agent can't run, or the task names a path that doesn't fit the repo. Options: `approve`, `revise` with notes, or `reject`. |
-| `implement` | Agent | Writes the code. See [Agents](#agents). When the agent changes nothing, the flow skips checks and review and goes to the escalate gate. Offline runs skip that test, since the mock agent replays a fixed diff. |
-| `runChecks` | Deterministic | Runs `delivery.checks` in the worktree, in order, and records each command's result and time. It stops at the first failure, and the failure's output becomes a note for the next attempt. |
-| `runReview` | Subgraph | Runs the review flow on the diff and the task, and maps back only the verdict, findings and report. Each finding becomes a note for the next attempt, with the reviewer's reason. |
-| `escalate` | Gate | See [When the flow gets stuck](#when-the-flow-gets-stuck). |
-| `explainWork` | Generative | Writes `walkthrough.md`, a plain-language account of the work. See [Walkthroughs](#walkthroughs). |
-| `approveMerge` | Gate | Shows the walkthrough's summary, each check's result, the review verdict and the open review comments, numbered. Options: `merge`, `fix` or `reject`. `merge` sets the task's `status` to `done` in `plan/tasks.yaml`, commits the worktree on `flows/<task>`, fast-forwards the base to it, then removes the worktree and deletes the branch. When the base moved on during the run, the branch merges it in first and `delivery.checks` run again on the result, so the base only moves to code that passed. A conflict, a failed check or uncommitted changes in your checkout of the base stop the merge; the worktree and branch stay so you can fix it there and merge the branch yourself. `reject` keeps them too. See [Fixing comments before you merge](#fixing-comments-before-you-merge). |
+The CLI's driver, `packages/cli/src/drive.ts`, adds two options to every gate: `back` reopens the previous gate and runs everything after it again, and `pause` saves the run for `flows resume`. `reject` and `abort` ask you to confirm. `revise` needs notes; the other options take optional notes. With `--yes`, the driver picks each gate's first option without asking: `approve`, `abort` and `merge`.
+
+> **Warning:** with `--yes`, a run that reaches the escalate gate aborts. Run without `--yes` when you want to retry or accept stuck work.
 
 ## Routing
 
-Plain code in `src/nodes/routing.ts` picks every branch. "Attempts left" means `attempts` is below `delivery.maxAttempts`. "Under budget" means the spend since the last `retry` or `fix` is below the limit `delivery.maxCostUsd` sets for the plan's risk, or that limit is 0. Each edge that isn't listed here is static.
+Plain code in `src/nodes/routing.ts` picks every branch, and `test/routing.test.ts` tests it with hand-built states. In the table, "attempts left" means `attempts` is below the attempt limit: `delivery.maxAttempts`, raised by each `retry` or `fix`. "Budget left" means the model spend since the last `retry` or `fix` is below the cost limit for the plan's risk, or the limit is 0.
 
 | After | Condition | Goes to | Function |
 |---|---|---|---|
-| `assessRisk` | The plan's risk is at or below `delivery.autoApproveRisk`. The scale runs `none`, `low`, `medium`, `high`, and the judge never rates `none`, so `autoApproveRisk: none` shows you every plan | `implement` | `afterRisk` |
-| `assessRisk` | Otherwise | `approvePlan` | `afterRisk` |
-| `approvePlan` | `approve` | `implement` | `afterPlanGate` |
-| `approvePlan` | `revise` | `makePlan` | `afterPlanGate` |
+| `assessRisk` | The plan has a tool gap or a path gap | `approvePlan` | `afterRisk` |
+| `assessRisk` | The plan's risk is above `delivery.autoApproveRisk` | `approvePlan` | `afterRisk` |
+| `assessRisk` | Otherwise | `implement` | `afterRisk` |
 | `approvePlan` | `reject` | END | `afterPlanGate` |
+| `approvePlan` | `revise` | `makePlan` | `afterPlanGate` |
+| `approvePlan` | `approve` | `implement` | `afterPlanGate` |
 | `implement` | The diff is empty, in an online run | `escalate` | `afterImplement` |
 | `implement` | Otherwise | `runChecks` | `afterImplement` |
 | `runChecks` | Every check passed | `runReview` | `afterChecks` |
-| `runChecks` | A check failed, with attempts left and under budget | `implement` | `afterChecks` |
+| `runChecks` | A check failed, with attempts and budget left | `implement` | `afterChecks` |
 | `runChecks` | A check failed, otherwise | `escalate` | `afterChecks` |
 | `runReview` | `pass` | `explainWork` | `afterReview` |
-| `runReview` | `fix`, with attempts left and under budget, when another round can change the answer | `implement` | `afterReview` |
-| `runReview` | `escalate`, or `fix` out of attempts, over budget or stuck | `escalate` | `afterReview` |
-| `escalate` | `retry` | `implement` | `afterEscalate` |
-| `escalate` | `accept` | `explainWork` | `afterEscalate` |
+| `runReview` | Any [early-escalation reason](#early-escalation) holds | `escalate` | `afterReview` |
+| `runReview` | `fix`, with attempts and budget left | `implement` | `afterReview` |
+| `runReview` | Otherwise: `escalate`, or `fix` without attempts or budget | `escalate` | `afterReview` |
 | `escalate` | `abort` | END | `afterEscalate` |
-| `approveMerge` | `fix` | `implement` | `afterMerge` |
+| `escalate` | `accept` | `explainWork` | `afterEscalate` |
+| `escalate` | `retry` | `implement` | `afterEscalate` |
 | `approveMerge` | `merge` or `reject` | END | `afterMerge` |
+| `approveMerge` | `fix` | `implement` | `afterMerge` |
 
-## Rounds and what you see
+Rows for the same node apply in order, so the first that holds wins. The risk scale runs `none`, `low`, `medium`, `high`, and the judge never rates `none`, so `autoApproveRisk: none` shows you every plan. Every edge the table leaves out is static: START to `makePlan`, `makePlan` to `assessRisk` and `explainWork` to `approveMerge`.
 
-A round is one pass through `implement`, `runChecks` and `runReview`. While a round runs, the CLI prints each step as it finishes:
+### Early escalation
 
-- **implement:** the round and attempt number, such as `round 2, attempt 2/3`, then one line per note the agent is addressing. While the agent works, one line per tool it uses, such as `Edit src/app/page.tsx` or `Bash pnpm test`.
-- **checks:** one line per command, such as `✓ pnpm lint (4.1s)`, `✗ pnpm test (3.2s)` or `· pnpm build (not run)`.
-- **review:** each specialist's result and cost, then the findings it kept.
+`afterReview` sends a review that isn't `pass` to the escalate gate, even with attempts and budget left, when another round can't change the answer:
 
-`delivery.maxAttempts`, 3 by default, limits the rounds before the flow asks you. A `retry` or `fix` grants `delivery.retryAttempts` more, 1 by default, by raising the limit. The count keeps going, so after a `fix` at attempt 3 with `retryAttempts: 2`, the next line reads `attempt 4/5`.
+- **Blocked:** `blocked.items` is not empty. The agent reported work it couldn't do because a command it needed was denied, and the next round would hit the same wall.
+- **Unchanged:** `review.unchanged` is set. The agent changed nothing since the last review.
+- **Recurring:** `review.recurring` is not empty. `recurringFindings` in `src/nodes/shared.ts` lists each blocking finding, that is, one the judge rated `major` or `blocker`, that came back with nothing it rests on changed. A finding recurs when the review sent it last round and the files it cites, from last round's entry and this finding, are all absent from `touchedFiles` of the delta since the last review. It also recurs when the review sent it in each of the two rounds before, whatever changed. This test doesn't depend on what the agent wrote.
+- **Stuck:** `stuckFindings` finds a blocking finding that matches one the agent declined in an earlier round. The agent gave its reason and the reviewer raised it again, so only you can settle it.
 
-## Checks
+Findings match by title through `similarTitle`: the words the two titles share make up at least half of all the distinct words in both. Reviewers reword titles between rounds, so an exact match would miss them.
 
-Checks are the commands that prove the code works before any model reviews it. The engine has no checks of its own: you list them under `delivery.checks` in `.flows.yaml`, as you would in CI.
+## Nodes
+
+Each node lives in its own file under `src/nodes/`. Every node adds at least one entry to `log`, the run's provenance list, which the CLI prints as one line per step.
+
+### makePlan
+
+Generative. `src/nodes/make-plan.ts`.
+
+- **Reads:** `task` (title, description, acceptance criteria, out-of-scope list and ADR references), and on a revision `plan` and `planFeedback`. Config: `models.planner`, `delivery.agent`, `delivery.agentTools`, `delivery.checks`.
+- **Writes:** `plan` with `summary`, `steps` and `risk`, which starts as the task's risk, plus `toolGaps` and `pathGaps` when there are any. It clears `planFeedback`. Log entry `delivery.plan` with the step count and the gaps.
+
+It fills `prompts/delivery/plan.md` with the task, the criteria, the out-of-scope list, the ADRs by clause, your notes on the last plan and the commands the coding agent may run. The model answers in JSON.
+
+A tool gap is an acceptance criterion the agent can't meet with its allowed commands, with the command it would need. The planner lists them only when `delivery.agent` is `claude-code` and the run is online, since only Claude Code runs commands. A path gap is a path the task's description or criteria name that doesn't fit the files on the base branch, from `pathGaps` in core. Online runs check paths; offline runs skip it. Either kind of gap opens the plan gate, since no round of coding can close it.
+
+### assessRisk
+
+Judge. `src/nodes/assess-risk.ts`.
+
+- **Reads:** `task` and `plan`.
+- **Writes:** `plan.risk`. Log entry `delivery.assessRisk` with the judge's name, its rating and the result, such as `llm: low → medium`.
+
+The judge rates `low`, `medium` or `high`, weighing data migrations, auth, payments, public API changes and irreversible operations. The result is the higher of the judge's rating and the task's risk, so the judge can raise the risk but never lower it. The plan's risk then picks the cost limit.
+
+### approvePlan
+
+Gate. `src/nodes/approve-plan.ts`.
+
+- **Reads:** `task` and `plan`.
+- **Writes:** on `approve`, `fixNotes` holding your notes, if any; on `revise`, `planFeedback`; on `reject`, `outcome: "rejected"`. Log entry `delivery.approvePlan` with your choice.
+
+The gate opens when `afterRisk` sends the run here. It shows the tool gaps with a hint to add the command to `delivery.agentTools`, the path gaps with a hint to correct the task, the plan's summary and numbered steps and the acceptance criteria. Options: `approve`, `revise` and `reject`.
+
+### implement
+
+Agent. `src/nodes/implement.ts`.
+
+- **Reads:** `task`, `plan`, `fixNotes`, `ledger`, `base`, `attempts`, `attemptLimit`, `runId` and `diffSource`. Config: `delivery.agent`, `delivery.agentTools`, `delivery.checks`, `delivery.copyToWorktree`, `models.implementer`, `claudeCode.model`, `standards`, `conventions` and the journal.
+- **Writes:** `attempts` (one more), `workdir`, `diff`, `tree`, `agentNote` and `blocked`, plus `ledger` entries for notes the agent declined, found already done or couldn't finish. Run files `agent-<n>.json` and `agent-<n>.jsonl`, or `agent-<n>.log` when the agent fails. Log entry `delivery.implement` with the round, the attempt, the agent's list price and the counts of declines, denied commands and blocked notes. Its details hold one line per note addressed and per decline.
+
+`<n>` is the round: the count of `delivery.implement` log entries so far, which keeps growing across retries.
+
+With `delivery.agent: claude-code`, the node makes or reuses the task's worktree (see [Worktrees](#worktrees)), builds the prompt with `agentPrompt` and runs Claude Code headless there. Each round adds to the worktree, so a later round fixes the code an earlier one left. When Claude Code fails, the node logs `agent failed` with the first line of the error, keeps the error as `agentNote` and carries on: checks and review decide what happens next.
+
+After the agent finishes, `worktreeDiff` stages everything in the worktree except files the checks wrote and diffs it against the base. `snapshotTree` records the staged tree as `tree`, so later steps can tell what changed between rounds. An empty diff sends the run to the escalate gate.
+
+With `delivery.agent: diff-file`, or offline, the node replays a fixed diff instead. See [Agents](#agents).
+
+#### The agent's prompt
+
+`agentPrompt` builds one prompt per attempt, from these sections in order. Sections with nothing to say are left out.
+
+1. **Task:** the id, title and description.
+2. **Acceptance criteria.**
+3. **Out of scope:** what not to build, even when a note asks for it; the agent declines that note instead.
+4. **Plan:** the plan's steps.
+5. **Standards:** the paths of the project's `standards` files, to read before it starts.
+6. **ADRs:** each linked ADR by clause. The agent never edits an existing ADR's Context, Decision or Consequences. When the task can't be built within a clause, it writes a new ADR in the artifacts folder's `docs/adr/` that amends the clause, from the template, adds the matching "Amended by" line to the old ADR's Relations and says so in its reply. You approve it at the merge gate.
+7. **Conventions:** the project's `conventions`.
+8. **Inherited follow-ups:** the follow-ups the journal lists for each task in `dependsOn`, each prefixed with that task's id. The agent fixes one when its change touches that code and the fix is small, and leaves the rest. See [The journal](#the-journal).
+9. **Commands:** the tools and shell commands from `delivery.agentTools`, and the first allowed package runner that can run a script file, such as `pnpm exec`. Claude Code denies every other command, and nobody can approve one during a headless run. The agent runs one command per call, since the allow-list matches the start of the command line, and uses Read, Glob and Grep to look at files. It deletes any scratch file before it finishes. When no listed command can do what a note or criterion needs, it doesn't fake the result: it ends its reply with a line `Blocked: <note title or criterion> — <the command that was denied and what it was for>`.
+10. **Follow-up round:** only when `fixNotes` holds notes. See [Follow-up rounds](#follow-up-rounds).
+11. **Scope:** build only what the criteria, ADRs and standards ask for, add or update tests and don't commit. Files the checks write stay out of the change on their own, so the agent neither deletes nor commits them.
+12. **No plan task ids:** no ids such as `T-012` in code, comments or test names, since readers of the code don't have the plan and the docs reviewer flags each one. The agent may cite an ADR.
+13. **Check your own work:** name the test behind each acceptance criterion; make sure a test reaches each error path and branch it added; make sure some test fails when any one term of a compound condition is dropped; test the real wiring between parts, not a copy of it built in the test; and check each ADR clause against the code.
+14. **Run the checks last:** run every check again after the last edit, including the type checker, and report only what that last run printed.
+15. **Writing rules:** `prompts/_writing.md` for the developer audience, for any docs or comments it writes.
+
+#### Follow-up rounds
+
+When `fixNotes` holds notes from failed checks, a review or your gate notes, the prompt says this is a follow-up round and lists the notes. It tells the agent to:
+
+- **Fix the whole class:** when a note shows one input the code mishandles, find and handle the other inputs of the same kind, with one table-driven test for the class. Each fix comes with a test that fails without it.
+- **Show ordinary input still works:** when a fix makes the code reject or treat differently more input than before, the same table shows that ordinary input still works. For example, a fix that tightens a URL check must not also refuse every plain `https://` URL.
+- **Pick the smallest fix:** when a note offers more than one fix, choose the smallest that solves the problem, since the next review reads every added line.
+- **Weigh "beyond the task" notes:** apply one only when the fix is small and local; otherwise decline it, and you decide.
+- **Decline what contradicts a rule:** leave alone a note that contradicts an ADR, a project standard, an acceptance criterion or a change an earlier round asked for.
+- **Leave met notes alone:** change nothing for a note the code already meets, and cite the file and line that shows it.
+- **Change nothing else:** touch nothing the notes don't call for.
+
+#### The answer block
+
+A follow-up reply ends with a JSON code block that answers every note:
+
+```json
+{"notes": [{"title": "<the note's title>", "status": "fixed|declined|already-done|blocked", "evidence": "<file:line, or the reason>"}]}
+```
+
+`parseNoteAnswers` reads the last fenced block in the reply whose JSON holds a `notes` list. It drops answers with no title or an unknown status, and strips `*` and backticks from titles. Delivery reads decisions from this block, not from prose, so a reply that says "no change was needed" can't hide a decline. Then:
+
+- **`fixed`:** delivery records nothing; the next review checks it.
+- **`declined`:** `answeredDeclines` records a ledger entry with `status: "declined"` and the reason as its note.
+- **`already-done`:** recorded the same way, as a decline whose note reads `already done: <evidence>`.
+- **`blocked`:** joins `blocked.items`, and when it answers a note the review sent, the ledger records a decline whose note reads `blocked: <reason>`.
+
+Delivery also still reads `Declined: <title> — <reason>` and `Blocked: <title> — <reason>` lines, with an em dash, en dash, `--` or `-` as the separator, through `parseDeclines` and `parseBlocked`. Where a JSON answer and a line answer the same note, the JSON answer wins. Each decline matches the latest `sent` ledger entry with the same title, ignoring case and punctuation, or one title starting with the other. Delivery records a decline that matches no entry with reviewer `unknown` and severity `minor`. The next review, the escalate gate and the merge gate all see the declines.
+
+`blocked.denied` holds the commands Claude Code denied, from `permission_denials` in its result event.
+
+### runChecks
+
+Deterministic. `src/nodes/run-checks.ts`.
+
+- **Reads:** `workdir`. Config: `delivery.checks`.
+- **Writes:** `checks` with `passed`, `output` and one result per command, and on a failure `fixNotes` holding the failure. Log entry `delivery.checks` with one detail line per command, such as `✓ pnpm lint (4.1s)`, `✗ pnpm test (3.2s)` or `· pnpm build (not run)`. A last detail line names the files the checks wrote.
+
+Checks are the commands that prove the code works before any model reviews it. The engine has none of its own: you list them under `delivery.checks` in `.flows.yaml`, as you would in CI.
 
 ```yaml
 delivery:
@@ -96,83 +225,68 @@ delivery:
     - pnpm build
 ```
 
-After each attempt, `runChecks` does this:
+- **Where:** each command runs through the shell in the worktree, or in the repo as it is when the run has no worktree.
+- **Order:** the commands run in the order you list them, each with a ten-minute limit. Exit code 0 passes. The first failure stops the run, and the commands after it show as `not run`. Put the fastest checks first.
+- **On failure:** the note reads `<command> failed:` followed by the last 2,000 characters of its output. The round counts toward the attempt limit, and the review doesn't run.
+- **Files the checks write:** before the checks, the node lists the worktree's untracked paths. After them, `recordGenerated` appends every new untracked path, such as `test-results/`, to `flows-generated` in the worktree's own git folder. The agent's files are already staged by then, so only the checks can have made these. `stageWork` resets every listed path out of the index, so the diff, the review and the merge commit leave them out.
 
-- **Where:** it runs each command through the shell in the agent's worktree, so the checks test the agent's code. The `diff-file` agent applies its diff in the same kind of worktree, so its checks test the diff too. When it can't make a worktree, for example because `--repo` isn't the root of a git repository, its checks run in the repo as it is, and the implement line says so.
-- **Order:** it runs the commands in the order you list them, each with a ten-minute limit. Exit code 0 passes. The first failure stops the run, and the commands after it show as `not run`. Put the fastest checks first.
-- **On failure:** the last 2,000 characters of the failed command's output become a note for the agent's next attempt, and the round counts toward `delivery.maxAttempts`. The review doesn't run, so no model money goes on code that fails its own checks.
-- **On success:** the review runs.
-- **Files the checks write:** a test report, screenshots or any other file a check leaves in the worktree, outside `.gitignore`, stays out of the change. `runChecks` lists the new untracked paths in the worktree's own git folder and logs them; the diff, the review and the merge commit leave them out, and they don't stop the worktree's removal after the merge. The agent's own files are staged before the checks run, so only the checks can have made these.
+With no checks listed, or offline, the step passes without running anything and logs `skipped`.
 
-When the flow runs out of attempts, the escalate gate shows the failed command and the last six lines of its output. The merge gate shows each check's result.
+### runReview
 
-The Claude Code agent may run exactly these commands in Bash, and nothing else, so it can run the tests itself before it finishes. `delivery.agentTools` widens that list.
+Subgraph. `src/nodes/review.ts`. The graph names this node `runReview`, since `review` is also a state key.
 
-With no checks listed, the step counts as passed and the review runs on its own. Offline runs skip checks, since the mock agent writes no code.
+- **Reads:** `diff`, `task`, `ledger`, `workdir`, `tree`, `reviewedTree`, `runId` and `log`.
+- **Writes:** `review`, which holds the verdict, reason, kept findings, conflicts, report and report path, plus `unchanged` and `recurring` when they apply. `fixNotes` gets one note per kept finding, `reviewedTree` takes the value of `tree` and `ledger` gets the round's entries. Run files `review-<n>.md` and lines in `verify.jsonl`. The review flow's own log entries, then `delivery.review` with the verdict and one line per kept finding and conflict.
 
-## Agent notes and declines
+The node calls the [review flow](../review/README.md) with an explicit input: the diff, the task, a label such as `T-003 round 2`, the ledger as `prior`, the delta and the worktree for the verifier to read. The review never sees the plan or the checks' output. It maps back only the verdict, the findings and the report.
 
-Each failed check or kept review finding becomes a note for the next attempt. When the verifier found that a reviewer's own fix would break a rule, the note ends with the verifier's fix instead. In a follow-up round, the agent's prompt says to fix each note's whole class rather than only the case it names, to add a test that fails without each fix, and to change nothing the notes don't call for. When a note contradicts an ADR, a project standard, an acceptance criterion or an earlier round's request, the agent leaves it alone, and when the code already does what a note asks, it changes nothing for it. It ends its reply with a JSON block that answers every note as `fixed`, `declined`, `already-done` or `blocked`, with a file and line or a reason. Delivery reads its decisions from that block, so prose such as "no change was needed" can't hide a decline. It still reads `Declined:` and `Blocked:` lines, such as `Declined: Move the client under src/lib — ADR-0007 puts it in src/db`, and the block wins where both answer a note. Delivery records each decline and already-done answer, and the next review and the escalate gate show it, so a person decides instead of the agent and the reviewer going back and forth.
+- **Delta:** from round 2 on, when the ledger has entries, `treeDiff` diffs the tree the last review saw against the current one. Later rounds review this part, and an empty delta marks the review `unchanged`.
+- **Ledger:** a list, kept across rounds, of every finding sent to the agent, declined by it or left for you. Each kept finding goes in as `sent`. Each finding the review dropped as a conflict, because any fix would break a rule or undo an earlier request, goes in as `escalated` with a note naming what it conflicts with. `implement` adds `declined` entries.
+- **Finding notes:** `findingNote` turns each kept finding into a note: a label, the title, the file and line, the first sentence of the reviewer's reason and the whole suggestion. When the verifier found that the reviewer's own fix would break a rule, the note carries the verifier's `Fix:` instead. The label names the reviewer and the judged severity, such as `[docs: minor]`, and adds `beyond the task` when the verifier tied the finding to nothing in the task's scope.
+- **Recurring:** on a `fix` verdict, `recurringFindings` fills `review.recurring`. See [Early escalation](#early-escalation).
+- **`verify.jsonl`:** one line per finding the review raised, kept or not, from `verifyLine`, with these fields: `round`, `reviewer`, `title`, `file`, `severity`, `judgedSeverity`, `tier`, `model`, `verdict`, `anchor`, `maxSeverity`, `shadow` and `kept`. `verdict` holds the verifier's verdict. It reads `unchecked` when the verifier gave no usable answer and `none` when it never ran.
 
-## Cost
+### escalate
 
-Each review round calls up to six specialists, so the review is most of a run's model cost. Three things keep it down:
+Gate. `src/nodes/escalate.ts`.
 
-- **Generated files stay out.** Review and walkthroughs skip lockfiles, build output, source maps and snapshots. `DEFAULT_REVIEW_IGNORE` in `packages/core/src/config.ts` lists them, and `review.ignore` adds your own patterns. The review's first progress line names the files it skipped.
-- **The docs reviewer reads less.** It sees doc files in full, but only the code hunks that add a comment.
-- **A cost limit stops the loop.** When a run's model spend reaches its limit, the flow stops and asks you. `delivery.maxCostUsd` sets the limit for each plan risk: $10 for low, $15 for medium and $25 for high by default. A `retry` or `fix` starts the count again.
+- **Reads:** `diff`, `agentNote`, `review`, `checks`, `blocked`, `ledger`, `fixNotes`, `attempts`, `attemptLimit`, `budgetFrom`, `plan` and `log`. Config: `delivery.retryAttempts`, `delivery.maxAttempts`, `delivery.maxCostUsd`.
+- **Writes:** on `retry`, `escalation: "retry"`, a raised `attemptLimit`, `budgetFrom` set to the spend so far and `fixNotes` with your note added; on `accept`, `escalation: "accept"`; on `abort`, `outcome: "escalated"`. Log entry `delivery.escalate`.
 
-The Claude Code agent runs on your Claude plan. Its transcript reports a list price, which the implement line shows, but the run's model cost leaves it out.
+The gate opens from `implement`, `runChecks` or `runReview`. Its first line says why, taking the first reason that holds:
 
-## When the flow gets stuck
+1. The agent changed nothing, followed by up to 15 lines of its last message.
+2. The cost limit: the spend, the limit and the risk that set it.
+3. The agent was blocked, with each blocked item, up to six denied commands and a hint to add the command to `delivery.agentTools`.
+4. Stuck findings, each as a note, with a hint to settle it yourself.
+5. Recurring findings, one line each.
+6. Unchanged since the last review.
+7. Out of attempts.
+8. The reviewer wants a person, with the review's reason.
 
-The escalate gate opens when the agent changes nothing, the flow runs out of attempts, it hits the cost limit, or a reviewer wants a person to look. A `fix` verdict also comes here, with attempts left, when another round can't change the answer:
+Then it shows:
 
-- **Blocked:** the agent reported work it couldn't do because a command was denied.
-- **Unchanged:** the agent changed nothing since the last review.
-- **Declined:** a blocking finding matches one the agent already declined. The agent gave its reason and the reviewer raised it again, so only you can settle it. Titles match when at least half their words are shared, since reviewers reword them between rounds.
-- **Recurring:** a blocking finding came back with nothing it rests on changed: the review sent it last round and the files it cites haven't changed since, or it sent it in each of the two rounds before. This doesn't depend on the agent saying it declined.
+- one line per review round so far, such as `round 2: fix: 5 major/blocker finding(s)`
+- the failed check and the last six lines of its output, when the last checks failed
+- the count of blocking and minor findings still open, and up to eight of them as notes
+- every declined or conflicting item from any round, latest per title, for you to decide
+- the link to the last round's review report
 
-It shows:
+Options:
 
-- why it stopped, including the spend when it hit the cost limit, or the agent's last message when it changed nothing
-- one line per review round so far, such as `round 2: fix: 2 major/blocker finding(s)`
-- the last check failure, if checks failed
-- every open finding, blocking ones first, each with its file, line and the reviewer's reason
-
-The full review report for the last round is linked from the gate. Options:
-
-- **`retry`** grants `delivery.retryAttempts` more attempts and starts the cost count again. Notes you add go to the agent. After a stuck round, a retry without a note that settles the finding runs one round and comes back.
-- **`accept`** takes the work as it is and moves on to the walkthrough and the merge gate. The gate leaves it out when the agent changed nothing.
+- **`retry`** grants `delivery.retryAttempts` more attempts and starts the cost count again. The last notes go back to the agent, and so does your note. While items are open, `decisionNote` wraps your note with them and the reviewer's reason for each, so the agent knows what your note decides. After a stuck round, a retry without a note that settles the finding runs one round and comes back.
+- **`accept`** takes the work as it is and moves on to the walkthrough and the merge gate. The gate leaves it out when the diff is empty.
 - **`abort`** ends the run, after you confirm.
 
-## Fixing comments before you merge
+### explainWork
 
-When the review passes with minor comments, or you accept work with open findings, the merge gate numbers them. `fix` sends them back for `delivery.retryAttempts` more attempts, then the work goes through checks, review and the walkthrough again before you see the merge gate. When the fix changed nothing but code comments, the flow keeps the walkthrough it already wrote.
+Generative. `src/nodes/explain-work.ts`, which calls `writeWalkthrough` in `src/walkthrough.ts`.
 
-Your notes pick what goes back:
+- **Reads:** `task`, `diff`, `plan`, `review`, `checks`, `walkthrough`, `workdir`, `tree` and `runId`. Config: `models.planner`, `review.ignore`.
+- **Writes:** `walkthrough` with the file path, the "In short" section as `gist`, the "How it works" section as `howItWorks` and the tree it explains. Run file `walkthrough.md`. Log entry `delivery.walkthrough`.
 
-- No notes: every open comment.
-- Numbers, such as `1,3`: those comments. Add text after a colon, such as `1,3: also rename the helper`, to send it too.
-- Text alone: only your text.
-
-## Agents
-
-`delivery.agent` in `.flows.yaml` picks who writes the code.
-
-- **`diff-file`**, the default, replays the diff from `--diff-file` (or `git diff --base...--head`) on every attempt. It applies the diff in a git worktree on branch `flows/<task>`, reset to the branch's last commit first, so checks and `merge` act on the change. A diff that doesn't apply to the base sends the run to the escalate gate with git's reason. The sample flow and the tests use it, and `--offline` always does, without a worktree.
-
-  > **Warning:** each `diff-file` attempt discards uncommitted changes in the task's worktree. Don't switch a task from `claude-code` to `diff-file` while the agent's work there is uncommitted.
-
-- **`claude-code`** runs Claude Code headless in a git worktree on branch `flows/<task>`. The code is in `src/agents/claude-code.ts`, and [docs/wiring.md](../../docs/wiring.md#3-coding-agent) explains how to turn it on.
-
-With `claude-code`, each attempt's prompt holds the task with its description and out-of-scope list, the plan, the ADRs by clause, the conventions and the notes from the last failed checks or review. It tells the agent never to edit an existing ADR's decision: to change one, it writes a new ADR from `templates/adr.md` that amends the clause, and you approve it at the merge gate. The prompt also lists the project's `standards` files and tells the agent to read them first, lists the journal's follow-ups for the tasks this one depends on, and tells the agent not to cite plan task ids in code or comments, since the docs review flags each one. In a follow-up round, it tells the agent to fix only those notes and leave the rest alone. `agentPrompt` in `src/nodes/implement.ts` builds the prompt.
-
-Files git doesn't track, such as `.env`, don't reach a new worktree. List them under `delivery.copyToWorktree`, and delivery copies them in so the checks can use them. The agent may use `Read`, `Edit`, `Write`, `Glob` and `Grep`, and may run exactly your check commands in Bash. A `claude-code/<model>` value in `models.implementer` picks its model. Otherwise it uses `claudeCode.model`, which defaults to `opus`. If the agent exits with an error, the flow logs it and carries on, and checks and review decide what happens next.
-
-## Walkthroughs
-
-Before the merge gate, `explainWork` explains the work for someone who hasn't read the code. It uses the `planner` model and the prompt in `prompts/delivery/walkthrough.md`. Each walkthrough has five sections:
+The node fills `prompts/delivery/walkthrough.md` with the task, the criteria, the plan, the review verdict, the checks that ran, the changed files and the diff. It leaves out the files `review.ignore` and `DEFAULT_REVIEW_IGNORE` match, such as lockfiles, and cuts the diff at 60,000 characters. Each walkthrough has five sections:
 
 1. **In short:** what you can do now that you couldn't before.
 2. **How it works:** the steps in order, with every term explained. When parts talk to each other, it adds a [Mermaid](https://mermaid.js.org) diagram.
@@ -180,44 +294,196 @@ Before the merge gate, `explainWork` explains the work for someone who hasn't re
 4. **How to try it:** steps you can follow to see it working.
 5. **Worth knowing:** shortcuts, limits, unfixed review findings and follow-up work.
 
-The merge gate shows the "In short" and "How it works" sections, with each diagram replaced by a pointer to the full text in `walkthrough.md`.
-
-After a later round, `explainWork` compares the worktree with the one the last walkthrough explained. When nothing but code comments changed, it keeps that walkthrough and logs `kept the last walkthrough`, since comments don't change what the code does.
+`onlyCommentsSince` compares the current tree with the one the last walkthrough explained. When nothing but code comments changed, the node keeps that walkthrough and logs `kept the last walkthrough`, since comments don't change what the code does.
 
 Walkthroughs help you follow the work. They are not project documentation, so they stay under `runs/` and never go into the project repo.
 
-On `merge`, once the base holds the work, the flow adds the walkthrough's summary and a link to `runs/<project>/journal.md`. Read that one file to follow the whole project, task by task. Offline runs skip the journal.
+### approveMerge
 
-Each entry lists the follow-ups the merge leaves open: the minor findings from the last review, and every finding the agent declined or the flow left for you that no later round raised again, with the agent's reason. The agent for a task that depends on this one sees them in its prompt, and fixes one when its change touches that code and the fix is small. `flows plan --amend --include-follow-ups` turns them into feedback items.
+Gate. `src/nodes/approve-merge.ts`.
 
-To write a walkthrough outside a delivery run, for example for work you merged earlier, use `flows explain`:
+- **Reads:** `walkthrough`, `review`, `checks`, `ledger`, `workdir`, `task`, `base`, `runId` and `log`. Config: `delivery.checks`, `delivery.afterMerge`, `delivery.retryAttempts`.
+- **Writes:** on `merge`, `outcome: "merged"`; on `reject`, `outcome: "rejected"`; on `fix`, a raised `attemptLimit`, `budgetFrom` and `fixNotes`. On a merge, `tasks.yaml` and `runs/<project>/journal.md`. Log entry `delivery.approveMerge` with what happened.
 
-```bash
-pnpm flows explain --repo /path/to/project --task T-003
+The gate shows:
+
+- the walkthrough's "In short" and "How it works" sections, with each diagram replaced by a pointer to `walkthrough.md`
+- the task's title, the round count and the model spend
+- each check's result
+- the review's verdict and reason
+- the branch and the worktree
+- the open review comments, numbered
+- every declined or conflicting item from any round
+
+Options: `merge`, `reject` and, when there are open comments, `fix`.
+
+#### Fix
+
+`fix` sends comments back for `delivery.retryAttempts` more attempts and starts the cost count again. The work then goes through checks, review and the walkthrough before you see the merge gate again. `pickComments` reads your notes:
+
+- No notes: every open comment.
+- Numbers, such as `1,3`: those comments. Add text after a colon, such as `1,3: also rename the helper`, to send it too.
+- Text alone: only your text.
+
+`decisionNote` wraps your own text with the open items, as at the escalate gate. The picked comments go as they are.
+
+#### Merge
+
+Online, `merge` takes these steps. Offline runs set the outcome and skip them.
+
+1. When the artifacts folder is inside the repo, it sets the task's `status` to `done` in the worktree's copy of `plan/tasks.yaml`, so the merge commit carries it.
+2. `mergeWorktree` stages the worktree, leaving out what the checks wrote, and commits on `flows/<task>` with the message `<task>: <title>`.
+3. When the base is checked out in your repo with uncommitted changes to tracked files, it stops.
+4. When the base moved on during the run, it merges the base into the branch. On a conflict, it aborts that merge and stops, naming the files. Otherwise it runs `delivery.checks` on the merged worktree, and stops at the first failure.
+5. It fast-forwards the base to the branch: `git merge --ff-only` when the base is checked out, otherwise `git fetch . flows/<task>:<base>`. The base only ever moves to code the checks passed.
+6. `removeWorktree` removes the worktree and deletes the branch. See [Worktrees](#worktrees).
+7. When the artifacts folder is outside the repo, it sets the task's `status` to `done` in that folder's `plan/tasks.yaml`.
+8. `runAfterMerge` runs `delivery.afterMerge` in the repo, in order, such as `pnpm install`, so your checkout matches the merged code. It stops at the first failure and reports the command and its last output line. The merge stands.
+9. It appends an entry to the journal.
+
+When a step stops the merge, the commits stay on the branch and the worktree stays. The log names the reason and the command to finish: `git -C /path/to/repo merge flows/<task>`, once you fix it in the worktree. The outcome is still `merged`, but the journal, the status in an outside artifacts folder and `delivery.afterMerge` wait for a merge that landed. Pushing stays with you.
+
+`reject` ends the run and keeps the worktree and branch.
+
+## Worktrees
+
+Each task gets one git worktree, under the engine's git-ignored `runs/<project>/worktrees/<task>`, on branch `flows/<task>`. Your checkout never changes while the agent works. `ensureWorktree` in `src/agents/claude-code.ts` makes it:
+
+- **Root only:** `--repo` must be the root of a git repository; a folder inside one fails, so the flow never branches the wrong repository.
+- **Create or reuse:** when the folder doesn't exist, it runs `git worktree add -B flows/<task>` from the base. That resets an old branch with the same name to the base. When the folder exists, the run reuses it, with its work.
+- **`delivery.copyToWorktree`:** files git doesn't track, such as `.env`, don't reach a new worktree. List them here, and the flow copies each from the repo when the worktree lacks it, so the checks can use them. It keeps an existing copy, since the agent may have changed it.
+- **Generated files:** what the checks write stays out of the change. See [runChecks](#runchecks).
+- **Removal:** after a merge, `removeWorktree` checks that the branch is in the base, removes the worktree and deletes the branch with `git branch -D`, so a later run starts fresh. It keeps both when the branch isn't in the base, or when the worktree holds modified or untracked work. When the only files left are ones the checks wrote, it removes the worktree with `--force`. Ignored files, such as `node_modules`, go with the worktree.
+
+## Agents
+
+`delivery.agent` in `.flows.yaml` picks who writes the code.
+
+- **`diff-file`**, the default, replays the diff from `--diff-file`, or `git diff --base...--head`, on every attempt. `replayDiff` in `src/agents/diff-file.ts` resets the task's worktree to the branch's last commit and applies the diff with `git apply --index`, so checks and `merge` act on the change. A diff that doesn't apply sends the run to the escalate gate with git's reason. When no worktree is possible, for example because `--repo` isn't a git root, the checks run in the repo as it is, and the implement line says so. `--offline` always uses this agent, without a worktree.
+
+  > **Warning:** each `diff-file` attempt runs `git reset --hard` and `git clean -fd` in the task's worktree, sparing only `delivery.copyToWorktree` files. Don't switch a task from `claude-code` to `diff-file` while the agent's work there is uncommitted.
+
+- **`claude-code`** runs `claude -p` headless in the worktree with `--output-format stream-json`, `--permission-mode acceptEdits` and a 30-minute limit. [docs/wiring.md](../../docs/wiring.md#3-coding-agent) explains how to turn it on.
+  - **Tools:** `--allowedTools` gets `delivery.agentTools`, or by default `Read`, `Edit`, `Write`, `Glob` and `Grep` plus one `Bash(<check>)` rule per check. The planner sees the same list.
+  - **Model:** a `claude-code/<model>` value in `models.implementer` picks `--model`, without any `@effort` suffix. Otherwise it uses `claudeCode.model`, which defaults to `opus`. `default` leaves the choice to Claude Code.
+  - **Progress:** the CLI prints one line per tool the agent uses, such as `Edit src/app/page.tsx` or `Bash pnpm test`, with paths relative to the worktree.
+
+## Rounds and what you see
+
+A round is one pass through `implement`, `runChecks` and `runReview`. While a round runs, the CLI prints each step as it finishes:
+
+- **implement:** the round and attempt, such as `round 2, attempt 2/3`, then one line per note the agent is addressing and one line per tool it uses.
+- **checks:** one line per command.
+- **review:** each specialist's result and cost, then the findings it kept.
+
+`delivery.maxAttempts`, 3 by default, limits the attempts before the flow asks you. A `retry` or `fix` sets the limit to the attempts used plus `delivery.retryAttempts`, 1 by default. The count keeps going, so after a `fix` at attempt 3 with `retryAttempts: 2`, the next line reads `attempt 4/5`. Before each gate, the CLI prints the spend so far.
+
+## Cost
+
+`delivery.maxCostUsd` sets the cost limit: one number, or one per plan risk. The default is $10 for low, $15 for medium and $25 for high risk; a risk the setting leaves out takes its default, and 0 turns the limit off. `costLimit` in `packages/core/src/config.ts` picks it from the plan's risk. The spend is the sum of `costUsd` over the log since `budgetFrom`, that is, since the start of the run or your last `retry` or `fix`.
+
+The Claude Code agent's spend counts too. Its result event reports `total_cost_usd`, a list price, which the implement line shows and the log records. On a Claude plan, that isn't what you pay, but it counts toward the limit and the merge gate's total like any other call.
+
+Each review round calls up to six specialists, so the review is most of a run's model cost. Three things keep it down:
+
+- **Generated files stay out.** Review and walkthroughs skip lockfiles, build output, source maps and snapshots. `DEFAULT_REVIEW_IGNORE` in `packages/core/src/config.ts` lists them, and `review.ignore` adds your own patterns.
+- **Later rounds review the delta.** See [runReview](#runreview).
+- **The checks run first.** Code that fails its own checks never reaches a reviewer.
+
+## The journal
+
+On a merge that landed, `appendJournal` in `src/walkthrough.ts` adds an entry to `runs/<project>/journal.md` in the engine. Read that one file to follow the whole project, task by task. It starts with a header the first time; each entry looks like this:
+
+```markdown
+## T-003: Add order search (2026-12-02)
+
+<the walkthrough's "In short" section>
+
+Follow-ups the review left open:
+
+- [docs: minor] Name the page size in the README (`src/routes/search.ts:12`)
+- [declined: major] Move the client under src/lib (`src/db/client.ts`). Reason: ADR-0007 puts it in src/db
+
+[Walkthrough](<run id>/walkthrough.md)
 ```
 
-It explains the changes in the task's worktree when one exists. A merged task has none, so give it the task's commit range, such as `--base <commit>^ --head <commit>`. Otherwise it explains the diff you give it with `--diff-file`, or the commits on `--head` that aren't on `--base`, which default to `HEAD` and `main`. It also reuses the plan and review from the task's latest delivery run that used real models, skipping `--offline` runs.
+The follow-ups list holds what the merge leaves unfixed:
+
+- the findings the last review kept, labelled as in finding notes
+- `openDecisions`: every ledger entry the agent declined, labelled `[declined: <severity>]`, or the flow left for you, labelled `[left for you: <severity>]`, that no later ledger entry matches by title, with the reason
+
+The entry leaves out the list when there are none.
+
+When a later task lists this one in `dependsOn`, `loadJournal` in core reads the follow-ups back, and the agent's prompt shows them under [inherited follow-ups](#the-agents-prompt). `flows plan --amend --include-follow-ups` turns them into feedback items, and `flows tasks --sync` marks every journalled task `done`.
+
+## Run files
+
+Each run writes to `runs/<project>/<run id>/` in the engine, never into your project.
+
+| File | Written by | What it holds |
+|---|---|---|
+| `run.json` | The CLI's `saveRun` | The command, its arguments and the status: `running` at the start, `paused` with the gate and gate stack, `done` at the end. `flows runs` and `flows resume` read it. |
+| `state.json` | The CLI, at the end | The final state, including the log. A paused run has none yet. |
+| `review-<n>.md` | `runReview` | Each round's review report. |
+| `review.md` | The CLI, at the end | The last review report. |
+| `verify.jsonl` | `runReview` | One line per finding per round, with its verification. |
+| `agent-<n>.json` | `implement` | Claude Code's final result event for round `<n>`. |
+| `agent-<n>.jsonl` | `implement` | Every event Claude Code streamed in round `<n>`. |
+| `agent-<n>.log` | `implement` | The error, when the agent run failed. |
+| `walkthrough.md` | `explainWork` | The plain-language walkthrough, rewritten each time the node writes one. |
+| `usage.jsonl` | Core's `RecordingModelClient` | One line per model call: its node tag, the model asked for and the one that answered, tokens, cost and time. |
+
+`usage.jsonl` records every call that goes through the model client, once the CLI names the run with `setUsageLog`. Offline runs, the Jev judge and the Claude Code agent don't go through it; the agent's tokens are in `agent-<n>.json`. [`flows report`](../../README.md#commands) reads these files to total cost and tokens across runs.
+
+## Pausing and resuming
+
+Gated runs save a checkpoint after every step in `runs/checkpoints.db`, a SQLite file, with the run id as the thread. Choose `pause` at any gate to stop; the CLI prints the command to resume.
+
+```bash
+pnpm flows runs --repo /path/to/repo
+pnpm flows resume <run id>
+```
+
+`flows runs` lists the runs whose `run.json` status isn't `done`, newest first. `flows resume` reloads the arguments from `run.json` and reopens the gate where you paused. A run that stopped between gates, for example after a crash, carries on from its last checkpoint. [Persistent runs and gates away from the terminal](../../docs/wiring.md#4-persistent-runs-and-gates-away-from-the-terminal) covers other front ends.
+
+## Settings
+
+Every delivery setting lives under `delivery` in `.flows.yaml`. [docs/configuration.md](../../docs/configuration.md#delivery) has the full reference.
+
+| Setting | Default | Used by |
+|---|---|---|
+| `delivery.agent` | `diff-file` | `implement`, `makePlan` |
+| `delivery.autoApproveRisk` | `low` | `afterRisk` |
+| `delivery.checks` | none | `runChecks`, the merge, the default `agentTools` |
+| `delivery.agentTools` | Read and edit tools plus one `Bash` rule per check | `implement`, `makePlan` |
+| `delivery.copyToWorktree` | none | `ensureWorktree`, `replayDiff` |
+| `delivery.maxAttempts` | `3` | `afterChecks`, `afterReview`, `escalate` |
+| `delivery.retryAttempts` | `1` | `escalate`, `approveMerge` |
+| `delivery.maxCostUsd` | `{low: 10, medium: 15, high: 25}` | `afterChecks`, `afterReview`, `escalate` |
+| `delivery.afterMerge` | none | `approveMerge` |
 
 ## Writing rules
 
 `prompts/_writing.md` holds the writing rules: Orwell's six rules and the main points of Google's developer documentation style guide. Three places use them:
 
 - **`explainWork` and `flows explain`:** every walkthrough follows them.
-- **The Claude Code agent:** its prompt tells it to follow them in any docs or comments it writes, and to leave out comments that restate the code.
+- **The Claude Code agent:** its prompt tells it to follow them in any docs or comments it writes.
 - **The `docs` reviewer:** it checks docs and comments in each diff against them. See [the review flow](../review/README.md#specialists).
 
-## Run output
+## Walkthroughs outside a run
 
-Each run writes to `runs/<project>/<run id>/` in the engine:
+To write a walkthrough for work you merged earlier, use `flows explain`:
 
-- `state.json` holds the final state, including the log.
-- `review-<round>.md` holds each round's review report.
-- `agent-<round>.json` holds Claude Code's final result for each round, and `agent-<round>.jsonl` every event it streamed. A failed agent run writes `agent-<round>.log` instead.
-- `review.md` holds the last review report.
-- `walkthrough.md` holds the plain-language walkthrough.
+```bash
+pnpm flows explain --repo /path/to/repo --task T-003
+```
 
-`runs/<project>/journal.md` lists every merged task.
+It explains the changes in the task's worktree when one exists. A merged task has none, so give it the task's commit range, such as `--base <commit>^ --head <commit>`. Otherwise it explains the diff you give it with `--diff-file`, or the commits on `--head` that aren't on `--base`, which default to `HEAD` and `main`. It reuses the plan, review and checks from the task's latest delivery run that used real models, skipping `--offline` runs.
 
 ## Tests
 
-`test/routing.test.ts` covers every conditional edge, the cost limit and how `fix` picks comments. `test/worktree.test.ts` runs the worktree helpers against a throwaway git repo and covers how agent steps print. `test/walkthrough.test.ts` covers how the gate picks the walkthrough's summary. Run them with `pnpm test` from the engine root.
+Run them with `pnpm test` from the engine root.
+
+- **`test/routing.test.ts`:** every conditional edge, early escalation, the cost limit, the agent's prompt, parsing declines and the answer block, `fix` comment picks, `delivery.afterMerge`, journal follow-ups and marking a task done.
+- **`test/worktree.test.ts`:** the worktree helpers against a throwaway git repo: creating, merging and removing worktrees, `unmetDependencies`, `replayDiff`, generated files and how agent steps print.
+- **`test/walkthrough.test.ts`:** journal entries, how the gate picks the walkthrough's sections and the checks list in the walkthrough prompt.

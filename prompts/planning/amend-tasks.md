@@ -14,6 +14,7 @@ Rules:
 - **Rules over many files:** a criterion that says no file, rule, import or component of some kind may do something, or that every one must, names the lint rule, script or test that enforces it. Never leave the coding agent to invent its own checker inside a feature task; the review then spends rounds on that checker's edge cases.
 - **Identifiers that can go stale:** when a task passes an id, list position, path or cached value across a process or network boundary, or keeps it for later, a criterion says what happens when what it points at has changed or gone, and a test covers that case.
 - **Out of scope:** required on every new or updated task. List what a reviewer might expect but this task doesn't do, naming the sibling task that does it ("Fetching first: T-new-2").
+- **Size:** S or M, never L. A task you would rate L splits into smaller tasks with dependencies between them. A new test harness, such as an e2e suite, a fixture recorder or a lint script, goes in its own task ahead of the features that use it. In repo-dashboard an L task cost about 2.6 times an S one and looped more, and T-033, a worktree UI built together with a new layout-shift e2e suite, cost $13 in its first round alone.
 - **Risk:** high for anything that runs external programs, writes to the user's files or reads input the user didn't write.
 - **Rejected decisions:** for each ADR the owner rejected, add a task that changes the code that follows it.
 - **Feedback map:** for every feedback item by number, the requirements and tasks that answer it, or an empty list with a note saying why nothing changes.
@@ -47,4 +48,4 @@ CHECKS:
 
 {{problems}}
 
-Reply with a single JSON object: {"added": [{"id": "T-new-1", "title": "...", "description": "...", "requirementIds": ["R-new-1"], "adrRefs": ["ADR-0001"], "dependsOn": ["T-010"], "acceptanceCriteria": ["..."], "outOfScope": ["..."], "risk": "low|medium|high", "estimate": "S|M|L"}], "updated": [{"id": "T-029", "...": "the whole task as it should now read"}], "dropped": [{"id": "T-031", "reason": "..."}], "feedbackMap": [{"item": 1, "answeredBy": ["R-new-1", "T-new-1"], "note": "only when answeredBy is empty"}]}
+Reply with a single JSON object: {"added": [{"id": "T-new-1", "title": "...", "description": "...", "requirementIds": ["R-new-1"], "adrRefs": ["ADR-0001"], "dependsOn": ["T-010"], "acceptanceCriteria": ["..."], "outOfScope": ["..."], "risk": "low|medium|high", "estimate": "S|M"}], "updated": [{"id": "T-029", "...": "the whole task as it should now read"}], "dropped": [{"id": "T-031", "reason": "..."}], "feedbackMap": [{"item": 1, "answeredBy": ["R-new-1", "T-new-1"], "note": "only when answeredBy is empty"}]}

@@ -375,6 +375,7 @@ export function checkAmend(x: AmendInput, built: AmendFiles, itemCount: number):
     const where = `${t.id} (${t.title})`;
     if (!t.acceptanceCriteria?.length) problems.push({ node: "tasks", text: `${where} has no acceptance criteria` });
     if (!t.outOfScope?.length) problems.push({ node: "tasks", text: `${where} has no out-of-scope list` });
+    if (t.estimate === "L") problems.push({ node: "tasks", text: `${where} is size L; split it into S or M tasks that depend on each other, with any new test harness in its own task first` });
     for (const c of adrBodyEdits(t.acceptanceCriteria ?? [], x.plan.adrs.map((a) => a.ref.id))) {
       problems.push({ node: "tasks", text: `${where}: "${c}" changes an existing ADR's text, which delivery never edits. Put the change in a new ADR that amends the clause, and limit the old ADR to an "Amended by" line in its Relations` });
     }

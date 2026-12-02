@@ -73,3 +73,10 @@ test("a rule over many files must name what enforces it", () => {
   const warnings = taskWarnings([task({ id: "T-9", description: "Adds focus rings.", acceptanceCriteria: ["No rule sets `outline: none`."] })], []);
   assert.deepEqual(warnings, ['T-9: "No rule sets `outline: none`." names no check; say which lint rule, script or test enforces it']);
 });
+
+test("a size L task is flagged for splitting", () => {
+  // In repo-dashboard an L task cost about 2.6 times an S one and looped more.
+  const t = (id: string, estimate: "S" | "M" | "L") => ({ id, title: "t", description: "d", requirementIds: ["R-1"], adrRefs: [], dependsOn: [], acceptanceCriteria: ["works"], outOfScope: [], risk: "low" as const, estimate });
+  const warnings = taskWarnings([t("T-1", "L"), t("T-2", "M")], []);
+  assert.deepEqual(warnings, ["T-1: size L; split it into S or M tasks, with any new test harness in its own task first"]);
+});
