@@ -2,6 +2,13 @@
 
 What changed in the engine, newest first. Each entry ends with its commit.
 
+## 2026-12-03
+
+- `flows tasks` lists pairs of tasks in flight or ready that change the same files, and `flows deliver` warns when the task shares a file with one in flight. A task's files are the paths its text names, plus, in flight, what its worktree changed.
+- A `fix` at the merge gate merges in a base that moved on before the round, so one round settles comments and conflicts together.
+- The review after a merge gate `fix` that merged the base in reads only the agent's resolution and edits. A round after one that sent nothing back is scoped to what changed since, like any later round.
+- The agent rereads each comment it added or changed and checks every claim against the code before it replies.
+
 ## 2026-12-02
 
 - A merge at the merge gate that doesn't land, such as one that conflicts with a base that moved on, no longer ends the run as `merged`. The gate opens again with the reason: merge again after fixing it in the worktree, or choose `fix` to have the agent resolve the conflict markers.

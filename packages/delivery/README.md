@@ -34,6 +34,8 @@ The CLI in `packages/cli/src/index.ts` checks three things before it starts a de
 
 The CLI stops with one line per blocking dependency. `flows resume` and `--offline` runs skip the status and dependency checks.
 
+It also warns, without stopping, when the task shares a file with a task in flight, that is, a task still `todo` whose worktree exists. `src/overlap.ts` takes a task's files from the paths its description and acceptance criteria name, and for a task in flight adds every file its worktree changed against the base. Two tasks that share a file conflict at the second merge, and each conflict costs a fix round and a stop at the merge gate. `flows tasks` lists the same overlaps among the tasks in flight and the ready ones, so you can deliver each pair one after the other.
+
 ## Graph
 
 ```
@@ -244,7 +246,7 @@ Subgraph. `src/nodes/review.ts`. The graph names this node `runReview`, since `r
 
 The node calls the [review flow](../review/README.md) with an explicit input: the diff, the task, a label such as `T-003 round 2`, the ledger as `prior`, the delta and the worktree for the verifier to read. The review never sees the plan or the checks' output. It maps back only the verdict, the findings and the report.
 
-- **Delta:** from round 2 on, when the ledger has entries, `treeDiff` diffs the tree the last review saw against the current one. Later rounds review this part, and an empty delta marks the review `unchanged`.
+- **Delta:** from round 2 on, `treeDiff` diffs `reviewedTree` against the current tree. That is the tree the last review saw, or the tree right after a merge gate `fix` merged the base in, so a round that resolves a conflict is measured from the merge and not from what the base brought in. Later rounds review this part, and an empty delta marks the review `unchanged`.
 - **Ledger:** a list, kept across rounds, of every finding sent to the agent, declined by it or left for you. Each kept finding goes in as `sent`. Each finding the review dropped as a conflict, because any fix would break a rule or undo an earlier request, goes in as `escalated` with a note naming what it conflicts with. `implement` adds `declined` entries.
 - **Finding notes:** `findingNote` turns each kept finding into a note: a label, the title, the file and line, the first sentence of the reviewer's reason and the whole suggestion. When the verifier found that the reviewer's own fix would break a rule, the note carries the verifier's `Fix:` instead. The label names the reviewer and the judged severity, such as `[docs: minor]`, and adds `beyond the task` when the verifier tied the finding to nothing in the task's scope.
 - **Recurring:** on a `fix` verdict, `recurringFindings` fills `review.recurring`. See [Early escalation](#early-escalation).
@@ -306,7 +308,7 @@ Walkthroughs help you follow the work. They are not project documentation, so th
 Gate. `src/nodes/approve-merge.ts`.
 
 - **Reads:** `walkthrough`, `review`, `checks`, `ledger`, `workdir`, `task`, `base`, `runId`, `mergeProblem` and `log`. Config: `delivery.checks`, `delivery.afterMerge`, `delivery.retryAttempts`.
-- **Writes:** on a `merge` that lands, `outcome: "merged"`; on one that doesn't, `mergeProblem` and no outcome; on `reject`, `outcome: "rejected"`; on `fix`, a raised `attemptLimit`, `budgetFrom` and `fixNotes`, and `mergeProblem` cleared. On a merge that lands, `tasks.yaml` and `runs/<project>/journal.md`. Log entry `delivery.approveMerge` with what happened.
+- **Writes:** on a `merge` that lands, `outcome: "merged"`; on one that doesn't, `mergeProblem` and no outcome; on `reject`, `outcome: "rejected"`; on `fix`, a raised `attemptLimit`, `budgetFrom` and `fixNotes`, `mergeProblem` cleared and, when it merged the base in, `reviewedTree`. On a merge that lands, `tasks.yaml` and `runs/<project>/journal.md`. Log entry `delivery.approveMerge` with what happened.
 
 The gate shows:
 
@@ -331,7 +333,9 @@ Options: `merge`, `reject` and, when there are open comments or the last merge d
 
 `decisionNote` wraps your own text with the open items, as at the escalate gate. The picked comments go as they are.
 
-After a merge that didn't land, `fix` first calls `startBaseMerge`: it commits the worktree and merges the base into the branch without committing. Conflicted files keep git's markers. `mergeFixNote` tells the agent which files to resolve, to keep the changes the base brought in and not to run git; when the base merged in cleanly, it says to make the checks pass on the result. That note goes first, then any comments your notes pick. The next `merge` commits the result as the merge.
+After a merge that didn't land, or when the base has moved on since the task started, `fix` first calls `startBaseMerge` through `mergeBaseForFix`: it commits the worktree and merges the base into the branch without committing. Conflicted files keep git's markers. `mergeFixNote` tells the agent which files to resolve, to keep the changes the base brought in and not to run git; when the base merged in cleanly, it says to make the checks pass on the result. That note goes first, then any comments your notes pick. The next `merge` commits the result as the merge.
+
+Merging a moved base before a comment fix means one round settles the comments and any conflict together, where it used to take a second round after the next merge failed. `fix` also sets `reviewedTree` to the worktree right after the merge, so the next review reads the agent's resolution and edits, not the base's changes.
 
 #### Merge
 
@@ -491,5 +495,6 @@ It explains the changes in the task's worktree when one exists. A merged task ha
 Run them with `pnpm test` from the engine root.
 
 - **`test/routing.test.ts`:** every conditional edge, early escalation, the cost limit, the agent's prompt, parsing declines and the answer block, `fix` comment picks, `delivery.afterMerge`, journal follow-ups and marking a task done.
-- **`test/worktree.test.ts`:** the worktree helpers against a throwaway git repo: creating, merging and removing worktrees, resolving a merge conflict through `startBaseMerge`, `unmetDependencies`, `replayDiff`, generated files and how agent steps print.
+- **`test/worktree.test.ts`:** the worktree helpers against a throwaway git repo: creating, merging and removing worktrees, resolving a merge conflict through `startBaseMerge`, merging a moved base before a fix round and the delta after it, `unmetDependencies`, `replayDiff`, generated files and how agent steps print.
+- **`test/overlap.test.ts`:** the files a task names, the files a worktree changed, which tasks are in flight and which pairs share a file.
 - **`test/walkthrough.test.ts`:** journal entries, how the gate picks the walkthrough's sections and the checks list in the walkthrough prompt.

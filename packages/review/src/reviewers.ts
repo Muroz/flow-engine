@@ -219,11 +219,15 @@ const IMPORT_LINE = /^[+-]\s*(import\b|export\s+(\*|\{[^}]*\})\s+from\b|(const|l
  * security and tests. Architecture joins when the round adds a file or
  * changes an import, the changes that can cross a boundary; docs joins
  * when it adds a comment.
+ *
+ * A round after one that sent nothing back, such as a fix round for a merge
+ * conflict, is scoped too: the earlier round reviewed the whole change, so
+ * only what changed since needs reading.
  */
 export function roundScope(ctx: ReviewContext): { kinds: ChangeKind[]; reviewers: Set<string> } | undefined {
-  if (!ctx.prior.length || ctx.delta === undefined) return undefined;
+  if (ctx.delta === undefined) return undefined;
   const kinds = changeKinds(ctx.delta);
-  const last = Math.max(...ctx.prior.map((p) => p.round));
+  const last = Math.max(0, ...ctx.prior.map((p) => p.round));
   const reviewers = new Set([
     "spec",
     ...[...kinds].flatMap((k) => REVIEWERS_FOR[k]),

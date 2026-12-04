@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { ENGINE_ROOT } from "@flows/core";
-import { agentModel, describeEvent, ensureWorktree, generatedPaths, mergeWorktree, recordGenerated, removeWorktree, snapshotTree, startBaseMerge, treeDiff, unmetDependencies, untrackedPaths, worktreeDiff } from "../src/agents/claude-code";
+import { agentModel, baseMoved, describeEvent, ensureWorktree, generatedPaths, mergeWorktree, recordGenerated, removeWorktree, snapshotTree, snapshotWork, startBaseMerge, treeDiff, unmetDependencies, untrackedPaths, worktreeDiff } from "../src/agents/claude-code";
 import { replayDiff } from "../src/agents/diff-file";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" });
@@ -394,4 +394,47 @@ test("startBaseMerge lists nothing when the base merges in cleanly", (t) => {
   const { dir } = movedBase(t, "clean", "c.txt", "elsewhere\n");
   assert.deepEqual(startBaseMerge(dir, "main", "T-001: Add b"), []);
   assert.equal(readFileSync(join(dir, "c.txt"), "utf8"), "elsewhere\n");
+});
+
+test("a fix round merges in a base that moved on, and the next review sees only the agent's resolution", async (t) => {
+  // repo-dashboard T-066 and T-079: a comment fix ran on a branch behind main,
+  // then the merge conflicted and took another round, whose review re-read
+  // everything main brought in.
+  const { repo, dir } = movedBase(t, "fixmerge", "b.txt", "theirs\n");
+  writeFileSync(join(repo, "c.txt"), "from another task\n");
+  git(repo, "add", "-A");
+  git(repo, "commit", "-q", "-m", "another task");
+  const reviewed = snapshotWork(dir);
+  assert.equal(baseMoved(dir, "main"), true);
+
+  const { mergeBaseForFix } = await import("../src/nodes/approve-merge");
+  const merged = mergeBaseForFix({ workdir: dir, base: "main", task: { id: "T-001", title: "Add b" } as any });
+  assert.ok(merged, "a fix on a branch behind its base merges the base in");
+  assert.match(merged.note, /^main moved on since this task started, so it is merged in before this round\. main is now being merged in, and these files have git conflict markers: b\.txt\./);
+  assert.notEqual(merged.tree, reviewed);
+
+  // The agent resolves the marker; the round's change is that alone.
+  writeFileSync(join(dir, "b.txt"), "theirs\nnew\n");
+  const delta = treeDiff(dir, merged.tree, snapshotWork(dir));
+  assert.match(delta, /^\+\+\+ b\/b\.txt$/m);
+  assert.doesNotMatch(delta, /c\.txt/, "what main brought in stays out of the round's change");
+  assert.match(treeDiff(dir, reviewed, snapshotWork(dir)), /c\.txt/, "measured from the last review instead, it would be in");
+
+  assert.equal((await mergeWorktree(repo, dir, "T-001", "main", "T-001: Add b")).merged, true);
+});
+
+test("a fix round on a branch that has its base leaves the merge alone", (t) => {
+  const repo = tempRepo();
+  const project = `test-fixfresh-${process.pid}`;
+  t.after(() => {
+    rmSync(join(ENGINE_ROOT, "runs", project), { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true });
+  });
+  const dir = ensureWorktree(repo, project, "T-001", "main");
+  writeFileSync(join(dir, "b.txt"), "new\n");
+  assert.equal(baseMoved(dir, "main"), false);
+  return import("../src/nodes/approve-merge").then(({ mergeBaseForFix }) => {
+    assert.equal(mergeBaseForFix({ workdir: dir, base: "main", task: { id: "T-001", title: "Add b" } as any }), undefined);
+    assert.equal(git(dir, "rev-list", "--count", "HEAD").trim(), "1", "nothing committed or merged");
+  });
 });

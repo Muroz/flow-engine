@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { logEntry, setTaskStatusText, tasksPath, totalCost, type FlowDeps } from "@flows/core";
 import type { LangGraphRunnableConfig } from "@langchain/langgraph";
-import { mergeWorktree, removeWorktree, startBaseMerge } from "../agents/claude-code";
+import { baseMoved, mergeWorktree, removeWorktree, snapshotWork, startBaseMerge } from "../agents/claude-code";
 import type { DeliveryState, DeliveryUpdate } from "../state";
 import { appendJournal } from "../walkthrough";
 import { decisionNote, findingLabel, findingNote, openItems } from "./review";
@@ -23,13 +23,35 @@ export function pickComments(comments: string[], notes: string | undefined, asNo
   return m[2]?.trim() ? [...picked, asNote(m[2].trim())] : picked;
 }
 
-/** The fix note for a merge that didn't land, after `startBaseMerge` ran. */
-export function mergeFixNote(base: string, conflicts: string[], problem: string): string {
+/**
+ * The fix note after `startBaseMerge` ran: for a merge that didn't land, with
+ * its problem, or for a base that moved on before a fix round, without one.
+ */
+export function mergeFixNote(base: string, conflicts: string[], problem?: string): string {
+  const why = problem ? `The merge gate couldn't merge this branch: ${problem}.` : `${base} moved on since this task started, so it is merged in before this round.`;
   return conflicts.length
-    ? `The merge gate couldn't merge this branch: ${problem}. ${base} is now being merged in, and these files have git conflict markers: ${conflicts.join(", ")}. ` +
+    ? `${why} ${base} is now being merged in, and these files have git conflict markers: ${conflicts.join(", ")}. ` +
         `Resolve every marker, keeping what both sides meant: ${base}'s side comes from tasks merged since this one started, so keep their changes and fit this task's work around them. ` +
         `Don't run git; the merge gate commits the result.`
-    : `The merge gate couldn't merge this branch: ${problem}. ${base} is now merged in without conflicts; make the checks pass on the result.`;
+    : `${why} ${base} is now merged in without conflicts; make the checks pass on the result.`;
+}
+
+/**
+ * Merges the base into the worktree before a fix round, when the last merge
+ * didn't land or the base has moved on since. One round then settles the
+ * conflicts and the comments together, instead of the comments first and
+ * the conflicts at the next merge. Returns the note for the agent and the
+ * snapshot right after the merge, which the next review measures from, so
+ * reviewers read the agent's resolution and edits and not what came in
+ * from the base. Nothing when the base hasn't moved.
+ */
+export function mergeBaseForFix(
+  s: Pick<DeliveryState, "workdir" | "base" | "mergeProblem" | "task">,
+  git = { baseMoved, startBaseMerge, snapshotWork },
+): { note: string; tree: string } | undefined {
+  if (!s.workdir || !(s.mergeProblem || git.baseMoved(s.workdir, s.base))) return undefined;
+  const conflicts = git.startBaseMerge(s.workdir, s.base, `${s.task.id}: ${s.task.title}`);
+  return { note: mergeFixNote(s.base, conflicts, s.mergeProblem), tree: git.snapshotWork(s.workdir) };
 }
 
 /**
@@ -38,10 +60,11 @@ export function mergeFixNote(base: string, conflicts: string[], problem: string)
  * and adds the walkthrough to the journal. A merge that doesn't land, such as
  * one that conflicts with a base that moved on, sets `mergeProblem` and
  * opens the gate again; nothing counts as merged until the base has it; fix sends the review comments you pick back to the agent for
- * `delivery.retryAttempts` more attempts; reject ends the run.
+ * `delivery.retryAttempts` more attempts, after merging in a base that moved on; reject ends the run.
  *
  * Reads `walkthrough`, `review`, `checks`, `ledger`, `workdir` and `log`.
- * Writes `outcome`, or `attemptLimit`, `budgetFrom` and `fixNotes` on a fix.
+ * Writes `outcome`, or `attemptLimit`, `budgetFrom` and `fixNotes` on a fix,
+ * and `reviewedTree` when the fix merged the base in.
  */
 export const approveMerge =
   (deps: FlowDeps) =>
@@ -74,16 +97,17 @@ export const approveMerge =
       options: comments.length || s.mergeProblem ? ["merge", "fix", "reject"] : ["merge", "reject"],
     });
     if (d.decision === "fix") {
-      const mergeNote =
-        s.mergeProblem && s.workdir ? [mergeFixNote(s.base, startBaseMerge(s.workdir, s.base, `${s.task.id}: ${s.task.title}`), s.mergeProblem)] : [];
+      const baseMerge = mergeBaseForFix(s);
+      const mergeNote = baseMerge ? [baseMerge.note] : [];
       const picked = comments.length || !mergeNote.length || d.notes?.trim() ? pickComments(comments, d.notes, (t) => decisionNote(s.ledger ?? [], t)) : [];
       return {
         mergeProblem: undefined,
         attemptLimit: raisedLimit(deps, s),
         budgetFrom: totalCost(s.log),
         fixNotes: [...mergeNote, ...picked],
+        ...(baseMerge ? { reviewedTree: baseMerge.tree } : {}),
         // Kept, so explainWork can reuse it when the fix only touches comments.
-        log: [logEntry("delivery.approveMerge", { note: "fix" })],
+        log: [logEntry("delivery.approveMerge", { note: baseMerge ? `fix, after merging in the newer ${s.base}` : "fix" })],
       };
     }
     // merge commits the worktree on flows/<task> and fast-forwards the base to

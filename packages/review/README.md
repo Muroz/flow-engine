@@ -305,7 +305,7 @@ A later round is any review with findings from earlier rounds in `input.prior`. 
 
 `review.laterRounds` sets which specialists run and what they read:
 
-- **`changed`** (the default): `roundScope` in `src/reviewers.ts` sorts the change since the last round into code, tests, comment-only edits, docs and ADRs, and picks specialists by kind (see the next table). Each specialist with a finding from the last round also runs, so it can check the fix, unless that finding went to you. `spec` runs every round, because any fix can change how the work meets a criterion, for example by removing the assertion a criterion rests on. The `loadContext` log line names the specialists that sat out.
+- **`changed`** (the default): `roundScope` in `src/reviewers.ts` sorts the change since the last round into code, tests, comment-only edits, docs and ADRs, and picks specialists by kind (see the next table). Each specialist with a finding from the last round also runs, so it can check the fix, unless that finding went to you. A round after one that sent nothing back, such as a fix for a merge conflict, is scoped the same way, since the round before it read the whole change. `spec` runs every round, because any fix can change how the work meets a criterion, for example by removing the assertion a criterion rests on. The `loadContext` log line names the specialists that sat out.
 - **`all`:** every specialist runs every round, on the whole diff.
 
 | The round changed | Specialists |

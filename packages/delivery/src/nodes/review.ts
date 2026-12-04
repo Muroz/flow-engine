@@ -48,7 +48,9 @@ export const review =
   async (s: DeliveryState): Promise<DeliveryUpdate> => {
     const round = roundOf(s);
     const ledger = s.ledger ?? [];
-    const delta = ledger.length && s.workdir && s.reviewedTree && s.tree ? treeDiff(s.workdir, s.reviewedTree, s.tree) : undefined;
+    // From the last reviewed tree, or from right after the merge gate merged
+    // the base in, so a later round reviews only what changed since.
+    const delta = s.workdir && s.reviewedTree && s.tree ? treeDiff(s.workdir, s.reviewedTree, s.tree) : undefined;
     const out = (await reviewGraph.invoke({
       input: { diff: s.diff ?? "", task: s.task, label: `${s.task.id} round ${round}`, prior: ledger, delta, workdir: s.workdir },
     })) as ReviewState;

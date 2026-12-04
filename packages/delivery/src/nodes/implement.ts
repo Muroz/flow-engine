@@ -309,6 +309,9 @@ export function agentPrompt(s: DeliveryState, deps: FlowDeps): string {
       "Test the wiring too: the code that connects your parts, such as a main entry point that passes events to a new module, or a bridge that maps calls to channel names. " +
       "A test that builds that wiring itself proves nothing about the real one, so test the real code or move it into a function the test can call. " +
       "Check each ADR clause above against the code you wrote, in particular what it says about trusting repo contents or paths. Fix any gap before you reply.",
+    "Then reread every comment and doc comment you added or changed, and check each claim in it against the code: what a function sends, returns or rejects, when a callback runs, where a value appears, and why something is safe. " +
+      "Cut or correct any claim the code doesn't bear out, such as \"only the realpath\" when the call also sends a list name, or \"text children only\" when the value also goes in a `title`. " +
+      "In one batch of thirteen tasks, six reached the merge gate with one review comment left, and each was a comment the task itself had written that said more than its code did.",
     "Run every check again after your last edit, including the type checker, even when the edit only touched a test. " +
       "Report only what that last run printed; the flow runs the same checks after you, and a stale result costs a round.",
     `Any documentation or code comments you write follow these rules:\n\n${writingRules("developer")}`,

@@ -449,7 +449,16 @@ test("a later round reviews only what changed, plus whoever raised the last roun
   assert.deepEqual(run({ ...withComment, delta: code }), ["correctness", "security", "tests"], "code gets correctness, security and tests");
   assert.deepEqual(run({ ...withComment, delta: testOnly }, "all"), ["correctness", "security", "tests", "docs"]);
   assert.deepEqual(run({ ...withComment, delta: undefined }), ["correctness", "security", "tests", "docs"], "unknown change: everyone");
-  assert.deepEqual(activeReviewers(ids, { ...base, ...withComment, prior: [], delta: testOnly } as any, "changed").map((r) => r.id), ["correctness", "security", "tests", "docs"], "a first round is never scoped");
+  assert.deepEqual(activeReviewers(ids, { ...base, ...withComment, prior: [], delta: undefined } as any, "changed").map((r) => r.id), ["correctness", "security", "tests", "docs"], "a first round, with nothing reviewed before, is never scoped");
+});
+
+test("a round after one that sent nothing back is scoped to what changed since", () => {
+  // repo-dashboard T-066: round 1 passed, the merge conflicted, and round 2's
+  // fix for the conflict was reviewed in full by every reviewer.
+  const ids = ["spec", "correctness", "security", "tests", "architecture", "docs"];
+  const ctx = { diff: "+++ b/src/a.ts\n+// note", files: ["src/a.ts"], skipped: [], standards: [], adrs: [], allAdrs: [], newAdrs: [], conventions: [], prior: [] };
+  const testOnly = "diff --git a/test/a.test.ts b/test/a.test.ts\n+++ b/test/a.test.ts\n+it('x', () => {});\n";
+  assert.deepEqual(activeReviewers(ids, { ...ctx, delta: testOnly } as any, "changed").map((r) => r.id), ["tests"]);
 });
 
 test("a later code round adds architecture for a new file or import, docs for a new comment, and always spec", () => {

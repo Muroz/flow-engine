@@ -380,6 +380,26 @@ export function snapshotTree(workdir: string): string {
   return execFileSync("git", ["-C", workdir, "write-tree"], { encoding: "utf8" }).trim();
 }
 
+/**
+ * Stages the worktree as `worktreeDiff` does and returns its tree. Taken right
+ * after `startBaseMerge`, it holds the merged base and any conflict markers,
+ * so the next round's review measures only what the agent changed from there.
+ */
+export function snapshotWork(workdir: string): string {
+  stageWork(workdir);
+  return snapshotTree(workdir);
+}
+
+/** True when `base` has commits the worktree's branch doesn't have yet. False when git can't tell. */
+export function baseMoved(workdir: string, base: string): boolean {
+  try {
+    execFileSync("git", ["-C", workdir, "merge-base", "--is-ancestor", base, "HEAD"], { stdio: "pipe" });
+    return false;
+  } catch (e: any) {
+    return e?.status === 1;
+  }
+}
+
 /** What changed between two snapshots. */
 export function treeDiff(workdir: string, from: string, to: string): string {
   return execFileSync("git", ["-C", workdir, "diff", from, to], { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });

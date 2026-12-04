@@ -48,6 +48,11 @@ import {
 } from "@flows/core";
 import {
   buildDeliveryGraph,
+  describeOverlap,
+  inFlight,
+  overlappingPairs,
+  overlapsWith,
+  plannedFiles,
   registerDeliveryMocks,
   unmetDependencies,
   worktreeDiff,
@@ -168,6 +173,18 @@ if (command === "tasks") {
   const ready = new Set(readyTasks(all, done).map((t) => t.id));
   const mark = (t: (typeof all)[number]) => (t.status === "done" || done.has(t.id) ? "✔" : t.status === "dropped" ? "✗" : ready.has(t.id) ? "▶" : "·");
   for (const t of all) console.log(`${mark(t)} ${t.id} [${t.risk}] ${t.title}  ← ${t.dependsOn.join(", ") || "—"}`);
+  // Tasks in flight or ready that change the same files conflict at the second merge.
+  const running = inFlight(config.project, all, args.base!);
+  const runningIds = new Set(running.map((r) => r.id));
+  const candidates = [...running, ...all.filter((t) => ready.has(t.id) && !runningIds.has(t.id) && !done.has(t.id)).map((t) => ({ id: t.id, files: plannedFiles(t) }))];
+  const pairs = overlappingPairs(candidates);
+  if (pairs.length) {
+    const label = (id: string) => (runningIds.has(id) ? `${id} (in flight)` : id);
+    console.log(
+      `\n⚠ Tasks in flight or ready that change the same files (${pairs.length}); deliver each pair one after the other, or the second merge conflicts:\n` +
+        pairs.map((o) => `  ${describeOverlap({ ...o, id: label(o.id), other: label(o.other) })}`).join("\n"),
+    );
+  }
   // A task that names a wrong path can't pass review; deliver stops at the plan gate for it.
   const gaps = planPathGaps(all, repoFiles(config.repoDir));
   if (gaps.length) console.log(`\n⚠ Paths that don't fit the repo (${gaps.length}); correct them before you deliver:\n${gaps.map((g) => `  ${g}`).join("\n")}`);
@@ -240,6 +257,11 @@ switch (command) {
     const done = new Set([...loadTasks(config).filter((t) => t.status === "done").map((t) => t.id), ...loadJournal(config).map((j) => j.taskId)]);
     const unmet = resumed || deps.offline ? [] : unmetDependencies(config.repoDir, config.project, task.dependsOn, args.base!, done);
     if (unmet.length) throw new Error(`${task.id} depends on work that isn't in ${args.base} yet:\n${unmet.map((u) => `  - ${u}`).join("\n")}`);
+    if (!resumed && !deps.offline) {
+      // Not a stop: the tasks may still be worth running together, but each shared file is a likely conflict at the second merge.
+      const shared = overlapsWith({ id: task.id, files: plannedFiles(task) }, inFlight(config.project, loadTasks(config), args.base!));
+      for (const o of shared) console.log(`⚠ ${describeOverlap(o)}, and ${o.other} is in flight: whichever merges second will conflict. Waiting for ${o.other} to merge avoids it.\n`);
+    }
     const runId = resumed?.runId ?? newRunId(`deliver-${task.id}`);
     setUsageLog(join(runDir(config, runId), "usage.jsonl"));
     const graph = buildDeliveryGraph(deps, { checkpointer: checkpointer() });
