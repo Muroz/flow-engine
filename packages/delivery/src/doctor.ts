@@ -143,6 +143,28 @@ function currentBranch(repoDir: string): string | undefined {
   }
 }
 
+const hasCommits = (repoDir: string) => {
+  try {
+    execFileSync("git", ["-C", repoDir, "rev-parse", "--verify", "--quiet", "HEAD"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** Paths with uncommitted changes, tracked or not, outside .gitignore. Files flows itself writes don't count. */
+function uncommitted(repoDir: string): string[] {
+  try {
+    return execFileSync("git", ["-C", repoDir, "status", "--porcelain"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => l.slice(3))
+      .filter((p) => p !== ".flows.yaml" && !p.startsWith(".flows/"));
+  } catch {
+    return [];
+  }
+}
+
 const branchExists = (repoDir: string, branch: string) => {
   try {
     execFileSync("git", ["-C", repoDir, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], { stdio: "ignore" });
@@ -166,7 +188,9 @@ export function diagnose(config: ProjectConfig, base = "main", onPathCheck: (bin
   const paths = docPaths(config);
 
   if (!existsSync(join(repo, ".git"))) add({ id: "git.none", cost: "blocks", message: "not a git repository: delivery works in git worktrees" });
-  else if (!branchExists(repo, base)) {
+  else if (!hasCommits(repo)) {
+    add({ id: "git.empty", cost: "blocks", message: "the repo has no commits yet, so there is no base for a worktree to branch from", fix: "commit the current files first" });
+  } else if (!branchExists(repo, base)) {
     const current = currentBranch(repo);
     suggestedBase = current;
     add({
@@ -174,6 +198,16 @@ export function diagnose(config: ProjectConfig, base = "main", onPathCheck: (bin
       cost: "blocks",
       message: `no branch ${base}; delivery branches from it and merges into it`,
       fix: current ? `flows doctor --fix config sets delivery.base: ${current}` : undefined,
+    });
+  }
+
+  const dirty = existsSync(join(repo, ".git")) ? uncommitted(repo) : [];
+  if (dirty.length) {
+    add({
+      id: "git.dirty",
+      cost: "blocks",
+      message: `the checkout has ${dirty.length} uncommitted change(s), such as ${dirty.slice(0, 3).join(", ")}; a merge won't land on a checkout with uncommitted work`,
+      fix: "commit or stash them before you deliver",
     });
   }
 

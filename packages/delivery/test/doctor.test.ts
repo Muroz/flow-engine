@@ -98,3 +98,18 @@ test("a configured repo whose allow-list misses a check is told so", (t) => {
   assert.ok(ids(report).includes("weakens:adrs.format"), "an adr-tools ADR weakens review until it's converted");
   assert.ok(diagnose(loadConfig(dir), "main", () => false).findings.some((f) => f.id === "agent.claude-missing"));
 });
+
+test("a repo with no commits, or uncommitted work in the checkout, blocks delivery", (t) => {
+  const empty = mkdtempSync(join(tmpdir(), "flows-doctor-"));
+  t.after(() => rmSync(empty, { recursive: true, force: true }));
+  execFileSync("git", ["-C", empty, "init", "-q", "-b", "master"]);
+  writeFileSync(join(empty, "Cargo.toml"), "[package]\n");
+  assert.ok(ids(diagnose(loadConfig(empty), "main", always)).includes("blocks:git.empty"), "rust-pastebin had files but no commit");
+
+  const dir = repo(t, { "package.json": "{}" });
+  assert.ok(!ids(diagnose(loadConfig(dir), "main", always)).includes("blocks:git.dirty"));
+  writeFileSync(join(dir, "draft.md"), "work in progress\n");
+  writeFileSync(join(dir, ".flows.yaml"), "project: x\n");
+  const dirty = diagnose(loadConfig(dir), "main", always).findings.find((f) => f.id === "git.dirty");
+  assert.match(dirty!.message, /1 uncommitted change\(s\), such as draft\.md/, "the doctor's own .flows.yaml doesn't count");
+});
