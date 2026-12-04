@@ -10,11 +10,13 @@ import {
   writingRules,
   type FlowDeps,
   type PriorFinding,
+  docPaths,
 } from "@flows/core";
 import { join, relative } from "node:path";
 import type { LangGraphRunnableConfig } from "@langchain/langgraph";
 import { agentModel, agentTools, commandsBrief, ensureWorktree, runClaudeCode, snapshotTree, worktreeDiff } from "../agents/claude-code";
 import { replayDiff } from "../agents/diff-file";
+import { commentOnIssue, startComment } from "../issues";
 import type { DeliveryState, DeliveryUpdate } from "../state";
 import { attemptLimit, bullets, roundOf, say } from "./shared";
 
@@ -37,6 +39,10 @@ export const implement =
     const max = attemptLimit(deps, s);
     const addressing = s.fixNotes.length ? `, addressing ${s.fixNotes.length} note(s)` : "";
     const details = s.fixNotes.map((n) => `addressing: ${n.split("\n")[0]}`);
+    // The first attempt tells the task's issue that work started, with the task as delivery builds it.
+    if (attempt === 1 && s.task.issue && !deps.offline && deps.config.delivery.issueComments !== false) {
+      details.push(commentOnIssue(s.task.issue, startComment(s.task), deps.config.repoDir));
+    }
 
     // Offline runs always replay the diff: the mocks don't write code.
     if (deps.offline || deps.config.delivery.agent === "diff-file") {
@@ -248,7 +254,7 @@ export function commandsSection(tools: string[]): string {
 }
 
 /** Where the agent writes a new ADR, relative to its worktree. */
-const adrDir = (deps: FlowDeps) => join(relative(deps.config.repoDir, deps.config.artifactsDir), "docs", "adr");
+const adrDir = (deps: FlowDeps) => join(relative(deps.config.repoDir, deps.config.artifactsDir), docPaths(deps.config).adrs);
 
 /** The follow-ups the journal lists for this task's dependencies. */
 function inherited(s: DeliveryState, deps: FlowDeps): string[] {
@@ -269,7 +275,7 @@ export function agentPrompt(s: DeliveryState, deps: FlowDeps): string {
     `Acceptance criteria:\n${bullets(s.task.acceptanceCriteria)}`,
     s.task.outOfScope?.length ? `Out of scope. Don't build these, even if a note asks for them; decline the note instead:\n${bullets(s.task.outOfScope)}` : "",
     `Plan:\n${bullets(s.plan?.steps ?? [])}`,
-    standards.length ? `Read these project standards before you start, and follow them. Reviewers check against them:\n${bullets(standards)}` : "",
+    standards.length ? `Read these project standards before you start, and follow them. Reviewers check against them, except sections still marked "Status: Proposed", which are suggestions:\n${bullets(standards)}` : "",
     adrs.length
       ? [
           `Decisions to respect, by clause:\n\n${adrs.map(adrBrief).join("\n\n")}`,

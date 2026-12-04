@@ -1,5 +1,6 @@
 /**
- * Architecture decision records in `<artifactsDir>/docs/adr/NNNN-*.md`.
+ * Architecture decision records in `<artifactsDir>/<paths.adrs>/NNNN-*.md`,
+ * `docs/adr` in a repo the engine planned.
  *
  * Every ADR follows Nygard's structure, filled from `templates/adr.md`: a
  * title, a `Date:` line, then Status, Relations, Context, Decision and
@@ -13,10 +14,17 @@
  * `## Relations`. Reading ADRs for a task follows those links: a superseded
  * ADR is swapped for its replacement, and an amended ADR brings its
  * amendments along.
+ *
+ * ADRs another tool wrote, such as adr-tools' `0001-record-decisions.md` or
+ * MADR's front matter, are read too: the number from the file name, the
+ * title from the first heading, the status from a Status section, a
+ * `Status:` line or front matter, and the decision as one clause when it
+ * isn't a numbered list. `formatProblems` says where such a file departs
+ * from the engine's template, which `flows doctor` reports.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { ENGINE_ROOT } from "./artifacts";
+import { adrDir, ENGINE_ROOT } from "./artifacts";
 import type { ProjectConfig } from "./config";
 import { render } from "./prompts";
 
@@ -53,15 +61,19 @@ export const INVERSE: Record<RelationKind, RelationKind> = {
 
 export const SECTIONS = ["Status", "Relations", "Context", "Decision", "Consequences"] as const;
 
-const ADR_FILE = /^\d{4}-.*\.md$/;
+/** An ADR file name: a number, then a dash or underscore, such as `0001-use-postgres.md`, `001_x.md` or `ADR-12-x.md`. */
+const ADR_FILE = /^(?:adr[-_]?)?(\d{1,4})[-_].*\.md$/i;
+
+/** The ADR number a file name carries, padded to four digits, such as "0012". */
+export const adrNumber = (path: string) => ADR_FILE.exec(basename(path))?.[1]?.padStart(4, "0");
 
 /** Every ADR in the project, oldest first. Files that aren't numbered, such as a README, are skipped. */
 export function allAdrs(config: ProjectConfig): AdrRef[] {
-  const dir = join(config.artifactsDir, "docs", "adr");
+  const dir = adrDir(config);
   if (!existsSync(dir)) return [];
   return readdirSync(dir)
     .filter((f) => ADR_FILE.test(f))
-    .sort()
+    .sort((a, b) => Number(adrNumber(a)) - Number(adrNumber(b)) || a.localeCompare(b))
     .map((f) => parseAdr(join(dir, f)));
 }
 
@@ -160,18 +172,19 @@ export function parseAdr(path: string): AdrRef {
 
 export function parseAdrText(text: string, path: string): AdrRef {
   const heading = text.match(/^#\s+(ADR-\d+)[:\s-]*(.*)$/m);
-  const num = basename(path).match(/^(\d{4})/)?.[1] ?? "0000";
-  const date = text.match(/^Date:\s*(\S.*)$/m)?.[1]?.trim();
-  const decision = section(text, "Decision");
+  const num = adrNumber(path) ?? "0000";
+  const front = frontMatter(text);
+  const date = text.match(/^Date:\s*(\S.*)$/m)?.[1]?.trim() ?? front.date;
+  const decision = section(text, "Decision") || section(text, "Decision Outcome");
   const clauses = parseClauses(decision);
   const adr: AdrRef = {
     id: heading?.[1] ?? `ADR-${num}`,
-    title: heading?.[2]?.trim() ?? path,
+    title: heading?.[2]?.trim() ?? foreignTitle(text) ?? path,
     path,
     date,
-    status: parseStatus(section(text, "Status")),
+    status: parseStatus(section(text, "Status") || statusLine(text) || front.status || (foreign(text) ? "accepted" : "")),
     relations: parseRelations(section(text, "Relations")),
-    clauses: clauses.length ? clauses : decision ? [{ n: 1, text: decision }] : [],
+    clauses: clauses.length ? clauses : decision ? [{ n: 1, text: decision }] : foreign(text) ? [{ n: 1, text: body(text) }] : [],
   };
   const problems = formatProblems(text, adr, num, decision, clauses);
   return problems.length ? { ...adr, formatProblems: problems } : adr;
@@ -212,6 +225,27 @@ export function parseClauses(decision: string): AdrClause[] {
   }
   return clauses;
 }
+
+/** Not in the engine's template: no "# ADR-NNNN:" heading. */
+const foreign = (text: string) => !/^#\s+ADR-\d+/m.test(text);
+
+/** The first heading without a leading number, such as "Use Postgres" from adr-tools' "# 1. Use Postgres". */
+function foreignTitle(text: string): string | undefined {
+  return text.match(/^#\s+(.+)$/m)?.[1]?.replace(/^\d+[.:)]?\s+/, "").trim() || undefined;
+}
+
+/** A `Status: Accepted` or `* Status: accepted` line, as MADR's older template writes it. */
+const statusLine = (text: string) => text.match(/^[*-]?\s*Status:\s*(\S.*)$/im)?.[1]?.trim() ?? "";
+
+/** `status` and `date` from YAML front matter, as MADR writes them. */
+function frontMatter(text: string): { status?: string; date?: string } {
+  const block = text.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? "";
+  const field = (name: string) => block.match(new RegExp(`^${name}:\\s*["']?([^"'\\n]+)`, "m"))?.[1]?.trim();
+  return { status: field("status"), date: field("date") };
+}
+
+/** The text after the title, without front matter, for an ADR with no Decision section. */
+const body = (text: string) => text.replace(/^---\n[\s\S]*?\n---\n?/, "").replace(/^#\s+.*$/m, "").trim();
 
 function section(text: string, name: string): string {
   return text.match(new RegExp(`^##\\s+${name}\\s*\\n([\\s\\S]*?)(?=\\n##\\s|(?![\\s\\S]))`, "m"))?.[1]?.trim() ?? "";
@@ -322,10 +356,13 @@ export function addRelationText(text: string, line: string): string {
   });
 }
 
-/** The ADRs a diff creates, from their `docs/adr/NNNN-*.md` file names, such as "ADR-0011". */
-export function adrsAddedBy(diff: string): string[] {
+/** The ADRs a diff creates in the ADR folder, `docs/adr` unless given, such as "ADR-0011". */
+export function adrsAddedBy(diff: string, folder = "docs/adr"): string[] {
+  const dir = folder.replace(/^\.\//, "").replace(/\/+$/, "");
   return [...diff.matchAll(/^--- \/dev\/null\n\+\+\+ b\/(.+)$/gm)].flatMap((m) => {
-    const id = /(?:^|\/)docs\/adr\/(\d{4})-[^/]*\.md$/.exec(m[1]!)?.[1];
-    return id ? [`ADR-${id}`] : [];
+    const path = m[1]!;
+    if (!(path === `${dir}/${basename(path)}` || path.endsWith(`/${dir}/${basename(path)}`))) return [];
+    const n = adrNumber(path);
+    return n ? [`ADR-${n}`] : [];
   });
 }

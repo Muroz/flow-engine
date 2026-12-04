@@ -8,7 +8,11 @@ This file sets every key. Most projects need only a few of them.
 
 ```yaml
 project: sample-project
-# artifacts: ../workspace    # where docs/ and plan/ live, relative to this file
+# artifacts: ../workspace    # where the documents live, relative to this file
+# paths:                      # each document's path; the defaults follow what the repo has
+#   adrs: docs/decisions
+# tasks:
+#   idPattern: '^WEB-\d{4}$'   # ids for ad hoc tasks
 
 models:
   default: anthropic/claude-sonnet-5.5
@@ -74,7 +78,11 @@ conventions:
 | Key | Default | Meaning |
 |---|---|---|
 | `project` | The repo folder's name | Names the run folder, `runs/<project>/`, and the worktree folder. Keep it unique across projects. |
-| `artifacts` | The folder holding `.flows.yaml` | Where `docs/prd.md`, `docs/adr/` and `plan/tasks.yaml` live. A relative path resolves against the folder holding `.flows.yaml`. |
+| `artifacts` | The folder holding `.flows.yaml` | The folder the document paths below are relative to. A relative path resolves against the folder holding `.flows.yaml`. |
+| `paths.adrs` | `docs/adr` when it exists, else another tool's ADR folder such as `docs/decisions`, else `.flows/adr` | Where ADRs live. The engine reads other tools' formats too, such as adr-tools and MADR; `flows doctor` says which files aren't in its template. |
+| `paths.prd` | `docs/prd.md` when it exists, else `.flows/prd.md` | The PRD. Optional: planning works from the code and your requests without one. |
+| `paths.tasks` | `plan/tasks.yaml` when it exists, else `.flows/tasks.yaml` | The task list. Delivery creates it when it first records an ad hoc task. |
+| `tasks.idPattern` | `^T-\d{3}$` | A regular expression for ad hoc task ids. `flows deliver --describe` or `--issue` without `--id` generates a random id that matches it and that no task or run already has. It understands literals, `\d`, `\w`, character classes, groups with `\|` and the quantifiers `{n}`, `{n,m}`, `?`, `+` and `*`. |
 
 ### Models
 
@@ -140,6 +148,8 @@ The review report names the files it skipped.
 | Key | Default | Meaning |
 |---|---|---|
 | `delivery.agent` | `diff-file` | Who writes the code. `diff-file` replays the diff from `--diff-file`, or `--base...--head`, in a git worktree per task on every attempt, for demos, tests and running a ready-made patch through checks and review. `claude-code` runs Claude Code in a git worktree per task. `--offline` always uses `diff-file`. |
+| `delivery.base` | `main` | The branch delivery starts from and merges into when `--base` doesn't name one. `flows doctor --fix config` sets it when the repo has no `main`. |
+| `delivery.issueComments` | on | With `false`, delivery doesn't comment on a task's GitHub issue. Otherwise it comments when work starts, with the task as it will be built, and when the work merges, naming the pull request when one exists for the task's branch. It uses your own `gh` login, and a failed comment never stops a run. |
 | `delivery.checks` | `[]` | Shell commands run after each attempt, in the agent's worktree when there is one and in the repo when there isn't. Each has ten minutes. With none, checks count as passed. |
 | `delivery.agentTools` | `[Read, Edit, Write, Glob, Grep]` plus one `Bash(<check>)` rule per check | The Claude Code tool allow-list, in Claude Code's `--allowedTools` syntax. The agent and the planner both see it. A criterion that needs a command outside it opens the plan gate, and a round where the agent reports `Blocked:` sends a fix verdict to the escalate gate. Allow a script runner such as `Bash(pnpm exec:*)` to let the agent run scripts that use git or node. |
 | `delivery.copyToWorktree` | `[]` | Files git doesn't track, such as `.env`, that the agent's worktree needs. Delivery copies each one from the repo into the worktree when the worktree doesn't have it yet, and keeps an existing copy, since the agent may have changed it. |
@@ -160,7 +170,7 @@ The review report names the files it skipped.
 | Key | Default | Meaning |
 |---|---|---|
 | `conventions` | `[]` | Free-text team rules. The architecture reviewer and the verifier check against them, and the Claude Code agent gets them in its prompt. |
-| `standards` | `[]` | Project rules files, relative to the artifacts folder. Each entry has a `path` and the `reviewers` that check against it. A plain path is shorthand for `reviewers: [architecture]`. The Claude Code agent reads every file before it starts, the verifier gets them all, and each reviewer gets the text of its own. Commit the files to the base branch, because the agent reads them in its worktree. A missing file prints a warning and is skipped. |
+| `standards` | `[]` | Project rules files, relative to the artifacts folder. Each entry has a `path` and the `reviewers` that check against it. A plain path is shorthand for `reviewers: [architecture]`. The Claude Code agent reads every file before it starts, the verifier gets them all, and each reviewer gets the text of its own. Commit the files to the base branch, because the agent reads them in its worktree. A missing file prints a warning and is skipped. A `##` section with a `Status: Proposed` line, as `flows doctor --fix standards` writes each drafted convention, reaches no reviewer until you change it to Accepted. |
 
 ## Environment variables
 

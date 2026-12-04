@@ -14,6 +14,24 @@ export function registerDeliveryMocks(deps: FlowDeps): void {
               "Add tests for filters, pagination and invalid dates",
             ],
           })
+        : req.tag === "doctor.standards"
+          ? JSON.stringify({ conventions: [{ name: "Routes validate input first", rule: "Every route validates its input before it touches the repository.", evidence: ["src/routes/orders.ts:8", "src/routes/users.ts:11"] }] })
+        : req.tag === "doctor.adr"
+          ? JSON.stringify({ title: "Use Postgres", date: "2024-01-02", status: "Accepted", relations: "None.", context: "We need a database.", clauses: ["Orders live in Postgres."], consequences: "None recorded." })
+        : req.tag === "delivery.shape"
+          ? JSON.stringify({
+              feasibility: "possible",
+              findings: ["src/routes/orders.ts:12 lists orders with no filters"],
+              questions: [],
+              task: {
+                title: "Search orders by status and date",
+                description: "Adds a search route over orders, filtered by status and date range, in pages of 50.",
+                acceptanceCriteria: ["GET /orders/search filters by status and date range", "An invalid date returns 400"],
+                outOfScope: ["Full-text search"],
+                risk: "medium",
+                files: ["src/routes/search.ts"],
+              },
+            })
         : req.tag === "delivery.walkthrough"
           ? [
               "## In short",

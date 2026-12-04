@@ -13,3 +13,5 @@ export * from "./log";
 export * from "./deps";
 export * from "./gates";
 export * from "./paths";
+export * from "./repo-map";
+export * from "./task-ids";

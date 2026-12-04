@@ -13,6 +13,28 @@ export type DeliveryPlan = {
   pathGaps?: string[];
 };
 
+/** A question `shapeTask` asks you, with why it matters and the answer it recommends. */
+export type ShapeQuestion = { question: string; why: string; recommended: string };
+
+/** `shapeTask`'s work on a task that lacked context: research, questions and the draft it builds toward. */
+export type ShapeState = {
+  /** The task lacks context, or `--shape` asked, so it is shaped before planning. */
+  needed: boolean;
+  /** Research rounds so far. */
+  round: number;
+  /** Your answers, one per clarify round. */
+  answers: string[];
+  questions: ShapeQuestion[];
+  feasibility: "possible" | "prerequisite" | "conflict";
+  /** What the research found, each with a file and line. */
+  findings: string[];
+  draft?: { title: string; description?: string; acceptanceCriteria: string[]; outOfScope: string[]; risk: Risk; files: string[] };
+  /** You chose to go on with the draft as it is. */
+  proceed?: boolean;
+  /** The draft replaced the task. */
+  applied?: boolean;
+};
+
 export type CheckResult = { command: string; status: "passed" | "failed" | "not run"; seconds: number };
 
 export type DeliveryState = {
@@ -23,6 +45,10 @@ export type DeliveryState = {
   /** Branch the agent's worktree starts from and diffs against. */
   base: string;
   runId: string;
+  /** `--shape`: shape the task whatever the judge says about its context. */
+  forceShape?: boolean;
+  /** Set when the task lacked context and went through `shapeTask`. */
+  shape?: ShapeState;
 
   // ── work ──
   plan?: DeliveryPlan;

@@ -2,6 +2,15 @@
 
 What changed in the engine, newest first. Each entry ends with its commit.
 
+## 2026-12-04
+
+- `flows doctor` says what a repo needs before the engine can work in it: what blocks delivery, what weakens review and what is only information, each with its fix. `--fix config` writes `.flows.yaml` from the checks the repo's manifests suggest, running a watch-mode test script once instead. `--fix standards` drafts the conventions the code keeps as `Proposed`, which bind reviewers only once accepted. `--fix adrs` rewrites ADRs in other formats into the engine's template.
+- `flows deliver --describe "<request>"` and `--issue <n>` deliver work no plan holds. `--id` names the task; without it, a random id comes from `tasks.idPattern`. An issue gets a comment when work starts and when it merges.
+- A task the judge finds short of context is shaped before planning: a model reads the code, judges feasibility, asks up to two rounds of questions with recommended answers, and drafts the criteria. `--shape` forces it.
+- Document paths are configurable with `paths.adrs`, `paths.prd` and `paths.tasks`. A repo the engine didn't plan gets them under `.flows/`, or keeps an ADR folder another tool made. ADRs from adr-tools, MADR and free-form notes are read too.
+- Planning prompts carry a map of the repo, and amend's task drafting can read the code.
+- `delivery.base` sets the branch delivery uses when `--base` doesn't.
+
 ## 2026-12-03
 
 - `flows tasks` lists pairs of tasks in flight or ready that change the same files, and `flows deliver` warns when the task shares a file with one in flight. A task's files are the paths its text names, plus, in flight, what its worktree changed.

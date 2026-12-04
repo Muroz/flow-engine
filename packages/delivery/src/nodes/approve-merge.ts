@@ -1,6 +1,7 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { isAbsolute, join, relative } from "node:path";
-import { logEntry, setTaskStatusText, tasksPath, totalCost, type FlowDeps } from "@flows/core";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, relative } from "node:path";
+import { docPaths, logEntry, setTaskStatusText, tasksPath, totalCost, upsertTaskText, type FlowDeps, type PlannedTask } from "@flows/core";
+import { commentOnIssue, mergeComment, pullRequestFor } from "../issues";
 import type { LangGraphRunnableConfig } from "@langchain/langgraph";
 import { baseMoved, mergeWorktree, removeWorktree, snapshotWork, startBaseMerge } from "../agents/claude-code";
 import type { DeliveryState, DeliveryUpdate } from "../state";
@@ -116,9 +117,12 @@ export const approveMerge =
     const notes = [d.decision];
     let landed = merged && !deps.offline;
     let problem: string | undefined;
+    let mergedCommit: string | undefined;
     // A plan inside the repo gets the status in the merge commit itself.
     const statusFile = landed && s.workdir ? taskStatusFile(deps, s.workdir) : undefined;
-    if (statusFile?.inRepo && markDone(statusFile.path, s.task.id)) notes.push(`marked ${s.task.id} done`);
+    // A shaped or ad hoc task goes in whole, since the list has an older version of it or none.
+    const rewrite = !!s.shape?.applied;
+    if (statusFile?.inRepo && recordDone(statusFile.path, s.task, rewrite)) notes.push(`marked ${s.task.id} done`);
     if (landed && s.workdir) {
       // When the base moved on, the merged result is new code: the checks run on it again.
       const verify = async (dir: string) => {
@@ -130,6 +134,7 @@ export const approveMerge =
       };
       const r = await mergeWorktree(deps.config.repoDir, s.workdir, s.task.id, s.base, `${s.task.id}: ${s.task.title}`, verify);
       landed = r.merged;
+      mergedCommit = r.commit;
       if (!r.merged) problem = r.why ?? "the merge failed";
       const line = r.merged
         ? `committed ${r.commit?.slice(0, 7)} on flows/${s.task.id} and merged it into ${s.base}${r.caughtUp ? `, after merging in the newer ${s.base} and passing the checks again` : ""}`
@@ -150,7 +155,11 @@ export const approveMerge =
       ...(s.review?.findings ?? []).map((f) => `${findingLabel(f)} ${f.title}${f.file ? ` (\`${f.file}${f.line ? `:${f.line}` : ""}\`)` : ""}`),
       ...openDecisions(s.ledger ?? []),
     ];
-    if (landed && statusFile && !statusFile.inRepo && markDone(statusFile.path, s.task.id)) notes.push(`marked ${s.task.id} done`);
+    if (landed && statusFile && !statusFile.inRepo && recordDone(statusFile.path, s.task, rewrite)) notes.push(`marked ${s.task.id} done`);
+    if (landed && s.task.issue && !deps.offline && deps.config.delivery.issueComments !== false) {
+      const pr = pullRequestFor(`flows/${s.task.id}`, deps.config.repoDir);
+      notes.push(commentOnIssue(s.task.issue, mergeComment(s.task, mergedCommit, s.base, pr), deps.config.repoDir));
+    }
     if (landed) {
       const after = await runAfterMerge(deps.config.delivery.afterMerge, deps.config.repoDir, (line) => say(config, `      ${line}`));
       if (after) notes.push(after);
@@ -171,7 +180,26 @@ export const approveMerge =
 export function taskStatusFile(deps: FlowDeps, workdir: string): { path: string; inRepo: boolean } {
   const rel = relative(deps.config.repoDir, deps.config.artifactsDir);
   const inRepo = !rel.startsWith("..") && !isAbsolute(rel);
-  return { path: inRepo ? join(workdir, rel, "plan", "tasks.yaml") : tasksPath(deps.config), inRepo };
+  return { path: inRepo ? join(workdir, rel, docPaths(deps.config).tasks) : tasksPath(deps.config), inRepo };
+}
+
+/**
+ * Marks the task done in the task list. A task the list doesn't have yet,
+ * such as an ad hoc one, is added; with `rewrite`, as for a shaped task, its
+ * whole entry is replaced. The file is created when there is none. False
+ * when it can't be written.
+ */
+export function recordDone(path: string, task: PlannedTask, rewrite = false): boolean {
+  try {
+    const text = existsSync(path) ? readFileSync(path, "utf8") : "tasks:\n";
+    const has = new RegExp(`^  - id: ["']?${task.id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["']?\\s*$`, "m").test(text);
+    const next = has && !rewrite ? setTaskStatusText(text, task.id, "done") : upsertTaskText(text, { ...task, status: "done" });
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, next);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Sets the task's status to done. False when the file or the task isn't there. */

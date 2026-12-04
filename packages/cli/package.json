@@ -10,6 +10,7 @@
     "@flows/review": "workspace:*",
     "@langchain/core": "^1.0.0",
     "@langchain/langgraph": "^1.0.0",
-    "@langchain/langgraph-checkpoint-sqlite": "^1.0.4"
+    "@langchain/langgraph-checkpoint-sqlite": "^1.0.4",
+    "yaml": "^2.5.0"
   }
 }

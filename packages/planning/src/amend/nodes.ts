@@ -20,6 +20,8 @@ import {
   type LogEntry,
   type PlannedTask,
   type RelationKind,
+  LEGACY_PATHS,
+  type DocPaths,
 } from "@flows/core";
 import { interrupt } from "@langchain/langgraph";
 import YAML from "yaml";
@@ -517,15 +519,15 @@ export const mapPath = (feedbackPath: string) => {
 
 /** Deterministic. Writes the PRD, tasks, changed ADRs and the feedback map to `outDir`. */
 export const emitAmend =
-  (outDir: string, detailDir: string) =>
+  (outDir: string, detailDir: string, paths: DocPaths = LEGACY_PATHS) =>
   async (s: AmendState): Promise<AmendUpdate> => {
     const date = today();
     const x = amendInput(s, date);
     const built = buildFiles(x);
     const files = [
-      writeRunFile(outDir, "docs/prd.md", built.prd),
-      writeRunFile(outDir, "plan/tasks.yaml", built.tasksText),
-      ...[...built.adrFiles].map(([file, text]) => writeRunFile(outDir, join("docs/adr", file), text)),
+      writeRunFile(outDir, paths.prd, built.prd),
+      writeRunFile(outDir, paths.tasks, built.tasksText),
+      ...[...built.adrFiles].map(([file, text]) => writeRunFile(outDir, join(paths.adrs, file), text)),
       writeRunFile(outDir, mapPath(s.feedbackPath), `# Feedback, ${date}\n\nFrom ${basename(s.feedbackPath)}: each item and what answers it.\n\n${feedbackMapText(s.items, x.tasks.feedbackMap)}\n`),
     ];
     // The same file the gate showed, so the conflicts you approved over stay on record.

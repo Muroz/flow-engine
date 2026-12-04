@@ -14,13 +14,13 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import YAML from "yaml";
-import type { ProjectConfig, StandardRef } from "./config";
+import { docPaths, type ProjectConfig, type StandardRef } from "./config";
 import { TASK_STATUSES, type PlannedTask, type TaskStatus } from "./types";
 
 // ── Tasks ───────────────────────────────────────────────────────────────────
 
 export function loadTasks(config: ProjectConfig): PlannedTask[] {
-  const file = join(config.artifactsDir, "plan", "tasks.yaml");
+  const file = tasksPath(config);
   if (!existsSync(file)) return [];
   const raw = YAML.parse(readFileSync(file, "utf8")) ?? {};
   const list: any[] = Array.isArray(raw) ? raw : (raw.tasks ?? []);
@@ -36,10 +36,16 @@ export function loadTasks(config: ProjectConfig): PlannedTask[] {
     risk: t.risk ?? "medium",
     estimate: t.estimate,
     status: TASK_STATUSES.includes(t.status) ? (t.status as TaskStatus) : "todo",
+    ...(t.issue && typeof t.issue.number === "number" ? { issue: { number: t.issue.number, url: String(t.issue.url ?? ""), ...(t.issue.repo ? { repo: String(t.issue.repo) } : {}) } } : {}),
   }));
 }
 
-export const tasksPath = (config: ProjectConfig) => join(config.artifactsDir, "plan", "tasks.yaml");
+/** The task list's absolute path, from `paths.tasks`. */
+export const tasksPath = (config: ProjectConfig) => join(config.artifactsDir, docPaths(config).tasks);
+/** The ADR folder's absolute path, from `paths.adrs`. */
+export const adrDir = (config: ProjectConfig) => join(config.artifactsDir, docPaths(config).adrs);
+/** The PRD's absolute path, from `paths.prd`. */
+export const prdPath = (config: ProjectConfig) => join(config.artifactsDir, docPaths(config).prd);
 
 export function findTask(config: ProjectConfig, id: string): PlannedTask | undefined {
   return loadTasks(config).find((t) => t.id === id);
@@ -66,12 +72,22 @@ export function loadStandards(config: ProjectConfig): Standard[] {
       console.warn(`standards: ${ref.path} not found in ${config.artifactsDir}, skipped`);
       return [];
     }
-    return [{ ...ref, text: readFileSync(file, "utf8") }];
+    return [{ ...ref, text: acceptedText(readFileSync(file, "utf8")) }];
   });
 }
 
+/**
+ * A standard's text without the sections still marked `Status: Proposed`,
+ * such as conventions `flows doctor` drafted. A proposed rule doesn't bind
+ * reviewers until you accept it.
+ */
+export function acceptedText(text: string): string {
+  const parts = text.split(/(?=^## )/m);
+  return parts.filter((p) => !(p.startsWith("## ") && /^Status:\s*Proposed\b/im.test(p))).join("");
+}
+
 export function loadPrd(config: ProjectConfig): { path: string; text: string } | undefined {
-  const path = join(config.artifactsDir, "docs", "prd.md");
+  const path = prdPath(config);
   return existsSync(path) ? { path, text: readFileSync(path, "utf8") } : undefined;
 }
 
@@ -155,8 +171,8 @@ export function writeRunFile(dir: string, name: string, content: string): string
 
 // ── Writers (used by the planning flow's emit step) ─────────────────────────
 
-export function writeTasksYaml(dir: string, tasks: PlannedTask[]): string {
-  return writeRunFile(dir, "plan/tasks.yaml", YAML.stringify({ tasks }));
+export function writeTasksYaml(dir: string, tasks: PlannedTask[], path = "plan/tasks.yaml"): string {
+  return writeRunFile(dir, path, YAML.stringify({ tasks }));
 }
 
 export function slugify(s: string): string {

@@ -51,6 +51,11 @@ export function replaceTaskText(text: string, task: PlannedTask): string {
   return text.slice(0, span.start) + taskItemText(task) + text.slice(span.end);
 }
 
+/** Replaces the task's list item when the file has it, or adds it at the end. */
+export function upsertTaskText(text: string, task: PlannedTask): string {
+  return taskSpans(text).has(task.id) ? replaceTaskText(text, task) : appendTasksText(text, [task]);
+}
+
 /** Adds tasks at the end of the list. */
 export function appendTasksText(text: string, tasks: PlannedTask[]): string {
   const base = text.trim() ? text.replace(/\n*$/, "\n") : "tasks:\n";

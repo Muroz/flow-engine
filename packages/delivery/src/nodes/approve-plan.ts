@@ -16,6 +16,9 @@ export const approvePlan = async (s: DeliveryState): Promise<DeliveryUpdate> => 
     gate: "approve-plan",
     title: `Approve plan for ${s.task.id} (${s.plan!.risk} risk)`,
     summary: [
+      ...(s.shape?.applied
+        ? [`Shaped from the request after reading the code (${s.shape.feasibility}${s.shape.answers.length ? `, with your answers from ${s.shape.answers.length} round(s)` : ""}). The criteria below are the draft; revise to change them.`, ""]
+        : []),
       ...(s.plan!.toolGaps?.length
         ? [
             "The agent can't run a command these criteria need:",

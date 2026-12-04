@@ -34,6 +34,7 @@ import {
   type PlannedTask,
   type ProjectConfig,
   type RelationKind,
+  docPaths,
 } from "@flows/core";
 
 // ── The plan as it stands ───────────────────────────────────────────────────
@@ -75,7 +76,7 @@ export function parseRequirements(prd: string): PlanRequirement[] {
  * is where each run folder lives; tests point it at a fixture.
  */
 export function loadCurrentPlan(config: ProjectConfig, runsDir = join(ENGINE_ROOT, "runs", config.project)): CurrentPlan {
-  const prdPath = join(config.artifactsDir, "docs", "prd.md");
+  const prdPath = join(config.artifactsDir, docPaths(config).prd);
   const prd = existsSync(prdPath) ? readFileSync(prdPath, "utf8") : "# PRD\n";
   const tasksText = existsSync(tasksPath(config)) ? readFileSync(tasksPath(config), "utf8") : "tasks:\n";
   const journal = loadJournal(config);
@@ -97,7 +98,7 @@ export function loadCurrentPlan(config: ProjectConfig, runsDir = join(ENGINE_ROO
     unmarkedDone,
     adrs,
     // Only a proposed ADR still waits for your answer: one you accepted, or that a later ADR superseded, is settled.
-    born: bornAdrs(runsDir, done, new Set(adrs.filter((a) => a.ref.status === "proposed").map((a) => a.ref.id))),
+    born: bornAdrs(runsDir, done, new Set(adrs.filter((a) => a.ref.status === "proposed").map((a) => a.ref.id)), docPaths(config).adrs),
     followUps: journal.flatMap((j) => j.followUps.map((text) => ({ taskId: j.taskId, text }))),
     files: repoFiles(config.repoDir),
     scripts: repoScripts(config.repoDir),
@@ -105,14 +106,14 @@ export function loadCurrentPlan(config: ProjectConfig, runsDir = join(ENGINE_ROO
 }
 
 /** ADRs that each done task's last merged run added, read from its saved diff. */
-export function bornAdrs(runsDir: string, doneTasks: string[], known: Set<string>): BornAdr[] {
+export function bornAdrs(runsDir: string, doneTasks: string[], known: Set<string>, adrFolder = "docs/adr"): BornAdr[] {
   if (!existsSync(runsDir)) return [];
   const runs = readdirSync(runsDir).sort();
   return doneTasks.flatMap((taskId) => {
     const dir = runs.filter((r) => r.endsWith(`-deliver-${taskId}`)).reverse().find((r) => outcome(join(runsDir, r)) === "merged");
     if (!dir) return [];
     const state = JSON.parse(readFileSync(join(runsDir, dir, "state.json"), "utf8"));
-    return adrsAddedBy(String(state.diff ?? ""))
+    return adrsAddedBy(String(state.diff ?? ""), adrFolder)
       .filter((id) => known.has(id))
       .map((id) => ({ id, taskId }));
   });

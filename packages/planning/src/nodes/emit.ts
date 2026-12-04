@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { logEntry, renderAdr as renderAdrFile, slugify, writeRunFile, writeTasksYaml } from "@flows/core";
+import { LEGACY_PATHS, logEntry, renderAdr as renderAdrFile, slugify, writeRunFile, writeTasksYaml, type DocPaths } from "@flows/core";
 import type { DraftAdr, PlanningState, PlanningUpdate } from "../state";
 import { mvp } from "../summaries";
 import { reqList } from "./shared";
@@ -12,7 +12,7 @@ import { reqList } from "./shared";
  * Reads `brief`, `requirements`, `chosen`, `adrs` and `tasks`. Writes
  * `emitted`, the paths it wrote.
  */
-export const emit = (outDir: string) => async (s: PlanningState): Promise<PlanningUpdate> => {
+export const emit = (outDir: string, paths: DocPaths = LEGACY_PATHS) => async (s: PlanningState): Promise<PlanningUpdate> => {
   const prd = [
     "# PRD",
     "",
@@ -28,11 +28,11 @@ export const emit = (outDir: string) => async (s: PlanningState): Promise<Planni
     "## Architecture",
     `${s.chosen?.summary ?? ""}`,
   ].join("\n");
-  const files = [writeRunFile(outDir, "docs/prd.md", prd)];
+  const files = [writeRunFile(outDir, paths.prd, prd)];
   // Local date, so an ADR written in the evening carries the day you approved it.
   const date = new Date().toLocaleDateString("en-CA");
-  for (const a of s.adrs) files.push(writeRunFile(outDir, join("docs/adr", adrFileName(a)), renderAdr(a, s.adrs, date)));
-  files.push(writeTasksYaml(outDir, s.tasks));
+  for (const a of s.adrs) files.push(writeRunFile(outDir, join(paths.adrs, adrFileName(a)), renderAdr(a, s.adrs, date)));
+  files.push(writeTasksYaml(outDir, s.tasks, paths.tasks));
   return { emitted: files, log: [logEntry("planning.emit", { note: `${files.length} files → ${outDir}` })] };
 };
 

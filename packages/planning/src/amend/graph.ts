@@ -13,7 +13,7 @@
  *                 │                                               ▼
  *                 └─────────────────────────────────────── approveAmend 🙋 → emitAmend → END
  */
-import type { FlowDeps, LogEntry } from "@flows/core";
+import { docPaths, withRepoMap, type FlowDeps, type LogEntry } from "@flows/core";
 import { Annotation, END, MemorySaver, START, StateGraph, type BaseCheckpointSaver } from "@langchain/langgraph";
 import {
   amendAdrs,
@@ -93,7 +93,9 @@ export type AmendGraphOptions = {
   checkpointer?: BaseCheckpointSaver;
 };
 
-export function buildAmendGraph(deps: FlowDeps, opts: AmendGraphOptions) {
+export function buildAmendGraph(rawDeps: FlowDeps, opts: AmendGraphOptions) {
+  // Every amend call sees the repo map; task drafting may also read the code, since its criteria name files and current behaviour.
+  const deps = withRepoMap(rawDeps, { toolTags: ["amend.tasks"] });
   return new StateGraph(AmendAnnotation)
     .addNode("loadPlan", loadPlan(opts.runsDir)(deps))
     .addNode("triageFeedback", triageFeedback(deps))
@@ -104,7 +106,7 @@ export function buildAmendGraph(deps: FlowDeps, opts: AmendGraphOptions) {
     .addNode("numberAndCheck", numberAndCheck)
     .addNode("crossCheck", crossCheck(deps))
     .addNode("approveAmend", approveAmend(opts.detailDir))
-    .addNode("emitAmend", emitAmend(opts.outDir, opts.detailDir))
+    .addNode("emitAmend", emitAmend(opts.outDir, opts.detailDir, docPaths(deps.config)))
     .addNode("refreshFeedback", refreshFeedback(deps))
     .addEdge(START, "loadPlan")
     .addEdge("loadPlan", "triageFeedback")

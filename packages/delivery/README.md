@@ -12,20 +12,40 @@ pnpm flows deliver --repo /path/to/repo --task T-003 [--base main] [--diff-file 
 
 ## How a task moves through it
 
-1. **Plan.** A model reads the task from `plan/tasks.yaml`, its acceptance criteria and the ADRs it links to, and writes a short numbered plan.
-2. **Risk.** A judge rates how risky the plan is to carry out without a person reading it first. It never rates lower than the risk the planning flow gave the task. A plan above `delivery.autoApproveRisk` waits for you to approve it.
-3. **Implement.** A coding agent writes the code in a git worktree on branch `flows/<task>`, so your checkout never changes.
-4. **Checks.** Your own commands, such as tests, lint and a build, run in the worktree. A failure goes back to the agent as a note, and the flow returns to step 3.
-5. **Review.** Once the checks pass, the [review flow](../review/README.md) reads the change. If it asks for fixes, they go back to the agent as notes, and the flow returns to step 3.
-6. **Stop rule.** The flow stops and asks you when it runs out of attempts or budget, when the review wants a person or when another round can't change the answer.
-7. **Walkthrough.** A model writes a plain-language account of the work.
-8. **Merge gate.** You read the walkthrough, the checks and the review, then choose `merge`, `fix` or `reject`.
+1. **Shape, when the task lacks context.** A judge asks whether the task says what to change, where, and how to tell it's done. A task that doesn't, an ad hoc request from `--describe` or `--issue`, or any task with `--shape`, goes through `shapeTask`: a model reads the code, judges feasibility, asks you what the code can't answer and drafts the task. See [Shaping a task](#shaping-a-task).
+2. **Plan.** A model reads the task from the task list, its acceptance criteria and the ADRs it links to, and writes a short numbered plan.
+3. **Risk.** A judge rates how risky the plan is to carry out without a person reading it first. It never rates lower than the risk the planning flow gave the task. A plan above `delivery.autoApproveRisk` waits for you to approve it.
+4. **Implement.** A coding agent writes the code in a git worktree on branch `flows/<task>`, so your checkout never changes.
+5. **Checks.** Your own commands, such as tests, lint and a build, run in the worktree. A failure goes back to the agent as a note, and the flow returns to step 4.
+6. **Review.** Once the checks pass, the [review flow](../review/README.md) reads the change. If it asks for fixes, they go back to the agent as notes, and the flow returns to step 4.
+7. **Stop rule.** The flow stops and asks you when it runs out of attempts or budget, when the review wants a person or when another round can't change the answer.
+8. **Walkthrough.** A model writes a plain-language account of the work.
+9. **Merge gate.** You read the walkthrough, the checks and the review, then choose `merge`, `fix` or `reject`.
+
+## flows doctor
+
+`flows doctor` in `src/doctor.ts` reads a repo and its config and changes nothing. `diagnose` returns findings, each with a stable id, a cost (`blocks` delivery, `weakens` review, or `info`) and the fix when there is one. Nothing runs but git and `which`; the checks themselves never run.
+
+| Finding | Cost |
+|---|---|
+| Not a git repo, or no base branch | blocks |
+| No `.flows.yaml`, or no `delivery.checks` | blocks |
+| A check, or the test script, that starts a watcher, such as `vitest` without `run` | blocks |
+| `delivery.agent` isn't `claude-code`, or `claude` isn't on PATH | blocks |
+| `delivery.agentTools` doesn't allow a check | blocks |
+| ADRs outside the engine's template | weakens |
+| No standards, or a listed one missing | weakens |
+| No ADRs, PRD or task list | info |
+
+`detectChecks` drafts checks from the repo's manifests: `package.json` scripts with the package manager its lockfile names, `Cargo.toml`, `go.mod`, `pyproject.toml` with uv or poetry, and a `Makefile` when nothing else is found. A test script in watch mode runs once instead. `--fix config` writes them, the agent and a `delivery.base` when the repo has no `main` into `.flows.yaml` with `draftConfig`, which keeps every key and comment the file already has.
+
+The two fixes in `src/doctor-fixes.ts` call a model and only propose. `--fix standards` reads the repo, with tools, for conventions it keeps in at least two places, citing docs that already state them, such as `docs/code-style.md`, and writes each to `.flows/standards/conventions.md` with `Status: Proposed`. Reviewers see only the sections you change to Accepted. `--fix adrs` rewrites each ADR outside the template, keeping its number and decision, into a proposal folder under `runs/`, or in place with `--write`.
 
 ## Before a run
 
 The CLI in `packages/cli/src/index.ts` checks three things before it starts a delivery run:
 
-1. The task named by `--task` exists in `plan/tasks.yaml`.
+1. The task named by `--task` exists in the task list, `paths.tasks`. An ad hoc task from `--describe` or `--issue` skips this and the next check.
 2. The task's `status` is `todo`. A task with no `status` counts as `todo`. The CLI refuses a task that is `done` or `dropped`, since there is nothing to deliver.
 3. Every task in its `dependsOn` is already in the base branch, `--base`, which defaults to `main`. `unmetDependencies` in `src/agents/claude-code.ts` decides this for each dependency, in this order:
    - Its worktree exists and holds uncommitted work: it blocks.
@@ -39,7 +59,17 @@ It also warns, without stopping, when the task shares a file with a task in flig
 ## Graph
 
 ```
-START ─► makePlan ─► assessRisk ─┬─ at or below autoApproveRisk, no gaps ─► implement
+START ─► assessContext ─┬─ has context ──────────────────────────────────► makePlan
+                        └─ lacks context, or --shape ─► researchTask
+
+researchTask ─┬─ questions or a conflict, within two question rounds ─► clarifyTask
+              └─ otherwise ───────────────────────────────────────────► applyShape ─► makePlan
+
+clarifyTask (gate) ─┬─ answered ───────► researchTask
+                    ├─ proceed anyway ─► applyShape
+                    └─ reject ─────────► END
+
+makePlan ─► assessRisk ─┬─ at or below autoApproveRisk, no gaps ─► implement
                                  └─ otherwise ───────────────────────────► approvePlan
 
 approvePlan (gate) ─┬─ approve ─► implement
@@ -66,7 +96,7 @@ explainWork ─► approveMerge (gate) ─┬─ fix ─────────
                                     └─ merge that landed, reject ─► END
 ```
 
-`buildDeliveryGraph` in `src/graph.ts` builds it. The flow has three gates, that is, points where the run pauses for you: the plan, only when it is risky or has gaps; an escalation, only when the flow is stuck; and the merge. `revise`, `retry` and `fix` can bring you back to a gate.
+`buildDeliveryGraph` in `src/graph.ts` builds it. The flow has four gates, that is, points where the run pauses for you: questions about a task being shaped, only when the research left some; the plan, only when it is risky or has gaps; an escalation, only when the flow is stuck; and the merge. `revise`, `retry` and `fix` can bring you back to a gate.
 
 The CLI's driver, `packages/cli/src/drive.ts`, adds two options to every gate: `back` reopens the previous gate and runs everything after it again, and `pause` saves the run for `flows resume`. `reject` and `abort` ask you to confirm. `revise` needs notes; the other options take optional notes. With `--yes`, the driver picks each gate's first option without asking: `approve`, `abort` and `merge`.
 
@@ -78,6 +108,13 @@ Plain code in `src/nodes/routing.ts` picks every branch, and `test/routing.test.
 
 | After | Condition | Goes to | Function |
 |---|---|---|---|
+| `assessContext` | The task lacks context, or `--shape` | `researchTask` | `afterContext` |
+| `assessContext` | Otherwise | `makePlan` | `afterContext` |
+| `researchTask` | Questions, or a conflict with the code, and at most two question rounds so far | `clarifyTask` | `afterResearch` |
+| `researchTask` | Otherwise | `applyShape` | `afterResearch` |
+| `clarifyTask` | `reject` | END | `afterClarify` |
+| `clarifyTask` | `proceed anyway`, or no notes | `applyShape` | `afterClarify` |
+| `clarifyTask` | `answered` with notes | `researchTask` | `afterClarify` |
 | `assessRisk` | The plan has a tool gap or a path gap | `approvePlan` | `afterRisk` |
 | `assessRisk` | The plan's risk is above `delivery.autoApproveRisk` | `approvePlan` | `afterRisk` |
 | `assessRisk` | Otherwise | `implement` | `afterRisk` |
@@ -116,6 +153,23 @@ Findings match by title through `similarTitle`: the words the two titles share m
 ## Nodes
 
 Each node lives in its own file under `src/nodes/`. Every node adds at least one entry to `log`, the run's provenance list, which the CLI prints as one line per step.
+
+### Shaping a task
+
+Four nodes in `src/nodes/shape-task.ts` turn a task that lacks context into one an agent can build and a reviewer can check. A planned task with clear criteria passes through `assessContext` and nothing else.
+
+- **`assessContext` (judge):** a task with no acceptance criteria, as every `--describe` or `--issue` task starts, or a run with `--shape`, is shaped without asking. Otherwise the judge says how likely it is that the task names what to change, where, and how to tell it's done; below 0.6 it is shaped. Writes `shape.needed`.
+- **`researchTask` (generative, with repo tools):** the model gets the repo map and Read, Grep and Glob on the repo, through `withRepoMap` in @flows/core. Following `prompts/delivery/shape.md`, it finds the code involved, gives a feasibility verdict (`possible`, `prerequisite` or `conflict`), asks only what the code can't answer, each question with a recommended answer, and drafts the title, description, criteria, scope, risk and files, assuming its recommendations. Your answers from earlier rounds win over them.
+- **`clarifyTask` (gate):** shows the verdict, what the research found, the questions and the draft. `answered` sends your notes to another research round; `proceed anyway` takes the draft; `reject` ends the run. Two question rounds at most: the research after your second answers drafts the task and asks nothing more.
+- **`applyShape`:** the draft replaces the task's title, description, criteria, scope and risk. The id, dependencies, ADR links and issue stay, and the risk never drops below what the task came in with. The plan gate then says the task was shaped.
+
+At the merge, `recordDone` writes a shaped or ad hoc task into the task list whole, creating the list when there is none, and marks it done.
+
+### Ad hoc tasks and issues
+
+`flows deliver --describe "<request>"` or `--issue <n>` makes a task no plan holds. `adHocTask` in `src/issues.ts` takes the request's first sentence, or the issue's title, as its title and the rest as its description; shaping writes the criteria. `--id` names it, after `taskIdProblem` checks it isn't taken and matches `tasks.idPattern`. Without `--id`, `generateTaskId` in @flows/core makes a random id that matches the pattern and no task or run uses. The id is saved with the run, so `flows resume` keeps it.
+
+An issue is read with `gh issue view` in the repo, so it uses your own GitHub login. Unless `delivery.issueComments` is `false`, delivery comments on it twice: when the first attempt starts, with the task's criteria as it will build them, and when the merge lands, with the commit and any pull request `gh pr list` finds for `flows/<task>`. A comment that fails goes in the run's log and never stops the run.
 
 ### makePlan
 
@@ -341,13 +395,13 @@ Merging a moved base before a comment fix means one round settles the comments a
 
 Online, `merge` takes these steps. Offline runs set the outcome and skip them.
 
-1. When the artifacts folder is inside the repo, it sets the task's `status` to `done` in the worktree's copy of `plan/tasks.yaml`, so the merge commit carries it.
+1. When the artifacts folder is inside the repo, it sets the task's `status` to `done` in the worktree's copy of the task list, so the merge commit carries it. A shaped or ad hoc task goes in whole, and the list is created when there is none.
 2. `mergeWorktree` stages the worktree, leaving out what the checks wrote, and commits on `flows/<task>` with the message `<task>: <title>`.
 3. When the base is checked out in your repo with uncommitted changes to tracked files, it stops.
 4. When the base moved on during the run, it merges the base into the branch. On a conflict, it aborts that merge and stops, naming the files. Otherwise it runs `delivery.checks` on the merged worktree, and stops at the first failure.
 5. It fast-forwards the base to the branch: `git merge --ff-only` when the base is checked out, otherwise `git fetch . flows/<task>:<base>`. The base only ever moves to code the checks passed.
 6. `removeWorktree` removes the worktree and deletes the branch. See [Worktrees](#worktrees).
-7. When the artifacts folder is outside the repo, it sets the task's `status` to `done` in that folder's `plan/tasks.yaml`.
+7. When the artifacts folder is outside the repo, it sets the task's `status` to `done` in that folder's task list, the same way.
 8. `runAfterMerge` runs `delivery.afterMerge` in the repo, in order, such as `pnpm install`, so your checkout matches the merged code. It stops at the first failure and reports the command and its last output line. The merge stands.
 9. It appends an entry to the journal.
 
@@ -496,5 +550,8 @@ Run them with `pnpm test` from the engine root.
 
 - **`test/routing.test.ts`:** every conditional edge, early escalation, the cost limit, the agent's prompt, parsing declines and the answer block, `fix` comment picks, `delivery.afterMerge`, journal follow-ups and marking a task done.
 - **`test/worktree.test.ts`:** the worktree helpers against a throwaway git repo: creating, merging and removing worktrees, resolving a merge conflict through `startBaseMerge`, merging a moved base before a fix round and the delta after it, `unmetDependencies`, `replayDiff`, generated files and how agent steps print.
+- **`test/doctor.test.ts`:** watch-mode detection, check detection for each ecosystem, allow-list matching, and the findings and `--fix config` on repos shaped like the pilots.
+- **`test/doctor-fixes.test.ts`:** proposed conventions kept from reviewers, convention docs, and drafting conventions and converting ADRs with a fake model.
+- **`test/shape.test.ts`:** when a task is shaped, the shaping routes, `applyShape`, `recordDone`, ad hoc tasks and the `gh` calls with a fake `gh`.
 - **`test/overlap.test.ts`:** the files a task names, the files a worktree changed, which tasks are in flight and which pairs share a file.
 - **`test/walkthrough.test.ts`:** journal entries, how the gate picks the walkthrough's sections and the checks list in the walkthrough prompt.

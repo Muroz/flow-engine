@@ -24,7 +24,7 @@
  *
  * Only MVP requirements reach the architecture, ADR and task nodes.
  */
-import type { FlowDeps, LogEntry, PlannedTask } from "@flows/core";
+import { docPaths, withRepoMap, type FlowDeps, type LogEntry, type PlannedTask } from "@flows/core";
 import { Annotation, END, MemorySaver, START, StateGraph, type BaseCheckpointSaver } from "@langchain/langgraph";
 import {
   adjustOption,
@@ -97,7 +97,9 @@ export type PlanningGraphOptions = {
   checkpointer?: BaseCheckpointSaver;
 };
 
-export function buildPlanningGraph(deps: FlowDeps, opts: PlanningGraphOptions) {
+export function buildPlanningGraph(rawDeps: FlowDeps, opts: PlanningGraphOptions) {
+  // Every planning call sees what the repo holds, so a plan names real paths.
+  const deps = withRepoMap(rawDeps);
   const detailDir = opts.detailDir ?? opts.outDir;
   return new StateGraph(PlanningAnnotation)
     .addNode("intake", intake)
@@ -114,7 +116,7 @@ export function buildPlanningGraph(deps: FlowDeps, opts: PlanningGraphOptions) {
     .addNode("breakdown", breakdown(deps))
     .addNode("checkCoverage", checkCoverage(deps))
     .addNode("approvePlan", approvePlan(detailDir))
-    .addNode("emit", emit(opts.outDir))
+    .addNode("emit", emit(opts.outDir, docPaths(deps.config)))
     .addEdge(START, "intake")
     .addEdge("intake", "assessBrief")
     .addConditionalEdges("assessBrief", afterAssess, ["writeRequirements", "askQuestions"])

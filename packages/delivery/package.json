@@ -3,11 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "exports": { ".": "./src/index.ts" },
+  "exports": {
+    ".": "./src/index.ts"
+  },
   "dependencies": {
     "@flows/core": "workspace:*",
+    "@flows/review": "workspace:*",
     "@langchain/core": "^1.0.0",
     "@langchain/langgraph": "^1.0.0",
-    "@flows/review": "workspace:*"
+    "yaml": "^2.5.0"
   }
 }

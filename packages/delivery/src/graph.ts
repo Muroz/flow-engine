@@ -1,7 +1,12 @@
 /**
  * The delivery graph — one planned task from plan to merge.
  *
- *   START → makePlan ◄──(revise)──────────────── approvePlan (gate)
+ *   START → assessContext ─(lacks context, or --shape)─► researchTask ⇄ clarifyTask (gate, ≤ 2 question rounds)
+ *              │ has context                                   ▼ no more questions, or proceed anyway
+ *              │                                           applyShape
+ *              ▼                                               │
+ *           makePlan ◄─────────────────────────────────────────┘
+ *              │      ◄──(revise)──────────────── approvePlan (gate)
  *              ▼                                    ▲      │ approve
  *           assessRisk ─(above autoApproveRisk)─────┘      ▼
  *              └─(otherwise)──────────────────────────► implement ◄───────────────────────────┐
@@ -31,11 +36,18 @@
  * one screen.
  * `explainWork` writes a plain-language walkthrough before you decide to merge.
  */
-import type { FlowDeps, LogEntry, PlannedTask, DiffSource } from "@flows/core";
+import { withRepoMap, type FlowDeps, type LogEntry, type PlannedTask, type DiffSource } from "@flows/core";
 import { buildReviewGraph } from "@flows/review";
 import { Annotation, END, MemorySaver, START, StateGraph, type BaseCheckpointSaver } from "@langchain/langgraph";
 import {
   afterChecks,
+  afterClarify,
+  afterContext,
+  afterResearch,
+  applyShape,
+  assessContext,
+  clarifyTask,
+  researchTask,
   afterEscalate,
   afterImplement,
   afterMerge,
@@ -61,6 +73,8 @@ export const DeliveryAnnotation = Annotation.Root({
   diffSource: Annotation<DiffSource>,
   base: Annotation<string>,
   runId: Annotation<string>,
+  forceShape: Annotation<boolean | undefined>,
+  shape: Annotation<DeliveryState["shape"]>,
   plan: Annotation<DeliveryPlan | undefined>,
   attempts: Annotation<number>({ reducer: (_a, b) => b, default: () => 0 }),
   attemptLimit: Annotation<number>({ reducer: (_a, b) => b, default: () => 0 }),
@@ -88,6 +102,11 @@ export function buildDeliveryGraph(deps: FlowDeps, opts: { checkpointer?: BaseCh
   const reviewGraph = buildReviewGraph(deps);
 
   return new StateGraph(DeliveryAnnotation)
+    .addNode("assessContext", assessContext(deps))
+    // Research reads the repo: the map in its prompt, and the repo tools.
+    .addNode("researchTask", researchTask(withRepoMap(deps, { toolTags: ["delivery.shape"] })))
+    .addNode("clarifyTask", clarifyTask)
+    .addNode("applyShape", applyShape)
     .addNode("makePlan", makePlan(deps))
     .addNode("assessRisk", assessRisk(deps))
     .addNode("approvePlan", approvePlan)
@@ -97,7 +116,11 @@ export function buildDeliveryGraph(deps: FlowDeps, opts: { checkpointer?: BaseCh
     .addNode("escalate", escalate(deps))
     .addNode("explainWork", explainWork(deps))
     .addNode("approveMerge", approveMerge(deps))
-    .addEdge(START, "makePlan")
+    .addEdge(START, "assessContext")
+    .addConditionalEdges("assessContext", afterContext, ["researchTask", "makePlan"])
+    .addConditionalEdges("researchTask", afterResearch, ["clarifyTask", "applyShape"])
+    .addConditionalEdges("clarifyTask", afterClarify, ["researchTask", "applyShape", END])
+    .addEdge("applyShape", "makePlan")
     .addEdge("makePlan", "assessRisk")
     .addConditionalEdges("assessRisk", afterRisk(deps), ["implement", "approvePlan"])
     .addConditionalEdges("approvePlan", afterPlanGate, ["makePlan", "implement", END])

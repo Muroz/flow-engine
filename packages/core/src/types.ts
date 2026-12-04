@@ -24,7 +24,12 @@ export type PlannedTask = {
   estimate?: "S" | "M" | "L";
   /** `todo` until delivery merges it (`done`) or an amendment drops it (`dropped`). A task with no status is `todo`. */
   status?: TaskStatus;
+  /** The issue an ad hoc task came from, which delivery comments on as the work moves. */
+  issue?: IssueRef;
 };
+
+/** A GitHub issue, as `gh` names it. */
+export type IssueRef = { number: number; url: string; repo?: string };
 
 export const TASK_STATUSES = ["todo", "done", "dropped"] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];

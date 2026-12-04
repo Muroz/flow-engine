@@ -15,8 +15,12 @@ export type ProjectConfig = {
   project: string;
   /** Absolute path of the code checkout the flows act on. */
   repoDir: string;
-  /** Absolute path where docs/prd.md, docs/adr/, plan/tasks.yaml live. */
+  /** Absolute path the document paths below are relative to: the repo, unless `artifacts:` moves them. */
   artifactsDir: string;
+  /** Where each planning document lives, relative to `artifactsDir`. See `resolvePaths`. */
+  paths: DocPaths;
+  /** How ad hoc tasks are named. */
+  tasks: { idPattern: string };
 
   models: {
     default: string;
@@ -85,6 +89,10 @@ export type ProjectConfig = {
     autoApproveRisk: "none" | "low" | "medium";
     /** Shell commands run after each implementation attempt, in the agent's worktree when there is one. */
     checks: string[];
+    /** The branch delivery starts from and merges into, when `--base` doesn't name one. Defaults to main. */
+    base?: string;
+    /** Comment on a task's issue when work starts and when it merges. On unless set to false. */
+    issueComments?: boolean;
     /**
      * Who writes the code. "diff-file" replays the diff from --diff-file (or
      * --base...--head) on every attempt, for demos and tests. "claude-code"
@@ -120,6 +128,42 @@ export type ProjectConfig = {
   standards: StandardRef[];
 };
 
+/** Where the planning documents live, each relative to `artifactsDir`. */
+export type DocPaths = { adrs: string; prd: string; tasks: string };
+
+/** Where an engine-planned repo keeps its documents. */
+export const LEGACY_PATHS: DocPaths = { adrs: "docs/adr", prd: "docs/prd.md", tasks: "plan/tasks.yaml" };
+/** Where an adopted repo keeps them when it has none of its own: one folder, out of the way. */
+export const ADOPTED_PATHS: DocPaths = { adrs: ".flows/adr", prd: ".flows/prd.md", tasks: ".flows/tasks.yaml" };
+/** ADR folders other tools use, checked in this order when `.flows.yaml` names none. */
+export const KNOWN_ADR_DIRS = ["docs/adr", "docs/adrs", "docs/decisions", "doc/adr", "docs/architecture/decisions", "adr", "decisions"];
+
+/** Ad hoc task ids: `T-` and three digits, unless `tasks.idPattern` says otherwise. */
+export const DEFAULT_TASK_ID_PATTERN = "^T-\\d{3}$";
+
+/**
+ * Each document's path. A path `.flows.yaml` names wins. Otherwise the path
+ * an engine-planned repo uses, when that file or folder exists; for ADRs,
+ * any folder another tool uses; and else the adopted default under `.flows/`.
+ * So a repo the engine planned keeps its layout, and a new one gets a single
+ * folder.
+ */
+export function resolvePaths(artifactsDir: string, declared: Partial<Record<keyof DocPaths, unknown>> = {}, exists: (path: string) => boolean = existsSync): DocPaths {
+  const pick = (key: keyof DocPaths, candidates: string[]): string => {
+    const named = declared[key];
+    if (typeof named === "string" && named.trim()) return named.trim().replace(/\/+$/, "");
+    return candidates.find((c) => exists(join(artifactsDir, c))) ?? ADOPTED_PATHS[key];
+  };
+  return {
+    adrs: pick("adrs", KNOWN_ADR_DIRS),
+    prd: pick("prd", [LEGACY_PATHS.prd]),
+    tasks: pick("tasks", [LEGACY_PATHS.tasks]),
+  };
+}
+
+/** The config's document paths, or an engine-planned repo's when a hand-built config has none. */
+export const docPaths = (config: Pick<ProjectConfig, "paths">): DocPaths => config.paths ?? LEGACY_PATHS;
+
 export type StandardRef = {
   /** Relative to the artifacts folder, such as docs/standards/testing.md. */
   path: string;
@@ -140,7 +184,7 @@ export function parseStandards(raw: unknown): StandardRef[] {
   });
 }
 
-const DEFAULTS: Omit<ProjectConfig, "project" | "repoDir" | "artifactsDir"> = {
+const DEFAULTS: Omit<ProjectConfig, "project" | "repoDir" | "artifactsDir" | "paths" | "tasks"> = {
   // Slugs from https://openrouter.ai/models. Keep the reviewer on a different vendor from the implementer.
   models: {
     default: "anthropic/claude-sonnet-5.5",
@@ -208,6 +252,8 @@ export function loadConfig(repoDir: string, artifactsDir?: string): ProjectConfi
     delivery: { ...DEFAULTS.delivery, ...(raw.delivery ?? {}) },
     conventions: raw.conventions ?? DEFAULTS.conventions,
     standards: parseStandards(raw.standards),
+    paths: resolvePaths(declaredArtifacts, raw.paths ?? {}),
+    tasks: { idPattern: typeof raw.tasks?.idPattern === "string" ? raw.tasks.idPattern : DEFAULT_TASK_ID_PATTERN },
     claudeCodeModel: raw.claudeCode?.model ?? DEFAULTS.claudeCodeModel,
   };
 }

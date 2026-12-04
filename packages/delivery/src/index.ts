@@ -5,3 +5,6 @@ export * from "./walkthrough";
 export { unmetDependencies, worktreeDiff, worktreePath } from "./agents/claude-code";
 export { registerDeliveryMocks } from "./mocks";
 export * from "./overlap";
+export * from "./doctor";
+export * from "./issues";
+export * from "./doctor-fixes";

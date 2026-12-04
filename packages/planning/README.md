@@ -1,6 +1,6 @@
 # @flows/planning
 
-The planning package holds two LangGraph graphs that write the files delivery and review read: `docs/prd.md`, `docs/adr/*.md` and `plan/tasks.yaml`.
+The planning package holds two LangGraph graphs that write the files delivery and review read: the PRD, the ADRs and the task list. They sit at `docs/prd.md`, `docs/adr/` and `plan/tasks.yaml` unless `paths` in `.flows.yaml` puts them elsewhere; see [Configuration](../../docs/configuration.md#project-and-paths).
 
 - **First plan.** `flows plan --brief <file>` turns a client brief into a PRD, ADRs and a task list. It has four gates.
 - **Amend mode.** `flows plan --amend <file>` turns feedback on a delivered app into new requirements, ADRs and tasks, and writes them into the existing plan. It has two gates.
@@ -8,6 +8,8 @@ The planning package holds two LangGraph graphs that write the files delivery an
 A gate is a point where the graph stops and waits for your decision. Plain code makes every routing decision. Models only draft text, and a judge answers yes-or-no questions with a probability.
 
 Every node runs offline too, with the mock replies in `src/mocks.ts`. The prompts live in `prompts/planning/`.
+
+Every model call in both graphs carries a repo map after its prompt: the files git tracks, as a folder tree with counts, the commands the repo's manifests define, its test folders, its ADRs and its standards. `repoMap` in @flows/core builds it once per run, and `withRepoMap` adds it, so a plan names paths that exist. For a repo with no files yet, as when you plan from a brief, the map is empty and the prompt is unchanged. Amend mode's task drafting, `amend.tasks`, also gets Read, Grep and Glob on the repo, since its criteria name files and current behaviour.
 
 ## Running a plan
 

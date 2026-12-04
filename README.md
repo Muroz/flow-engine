@@ -83,7 +83,16 @@ Without `--yes`, each human gate asks you in the terminal. Every gate also offer
 
    The CLI resolves relative paths against the folder you run it from, so `--repo .` works. `bin/flows` runs the CLI directly rather than through `pnpm --silent`, which would turn review's exit code 2 into 1.
 
-3. From your project folder, review your branch:
+3. From your project folder, ask the doctor what the repo needs, and let it write `.flows.yaml`:
+
+   ```bash
+   flows doctor --repo .
+   flows doctor --repo . --fix config
+   ```
+
+   It reads the repo's own manifests for checks, such as `package.json` scripts or `Cargo.toml`, and flags a test script that would hang in watch mode. A repo the engine didn't plan needs no PRD, ADRs or task list: planning reads the code, and `flows deliver --describe` turns a request into a task.
+
+4. Review your branch:
 
    ```bash
    flows review --repo . --base main --head my-branch
@@ -108,7 +117,9 @@ To try delivery, set `delivery.agent: claude-code` in a low-risk project's `.flo
 | Command | What it does |
 |---|---|
 | `flows review --repo <dir> [--base main --head HEAD \| --diff-file <f>] [--task <id>]` | Reviews a diff. With `--task`, the spec reviewer checks the diff against that task's acceptance criteria. |
-| `flows deliver --repo <dir> --task <id> [--base main] [--diff-file <f>]` | Takes one task from plan to merge gate. `delivery.agent` in `.flows.yaml` picks who writes the code. Warns when the task shares a file with a task in flight. |
+| `flows deliver --repo <dir> --task <id> [--base main] [--diff-file <f>] [--shape]` | Takes one task from plan to merge gate. `delivery.agent` in `.flows.yaml` picks who writes the code. Warns when the task shares a file with a task in flight. A task the judge finds short of context is shaped first: researched in the code, with questions for you; `--shape` forces that. |
+| `flows deliver --repo <dir> --describe "<request>" \| --issue <n> [--id <id>]` | Delivers work no plan holds. Shaping turns the request, or the GitHub issue, into a task with acceptance criteria, asking you what the code can't answer. `--id` names the task; without it, the id comes from `tasks.idPattern`. An issue gets a comment when work starts and when it merges. |
+| `flows doctor --repo <dir> [--quiet] [--json] [--fix config\|standards\|adrs] [--dry-run] [--write]` | Says what a repo needs before the engine can work in it, grouped by whether it blocks delivery, weakens review or is only for information, each with its fix. It exits 1 when anything blocks delivery. `--fix config` writes `.flows.yaml` from the checks it detects. `--fix standards` drafts the conventions the code keeps, each `Proposed` until you accept it. `--fix adrs` rewrites ADRs in other formats into the engine's template, as a proposal unless you pass `--write`. |
 | `flows plan --repo <dir> --brief <file> [--write]` | Turns a brief into a PRD, ADRs and tasks. Writes a proposal under `runs/` unless you pass `--write`. |
 | `flows plan --repo <dir> --amend <file> [--include-follow-ups] [--write]` | Turns feedback on a delivered plan into new requirements, ADRs and tasks, written into the existing plan. `--include-follow-ups` adds the follow-ups the reviews left open. Writes a proposal under `runs/` unless you pass `--write`. |
 | `flows tasks --repo <dir> [--done T-001,T-002] [--sync]` | Prints the task list and marks which tasks are done, dropped or ready to start. `--sync` marks done every task the delivery journal shows as merged. It also lists paths in open tasks that don't fit the repo, and exits 1 when there are any, and pairs of tasks in flight or ready that change the same files. Needs no keys. |

@@ -6,9 +6,28 @@
 import type { FlowDeps } from "@flows/core";
 import { END } from "@langchain/langgraph";
 import type { DeliveryState } from "../state";
+import { SHAPE_ROUNDS } from "./shape-task";
 import { attemptsLeft, overBudget, stuckFindings } from "./shared";
 
 const riskRank = (r: string) => ["none", "low", "medium", "high"].indexOf(r);
+
+/** After `assessContext`: a task that lacks context is researched; one that has it goes to the plan. */
+export const afterContext = (s: DeliveryState) => (s.shape?.needed ? "researchTask" : "makePlan");
+
+/**
+ * After `researchTask`: questions or a conflict open the clarify gate,
+ * within `SHAPE_ROUNDS`; otherwise, or once the rounds are spent, the draft
+ * becomes the task.
+ */
+export const afterResearch = (s: DeliveryState) =>
+  (s.shape!.questions.length || s.shape!.feasibility === "conflict") && s.shape!.round <= SHAPE_ROUNDS ? "clarifyTask" : "applyShape";
+
+/**
+ * After `clarifyTask`: reject ends the run, proceed anyway takes the draft,
+ * and answers go to another research round. The round after the last
+ * question round drafts with your answers and asks nothing more.
+ */
+export const afterClarify = (s: DeliveryState) => (s.outcome === "rejected" ? END : s.shape!.proceed ? "applyShape" : "researchTask");
 
 /**
  * Skips the plan gate when the plan's risk is at or below

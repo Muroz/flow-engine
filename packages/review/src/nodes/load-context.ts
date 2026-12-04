@@ -1,4 +1,4 @@
-import { adrsAddedBy, changedFiles, filterDiff, loadAdrs, loadStandards, logEntry, reviewIgnore, type FlowDeps } from "@flows/core";
+import { adrsAddedBy, changedFiles, docPaths, filterDiff, loadAdrs, loadStandards, logEntry, reviewIgnore, type FlowDeps } from "@flows/core";
 import { REVIEWERS, roundDiff, roundScope } from "../reviewers";
 import type { ReviewContext, ReviewState, ReviewUpdate } from "../state";
 
@@ -26,7 +26,7 @@ export const loadContext =
     const allAdrs = loadAdrs(deps.config);
     const files = changedFiles(diff);
     const standards = loadStandards(deps.config);
-    const newAdrs = adrsAddedBy(state.input.diff);
+    const newAdrs = adrsAddedBy(state.input.diff, docPaths(deps.config).adrs);
     const whole: ReviewContext = { diff, files, skipped, task, adrs, allAdrs, newAdrs, conventions: deps.config.conventions, standards, prior, delta };
     const scope = deps.config.review.laterRounds === "changed" ? roundScope(whole) : undefined;
     const shown = scope ? roundDiff(diff, delta) : diff;

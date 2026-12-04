@@ -3,9 +3,11 @@
  * flows — run a flow against a project.
  *
  *   flows review  --repo <dir> [--diff-file f | --base main --head HEAD] [--task T-002]
- *   flows deliver --repo <dir> --task T-002 [--diff-file f] [--base main]
+ *   flows deliver --repo <dir> --task T-002 [--diff-file f] [--base main] [--shape]
+ *   flows deliver --repo <dir> --describe "text" | --issue 123 [--id WEB-12] [--shape]   ad hoc work, shaped first
  *   flows plan    --repo <dir> --brief brief.md [--write]
  *   flows plan    --repo <dir> --amend feedback.md [--include-follow-ups] [--write]
+ *   flows doctor  --repo <dir> [--quiet] [--json] [--fix config] [--dry-run]   what the repo needs, read-only unless --fix
  *   flows tasks   --repo <dir> [--done T-001,T-002] [--sync]     task DAG, with paths that don't fit the repo
  *   flows explain --repo <dir> --task T-002 [--diff-file f | --base main --head HEAD]
  *   flows adrs    --repo <dir>            ADR statuses and links, with broken links
@@ -18,8 +20,9 @@
  * Relative paths resolve against the directory you ran the command from, even
  * through `pnpm --dir <engine> flows …` (pnpm sets INIT_CWD to that directory).
  */
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import YAML from "yaml";
 import { loadPlanningRows, loadRows, reportText, taskText } from "./report";
 import { parseArgs } from "node:util";
 import {
@@ -45,9 +48,22 @@ import {
   totalCost,
   writeRunFile,
   type DiffSource,
+  docPaths,
+  generateTaskId,
+  taskIdProblem,
 } from "@flows/core";
 import {
+  adHocTask,
+  CONVENTION_REVIEWERS,
+  CONVENTIONS_PATH,
+  conventionsText,
+  convertAdrs,
+  draftConventions,
+  readIssue,
   buildDeliveryGraph,
+  diagnose,
+  draftConfig,
+  formatReport,
   describeOverlap,
   inFlight,
   overlappingPairs,
@@ -75,7 +91,7 @@ const { positionals, values: args } = parseArgs({
     repo: { type: "string" },
     artifacts: { type: "string" },
     "diff-file": { type: "string" },
-    base: { type: "string", default: "main" },
+    base: { type: "string" },
     head: { type: "string", default: "HEAD" },
     task: { type: "string" },
     brief: { type: "string" },
@@ -89,6 +105,13 @@ const { positionals, values: args } = parseArgs({
     offline: { type: "boolean", default: false },
     "claude-code": { type: "boolean", default: false },
     yes: { type: "boolean", default: false },
+    fix: { type: "string" },
+    quiet: { type: "boolean", default: false },
+    "dry-run": { type: "boolean", default: false },
+    describe: { type: "string" },
+    issue: { type: "string" },
+    id: { type: "string" },
+    shape: { type: "boolean", default: false },
   },
 });
 
@@ -116,12 +139,14 @@ if (command === "resume") {
 }
 
 if (!command || !args.repo) {
-  console.error("usage: flows <review|deliver|plan|tasks|adrs|explain|report|runs|resume> --repo <dir> [options]  (see packages/cli/src/index.ts)");
+  console.error("usage: flows <review|deliver|plan|doctor|tasks|adrs|explain|report|runs|resume> --repo <dir> [options]  (see packages/cli/src/index.ts)");
   process.exit(1);
 }
 
 const abs = (p: string | undefined) => (p === undefined ? undefined : resolve(here, p));
 const config = loadConfig(abs(args.repo)!, abs(args.artifacts));
+// --base wins; then the repo's delivery.base; then main.
+args.base ??= config.delivery.base ?? "main";
 
 if (command === "report") {
   // No models needed: one row per delivery run, from the run folders.
@@ -154,6 +179,73 @@ if (command === "adrs") {
   }
   console.log(`\n${adrs.length} ADRs, all in the template's format, links consistent.`);
   process.exit(0);
+}
+
+if (command === "doctor") {
+  // No models needed: reads the repo and its config, and writes only with --fix.
+  const report = diagnose(config, args.base!);
+  if (args.fix === "standards" || args.fix === "adrs") {
+    const fixDeps = createDeps(config, { offline: args.offline, claudeCode: args["claude-code"] });
+    registerDeliveryMocks(fixDeps);
+    const today = new Date().toLocaleDateString("en-CA");
+    if (args.fix === "standards") {
+      const target = resolve(config.artifactsDir, CONVENTIONS_PATH);
+      if (existsSync(target)) {
+        console.error(`${target} already exists. Accept, edit or delete its conventions there; delete the file to draft them again.`);
+        process.exit(1);
+      }
+      console.log("Reading the repo for conventions it already keeps...");
+      const { conventions, costUsd } = await draftConventions(fixDeps);
+      const text = conventionsText(conventions, today);
+      if (!conventions.length) console.log("No convention held in two places or more; nothing drafted.");
+      else if (args["dry-run"]) console.log(`Would write ${target}:\n\n${text}`);
+      else {
+        mkdirSync(dirname(target), { recursive: true });
+        writeFileSync(target, text);
+        const file = resolve(config.artifactsDir, ".flows.yaml");
+        const doc = YAML.parseDocument(existsSync(file) ? readFileSync(file, "utf8") : "");
+        if (!doc.contents) doc.contents = doc.createNode({}) as never;
+        if (!doc.hasIn(["standards"])) doc.setIn(["standards"], doc.createNode([]));
+        (doc.getIn(["standards"]) as YAML.YAMLSeq).add(doc.createNode({ path: CONVENTIONS_PATH, reviewers: CONVENTION_REVIEWERS }));
+        writeFileSync(file, doc.toString());
+        console.log(`Drafted ${conventions.length} convention(s) in ${target}, each Status: Proposed, and listed the file under standards in .flows.yaml.`);
+        console.log("Reviewers enforce a convention once you change its status to Accepted.");
+      }
+      console.log(`cost $${(costUsd ?? 0).toFixed(2)}`);
+    } else {
+      console.log("Rewriting ADRs that aren't in the engine's template...");
+      const { converted, costUsd } = await convertAdrs(fixDeps, today);
+      if (!converted.length) console.log("No ADR needs converting.");
+      const out = args.write ? config.artifactsDir : resolve(ENGINE_ROOT, "runs", config.project, `${newRunId("doctor")}`, "proposed");
+      for (const c of converted) writeRunFile(out, c.path, c.text);
+      if (converted.length) {
+        console.log(
+          args.write
+            ? `Rewrote ${converted.length} ADR(s) in place: ${converted.map((c) => c.id).join(", ")}. Review them with git diff.`
+            : `Wrote ${converted.length} converted ADR(s) to ${out}. Compare with: diff -ru ${config.artifactsDir}/${docPaths(config).adrs} ${out}/${docPaths(config).adrs}\nApply them with --write.`,
+        );
+      }
+      console.log(`cost $${costUsd.toFixed(2)}`);
+    }
+    process.exit(0);
+  }
+  if (args.fix) {
+    if (args.fix !== "config") {
+      console.error(`flows doctor --fix takes config, standards or adrs, not ${args.fix}.`);
+      process.exit(1);
+    }
+    const file = resolve(config.artifactsDir, ".flows.yaml");
+    const draft = draftConfig(existsSync(file) ? readFileSync(file, "utf8") : undefined, config, report.detected, report.suggestedBase);
+    if (!draft.added.length) console.log(`${file} already has every key the doctor would add.`);
+    else if (args["dry-run"]) console.log(`Would add ${draft.added.join(", ")} to ${file}:\n\n${draft.text}`);
+    else {
+      writeFileSync(file, draft.text);
+      console.log(`Added ${draft.added.join(", ")} to ${file}. Review the checks, then run flows doctor again.`);
+    }
+    process.exit(0);
+  }
+  console.log(args.json ? JSON.stringify(report, null, 2) : formatReport(report, args.quiet));
+  process.exit(report.findings.some((f) => f.cost === "blocks") ? 1 : 0);
 }
 
 if (command === "tasks") {
@@ -197,13 +289,35 @@ registerDeliveryMocks(deps);
 registerPlanningMocks(deps);
 
 const diffSource: DiffSource = args["diff-file"] ? { diffFile: abs(args["diff-file"])! } : { base: args.base!, head: args.head! };
-const task = args.task ? findTask(config, args.task) : undefined;
+let task = args.task ? findTask(config, args.task) : undefined;
+if (command === "deliver" && (args.describe || args.issue)) {
+  if (args.task) {
+    console.error("deliver takes --task for a planned task, or --describe / --issue for an ad hoc one, not both. --id names an ad hoc task.");
+    process.exit(1);
+  }
+  // A resumed run already holds its task; only its id is needed here, and it was saved with the run.
+  const issue = args.issue && !resumed ? readIssue(args.issue, config.repoDir) : undefined;
+  const taken = [...loadTasks(config).map((t) => t.id), ...runTaskIds(config.project)];
+  const pattern = config.tasks.idPattern;
+  if (args.id && !resumed) {
+    const problem = taskIdProblem(args.id, pattern, taken);
+    if (problem) {
+      console.error(`${problem}. Pass another --id, or leave it out for a generated one.`);
+      process.exit(1);
+    }
+  }
+  const id = args.id ?? generateTaskId(pattern, taken);
+  if (!args.id) console.log(`No --id given, so this task is ${id}, from tasks.idPattern ${pattern}.`);
+  // Saved with the run, so a resume knows the task by the same id.
+  args.id = id;
+  task = adHocTask(id, args.describe ?? (issue ? "" : `issue ${args.issue}`), issue);
+}
 if (args.task && !task) {
-  console.error(`Task ${args.task} not found in ${config.artifactsDir}/plan/tasks.yaml`);
+  console.error(`Task ${args.task} not found in ${tasksPath(config)}`);
   process.exit(1);
 }
 if (command === "deliver" && !resumed && task && task.status !== "todo") {
-  console.error(`${task.id} is ${task.status} in plan/tasks.yaml, so there is nothing to deliver.`);
+  console.error(`${task.id} is ${task.status} in ${docPaths(config).tasks}, so there is nothing to deliver.`);
   process.exit(1);
 }
 
@@ -252,7 +366,7 @@ switch (command) {
   }
 
   case "deliver": {
-    if (!task) throw new Error("deliver needs --task");
+    if (!task) throw new Error("deliver needs --task, or --describe or --issue for ad hoc work");
     // An agent working without its dependencies' code has nothing to build on.
     const done = new Set([...loadTasks(config).filter((t) => t.status === "done").map((t) => t.id), ...loadJournal(config).map((j) => j.taskId)]);
     const unmet = resumed || deps.offline ? [] : unmetDependencies(config.repoDir, config.project, task.dependsOn, args.base!, done);
@@ -265,7 +379,7 @@ switch (command) {
     const runId = resumed?.runId ?? newRunId(`deliver-${task.id}`);
     setUsageLog(join(runDir(config, runId), "usage.jsonl"));
     const graph = buildDeliveryGraph(deps, { checkpointer: checkpointer() });
-    const final = await runGated<DeliveryState>(graph, { task, diffSource, base: args.base!, runId }, runId);
+    const final = await runGated<DeliveryState>(graph, { task, diffSource, base: args.base!, runId, ...(args.shape ? { forceShape: true } : {}) }, runId);
     if (!final) break;
     writeRunFile(runDir(config, runId), "state.json", JSON.stringify(final, null, 2));
     if (final.review?.report) writeRunFile(runDir(config, runId), "review.md", final.review.report);
@@ -339,4 +453,10 @@ function lastDelivery(taskId: string): Pick<DeliveryState, "plan" | "review" | "
     .reverse()
     .map((d) => JSON.parse(readFileSync(resolve(root, d, "state.json"), "utf8")) as DeliveryState);
   return states.find((s) => !s.log.some((e) => e.model?.startsWith("mock:")));
+}
+
+/** The task ids of every delivery run of the project, so a generated id doesn't reuse one an ad hoc run already took. */
+function runTaskIds(project: string): string[] {
+  const dir = resolve(ENGINE_ROOT, "runs", project);
+  return existsSync(dir) ? readdirSync(dir).flatMap((d) => d.match(/-deliver-(.+)$/)?.[1] ?? []) : [];
 }
