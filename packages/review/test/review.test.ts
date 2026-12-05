@@ -769,3 +769,20 @@ test("minor findings go to verifierMinor, a sample also goes to the verifier, an
   const picked = Array.from({ length: 400 }, (_, i) => sampledForShadow({ file: "f", title: `finding ${i}` }, 0.25)).filter(Boolean).length;
   assert.ok(picked > 70 && picked < 130, `about a quarter picked, got ${picked}`);
 });
+
+test("fileText reads a cited file, and says so for a folder instead of throwing", async () => {
+  const { fileText } = await import("../src/nodes/verify");
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "flows-verify-"));
+  try {
+    mkdirSync(join(dir, "e2e"));
+    writeFileSync(join(dir, "e2e", "a.spec.ts"), "test()\n");
+    assert.equal(fileText(dir, "e2e/a.spec.ts"), "test()\n");
+    assert.match(fileText(dir, "e2e"), /a folder, not a file/, "T-113's review stopped with EISDIR on a finding that cited e2e/");
+    assert.match(fileText(dir, "missing.ts"), /not in the checkout/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

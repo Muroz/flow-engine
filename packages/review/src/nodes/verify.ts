@@ -324,6 +324,8 @@ export function fileText(workdir: string | undefined, file: string | undefined):
   if (!workdir || !file) return "(not available; use the diff above)";
   const path = join(workdir, file);
   if (!path.startsWith(join(workdir, "/")) || !existsSync(path)) return "(not in the checkout; use the diff above)";
+  // A finding can cite a folder, such as `e2e/`; reading it threw EISDIR and stopped the whole run.
+  if (!statSync(path).isFile()) return "(a folder, not a file; use the diff above)";
   const text = readFileSync(path, "utf8");
   return text.length > FILE_LIMIT ? `${text.slice(0, FILE_LIMIT)}\n… (cut at ${FILE_LIMIT} characters)` : text;
 }
