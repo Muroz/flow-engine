@@ -84,6 +84,10 @@ export function detectChecks(repoDir: string): DetectedChecks {
     afterMerge.push(install);
     const run = (name: string) => (pm === "npm" ? `npm run ${name}` : `${pm} run ${name}`);
     for (const name of ["typecheck", "type-check", "tsc", "lint"]) if (scripts[name]) checks.push(run(name));
+    // The repo's own extra checks, such as portfolio's lint:colors, but never a script that rewrites files.
+    for (const name of Object.keys(scripts).sort()) {
+      if ((/^lint:/.test(name) || /^(format|fmt|prettier):?check$/.test(name)) && !/fix|write/.test(name)) checks.push(run(name));
+    }
     if (scripts.test && !/no test specified/.test(scripts.test)) {
       const fixed = watchModeFix(scripts.test);
       checks.push(fixed ? (pm === "npm" ? `npx ${fixed}` : `${pm} exec ${fixed}`) : pm === "npm" ? "npm test" : `${pm} test`);

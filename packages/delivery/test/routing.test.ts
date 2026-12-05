@@ -239,7 +239,7 @@ test("the agent and the planner see the allowed commands, and a script runner wh
   assert.match(commandsBrief(tools), /Shell commands: `pnpm test:\*`, `pnpm exec:\*`/);
   assert.match(commandsBrief(tools), /`pnpm exec` can run a script file/);
   assert.match(commandsBrief(["Read"]), /Shell commands: none[\s\S]*No listed command can run a script file/);
-  assert.deepEqual(agentTools({ checks: ["pnpm test"] }), ["Read", "Edit", "Write", "Glob", "Grep", "Bash(pnpm test)"]);
+  assert.deepEqual(agentTools({ checks: ["pnpm test"] }), ["Read", "Edit", "Write", "Glob", "Grep", "Bash(pnpm test:*)"], "a prefix, so the agent can run one test file");
   assert.deepEqual(agentTools({ checks: ["pnpm test"], agentTools: ["Read"] }), ["Read"]);
 });
 

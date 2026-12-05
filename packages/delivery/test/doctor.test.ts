@@ -44,6 +44,9 @@ test("detectChecks drafts checks for each ecosystem in the order delivery runs t
   assert.deepEqual(detectChecks(node), { ecosystems: ["node (npm)"], checks: ["npm install", "npm run lint", "npx vitest run", "npm run build"], afterMerge: ["npm install"] });
   const pnpm = repo(t, { "package.json": JSON.stringify({ scripts: { typecheck: "tsc", test: "vitest run" } }), "pnpm-lock.yaml": "" });
   assert.deepEqual(detectChecks(pnpm).checks, ["pnpm install", "pnpm run typecheck", "pnpm test"]);
+  // portfolio: its own color lint and a format check, but nothing that rewrites files.
+  const extra = repo(t, { "package.json": JSON.stringify({ scripts: { lint: "eslint src", "lint:fix": "eslint --fix", "lint:colors": "bash x.sh", "format:check": "prettier --check .", format: "prettier --write ." } }) });
+  assert.deepEqual(detectChecks(extra).checks, ["npm install", "npm run lint", "npm run format:check", "npm run lint:colors"]);
   assert.deepEqual(detectChecks(repo(t, { "Cargo.toml": "[package]\n" })).checks, ["cargo build", "cargo test"]);
   assert.deepEqual(detectChecks(repo(t, { "pyproject.toml": "[tool.ruff]\n", "uv.lock": "" })).checks, ["uv sync", "uv run ruff check .", "uv run pytest"]);
   assert.deepEqual(detectChecks(repo(t, { Makefile: "test:\n\tgo test\nlint:\n\tvet\n" })).checks, ["make lint", "make test"]);

@@ -16,9 +16,14 @@ import { claudeCodeModel, ENGINE_ROOT, isClaudeCodeModel } from "@flows/core";
 /** Read-only and edit tools the agent always gets. Checks are added per project. */
 export const BASE_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep"];
 
-/** The agent's tool allow-list: `delivery.agentTools`, or the base tools plus one Bash entry per check. */
+/**
+ * The agent's tool allow-list: `delivery.agentTools`, or the base tools plus
+ * one Bash prefix rule per check. A prefix lets the agent narrow a check,
+ * such as one test file: an exact rule denied the chill-ui pilot's
+ * `npx vitest run lib/components/Button/Button.test.tsx`.
+ */
 export function agentTools(delivery: { agentTools?: string[]; checks: string[] }): string[] {
-  return delivery.agentTools ?? [...BASE_TOOLS, ...delivery.checks.map((c) => `Bash(${c})`)];
+  return delivery.agentTools ?? [...BASE_TOOLS, ...delivery.checks.map((c) => `Bash(${c}:*)`)];
 }
 
 /** The shell commands an allow-list permits, such as "pnpm test:*", without the `Bash(...)` wrapper. */
