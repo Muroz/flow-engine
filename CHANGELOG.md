@@ -4,6 +4,8 @@ What changed in the engine, newest first. Each entry ends with its commit.
 
 ## 2026-12-05
 
+- An amend keeps task statuses set and tasks added while it ran, instead of writing back the task list it read at the start.
+- A review no longer stops when a finding cites a folder.
 - A task's diff is measured from the commit its branch shares with the base, so tasks merged while it waits no longer show as deleted in its review.
 - The agent is denied git on its own and through any package runner, and its prompt says why: the merge gate brings the base in.
 - Runs of the same project take turns running their checks, through a lock in `runs/<project>/checks.lock`, so one suite's load can't fail another's timing test. `delivery.checksLock: false` turns it off.

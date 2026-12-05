@@ -436,6 +436,7 @@ START → loadPlan → triageFeedback → settle (gate) ─(discard)─► END
 
 - **Reads:** everything `numberAndCheck` reads, and `feedbackPath`.
 - **Does:** builds the files again and writes them to the output folder. See [What emitAmend writes](#what-emitamend-writes). It also writes `changes.md` to the run folder again, with the same conflict sections the gate showed, so the conflicts you approved over stay on record.
+- **Task list changes since the plan was read:** it reads the task list again and `carryOverTasks` keeps what changed while the amend ran: a status a merge set, such as `done`, unless the amend changes that task too, and a task added since, such as an ad hoc one. The log line names each one. An amend that ran while merges landed wrote its old copy back and set two merged tasks to todo.
 - **Writes:** `emitted`. Log entry `amend.emit`.
 
 ### Routing

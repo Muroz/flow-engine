@@ -13,6 +13,7 @@
  *                 │                                               ▼
  *                 └─────────────────────────────────────── approveAmend 🙋 → emitAmend → END
  */
+import { join } from "node:path";
 import { docPaths, withRepoMap, type FlowDeps, type LogEntry } from "@flows/core";
 import { Annotation, END, MemorySaver, START, StateGraph, type BaseCheckpointSaver } from "@langchain/langgraph";
 import {
@@ -117,7 +118,7 @@ export function buildAmendGraph(rawDeps: FlowDeps, opts: AmendGraphOptions) {
     .addNode("numberAndCheck", numberAndCheck)
     .addNode("crossCheck", crossCheck(deps))
     .addNode("approveAmend", approveAmend(opts.detailDir))
-    .addNode("emitAmend", emitAmend(opts.outDir, opts.detailDir, docPaths(deps.config)))
+    .addNode("emitAmend", emitAmend(opts.outDir, opts.detailDir, docPaths(deps.config), join(deps.config.artifactsDir, docPaths(deps.config).tasks)))
     .addNode("refreshFeedback", refreshFeedback(deps))
     .addNode("resolveConflicts", resolveConflicts(deps))
     .addEdge(START, "loadPlan")

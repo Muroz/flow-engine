@@ -46,3 +46,21 @@ test("adrsAddedBy names only the ADRs a diff creates", () => {
   const diff = "--- /dev/null\n+++ b/docs/adr/0011-x.md\n--- a/docs/adr/0006-y.md\n+++ b/docs/adr/0006-y.md\n--- /dev/null\n+++ b/src/z.ts\n";
   assert.deepEqual(adrsAddedBy(diff), ["ADR-0011"]);
 });
+
+test("carryOverTasks keeps statuses set and tasks added while an amend ran", async () => {
+  const { carryOverTasks } = await import("../src/plan-files");
+  const item = (id: string, status: string, title = id) => `  - id: ${id}\n    status: ${status}\n    title: ${title}\n`;
+  const loaded = `tasks:\n${item("T-093", "todo")}${item("T-095", "todo")}${item("T-100", "todo")}`;
+  // The amend's copy: it rewrote T-100 and added T-113; it never saw the merges.
+  const built = `tasks:\n${item("T-093", "todo")}${item("T-095", "todo")}${item("T-100", "todo", "Reworded")}${item("T-113", "todo")}`;
+  // Meanwhile T-093 and T-095 merged, and an ad hoc task landed.
+  const current = `tasks:\n${item("T-093", "done")}${item("T-095", "done")}${item("T-100", "todo")}${item("A-384", "done")}`;
+  const out = carryOverTasks(built, loaded, current);
+  assert.match(out.text, /- id: T-093\n {4}status: done/);
+  assert.match(out.text, /- id: T-095\n {4}status: done/);
+  assert.match(out.text, /- id: T-100\n {4}status: todo\n {4}title: Reworded/, "the amend's own change stays");
+  assert.match(out.text, /- id: T-113\n/);
+  assert.match(out.text, /- id: A-384\n {4}status: done/, "a task added since is kept");
+  assert.deepEqual(out.notes, ["kept T-093 done, set since the plan was read", "kept T-095 done, set since the plan was read", "kept A-384, added since the plan was read"]);
+  assert.deepEqual(carryOverTasks(built, loaded, loaded), { text: built, notes: [] }, "nothing changed since: the amend's copy as it is");
+});

@@ -2,7 +2,7 @@
  * The amend graph's nodes. Generative nodes draft with placeholder ids;
  * `numberAndCheck` gives them real ids and checks the result in code.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import {
   layoutText,
@@ -23,6 +23,7 @@ import {
   type RelationKind,
   LEGACY_PATHS,
   type DocPaths,
+  carryOverTasks,
 } from "@flows/core";
 import { interrupt } from "@langchain/langgraph";
 import YAML from "yaml";
@@ -772,18 +773,24 @@ export const mapPath = (feedbackPath: string) => {
 
 /** Deterministic. Writes the PRD, tasks, changed ADRs and the feedback map to `outDir`. */
 export const emitAmend =
-  (outDir: string, detailDir: string, paths: DocPaths = LEGACY_PATHS) =>
+  (outDir: string, detailDir: string, paths: DocPaths = LEGACY_PATHS, currentTasks?: string) =>
   async (s: AmendState): Promise<AmendUpdate> => {
     const date = today();
     const x = amendInput(s, date);
     const built = buildFiles(x);
+    // The task list may have changed while the amend ran, as merges mark tasks done.
+    const now = currentTasks && existsSync(currentTasks) ? readFileSync(currentTasks, "utf8") : undefined;
+    const carried = now !== undefined ? carryOverTasks(built.tasksText, s.plan!.tasksText, now) : { text: built.tasksText, notes: [] };
     const files = [
       writeRunFile(outDir, paths.prd, built.prd),
-      writeRunFile(outDir, paths.tasks, built.tasksText),
+      writeRunFile(outDir, paths.tasks, carried.text),
       ...[...built.adrFiles].map(([file, text]) => writeRunFile(outDir, join(paths.adrs, file), text)),
       writeRunFile(outDir, mapPath(s.feedbackPath), `# Feedback, ${date}\n\nFrom ${basename(s.feedbackPath)}: each item and what answers it.\n\n${feedbackMapText(s.items, x.tasks.feedbackMap)}\n`),
     ];
     // The same file the gate showed, so the conflicts you approved over stay on record.
     writeRunFile(detailDir, "changes.md", changesText(x, built, s.items, s.problems) + conflictSections(s));
-    return { emitted: files, log: [logEntry("amend.emit", { note: `${files.length} files → ${outDir}` })] };
+    return {
+      emitted: files,
+      log: [logEntry("amend.emit", { note: `${files.length} files → ${outDir}${carried.notes.length ? `; ${carried.notes.join(", ")}` : ""}` })],
+    };
   };

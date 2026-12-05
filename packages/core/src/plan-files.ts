@@ -56,6 +56,47 @@ export function upsertTaskText(text: string, task: PlannedTask): string {
   return taskSpans(text).has(task.id) ? replaceTaskText(text, task) : appendTasksText(text, [task]);
 }
 
+/** Each task's list item in the file's text, by id, with its status (`todo` when the item has none). */
+export function taskItems(text: string): Map<string, { text: string; status: string }> {
+  return new Map(
+    [...taskSpans(text)].map(([id, span]) => {
+      const item = text.slice(span.start, span.end);
+      return [id, { text: item, status: /^    status: (\S+)/m.exec(item)?.[1] ?? "todo" }];
+    }),
+  );
+}
+
+/**
+ * Brings changes made to the task list after `loaded` was read into `built`,
+ * a new version written from `loaded`. A task whose status changed since,
+ * such as one a merge marked done, keeps its new status unless `built`
+ * changes it too, and a task added since, such as an ad hoc one, is kept.
+ * An amend that ran while merges landed wrote its old copy back and set two
+ * merged tasks to todo. Returns the text and one note per change.
+ */
+export function carryOverTasks(built: string, loaded: string, current: string): { text: string; notes: string[] } {
+  const was = taskItems(loaded);
+  const now = taskItems(current);
+  let text = built;
+  const notes: string[] = [];
+  for (const [id, item] of now) {
+    const before = was.get(id);
+    const ours = taskItems(text).get(id);
+    if (!before) {
+      if (!ours) {
+        text = `${text.replace(/\n*$/, "\n")}${item.text.replace(/\n*$/, "\n")}`;
+        notes.push(`kept ${id}, added since the plan was read`);
+      }
+      continue;
+    }
+    if (ours && item.status !== before.status && ours.status === before.status) {
+      text = setTaskStatusText(text, id, item.status as TaskStatus);
+      notes.push(`kept ${id} ${item.status}, set since the plan was read`);
+    }
+  }
+  return { text, notes };
+}
+
 /** Adds tasks at the end of the list. */
 export function appendTasksText(text: string, tasks: PlannedTask[]): string {
   const base = text.trim() ? text.replace(/\n*$/, "\n") : "tasks:\n";
