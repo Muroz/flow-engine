@@ -401,7 +401,8 @@ START → loadPlan → triageFeedback → settle (gate) ─(discard)─► END
 
 - **Reads:** `items`, `answers`, `reqs`, the new ADRs by clause, the ADRs you rejected, the done tasks by title, the todo tasks in full, the repo's files, the checks and its own problems and last draft. Prompt `amend-tasks.md`.
 - **Does:** drafts added tasks with placeholder ids such as `T-new-1`, updated todo tasks in full, dropped todo tasks with a reason, and the feedback map. See [Prompt rules for tasks](#prompt-rules-for-tasks). `asTask` fills missing fields, sets a missing or unknown risk to `medium` and keeps only the ids in each id list, so `ADR-0017 clause 1` becomes `ADR-0017`.
-- **Writes:** `tasks`. Log entry `amend.tasks`.
+- **Batches:** it drafts `TASK_BATCH` feedback items, 4, per model call, in order. Each call answers only its own items, sees the tasks the earlier calls drafted, so it can depend on them, and numbers its new tasks on from theirs. `mergeTaskDrafts` joins the batches, a later update or drop of the same task winning. In a fix round, `draftFor` shows each batch only the part of its last draft that answers its items. One call for a whole amendment ran past the output limit: Claude Code continues a reply that hits it in a new turn and returns only the last fragment.
+- **Writes:** `tasks`. One log entry `amend.tasks` per batch, such as `batch 2 of 3: 4 new, 1 updated, 0 dropped`. A reply that isn't readable JSON says so, such as "most likely cut off at the output limit", instead of reporting no tasks.
 
 #### `numberAndCheck`
 

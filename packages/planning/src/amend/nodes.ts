@@ -12,6 +12,7 @@ import {
   logEntry,
   modelFor,
   parseJsonReply,
+  unreadableReply,
   render,
   writeRunFile,
   type FlowDeps,
@@ -83,9 +84,9 @@ const numbered = (xs: string[]) => xs.map((x, i) => `${i + 1}. ${x}`).join("\n")
  * whole docs task, and each of three revises fixed what the owner named but
  * broke a task nobody had flagged.
  */
-export const problemsText = (s: Pick<AmendState, "problems" | "reqs" | "adrs" | "tasks">, node: Problem["node"]) => {
+export const problemsText = (s: Pick<AmendState, "problems" | "reqs" | "adrs" | "tasks">, node: Problem["node"], lastTasks?: TaskDraft) => {
   const mine = s.problems.filter((p) => p.node === node);
-  const last = { requirements: s.reqs, adrs: s.adrs.length ? s.adrs : undefined, tasks: s.tasks }[node];
+  const last = { requirements: s.reqs, adrs: s.adrs.length ? s.adrs : undefined, tasks: lastTasks ?? s.tasks }[node];
   const problems = mine.length ? `PROBLEMS IN YOUR LAST DRAFT, FIX THESE:\n${mine.map((p) => `- ${p.text}`).join("\n")}` : "";
   const draft =
     last === undefined
@@ -315,46 +316,107 @@ export const amendAdrs =
     return { adrs, log: [logEntry("amend.adrs", { model: res.model, costUsd: res.costUsd, note: `${adrs.length} new ADRs` })] };
   };
 
-/** Generative. New, updated and dropped tasks, and the answer to each feedback item. */
+/**
+ * Feedback items per task-drafting call. A whole amendment's tasks in one
+ * reply ran past the output limit: the plugin amend's 11 items came back
+ * cut off three times, and Claude Code's continuation kept only the last
+ * fragment. Each batch sees the tasks the earlier batches drafted.
+ */
+export const TASK_BATCH = 4;
+
+/** Generative. New, updated and dropped tasks, and the answer to each feedback item, drafted `TASK_BATCH` items at a time. */
 export const amendTasks =
   (deps: FlowDeps) =>
   async (s: AmendState): Promise<AmendUpdate> => {
-    const plan = s.plan!;
-    const rejected = s.verdicts.filter((v) => v.verdict === "reject");
-    const res = await deps.model.complete({
-      tag: "amend.tasks",
-      model: modelFor(deps.config, "planner"),
-      json: true,
-      system: "You break work into small, independently reviewable tasks with explicit dependencies.",
-      user: render(loadPrompt("planning/amend-tasks"), {
-        items: numbered(s.items),
-        answers: s.answers,
-        requirements: draftReqs(s.reqs),
-        new_adrs: s.adrs.length ? s.adrs.map((a) => [`${a.id}: ${a.title}`, ...a.clauses.map((c, i) => `  ${i + 1}. ${c}`)].join("\n")).join("\n") : "(none)",
-        rejected: rejected.length ? rejected.map((v) => `- ${v.id}: ${proposed(plan, v.id)?.ref.title ?? ""}${v.note ? ` (owner: ${v.note})` : ""}`).join("\n") : "(none)",
-        done: plan.tasks.filter((t) => t.status === "done").map((t) => `- ${t.id}: ${t.title}`).join("\n") || "(none)",
-        todo: YAML.stringify(plan.tasks.filter((t) => t.status === "todo")) || "(none)",
-        files: layoutText(plan.files ?? []),
-        checks: checksText(deps.config.delivery?.checks ?? [], plan.scripts ?? []),
-        problems: problemsText(s, "tasks"),
-      }),
-    });
-    const r = parseJsonReply<{ added?: any[]; updated?: any[]; dropped?: any[]; feedbackMap?: any[] }>(res.text, {});
-    const tasks: TaskDraft = {
-      added: (r.added ?? []).map((t, i) => asTask(t, /^T-new-\d+$/.test(String(t?.id)) ? String(t.id) : `T-new-${i + 1}`)),
-      updated: (r.updated ?? []).map((t) => asTask(t, String(t?.id))),
-      dropped: (r.dropped ?? []).map((d) => ({ id: String(d?.id), ...(d?.reason ? { reason: String(d.reason) } : {}) })),
-      feedbackMap: (r.feedbackMap ?? []).map((m) => ({
-        item: Number(m?.item),
-        answeredBy: Array.isArray(m?.answeredBy) ? m.answeredBy.map(String) : [],
-        ...(m?.note ? { note: String(m.note) } : {}),
-      })),
-    };
-    return {
-      tasks,
-      log: [logEntry("amend.tasks", { model: res.model, costUsd: res.costUsd, note: `${tasks.added.length} new, ${tasks.updated.length} updated, ${tasks.dropped.length} dropped` })],
-    };
+    const batches: number[][] = [];
+    for (let i = 0; i < s.items.length; i += TASK_BATCH) batches.push(s.items.slice(i, i + TASK_BATCH).map((_, j) => i + j));
+    if (!batches.length) batches.push([]);
+    let tasks: TaskDraft = { added: [], updated: [], dropped: [], feedbackMap: [] };
+    const log: LogEntry[] = [];
+    for (const [b, indexes] of batches.entries()) {
+      const { draft, entry } = await draftTaskBatch(deps, s, indexes, tasks, batches.length > 1 ? `batch ${b + 1} of ${batches.length}` : "");
+      tasks = mergeTaskDrafts(tasks, draft);
+      log.push(entry);
+    }
+    return { tasks, log };
   };
+
+/** Adds a batch's draft to the drafts so far: new tasks appended, a later update or drop of the same task winning. */
+export function mergeTaskDrafts(a: TaskDraft, b: TaskDraft): TaskDraft {
+  const byId = <T extends { id: string }>(xs: T[], ys: T[]) => [...xs.filter((x) => !ys.some((y) => y.id === x.id)), ...ys];
+  return {
+    added: byId(a.added, b.added),
+    updated: byId(a.updated, b.updated),
+    dropped: byId(a.dropped, b.dropped),
+    feedbackMap: [...a.feedbackMap.filter((m) => !b.feedbackMap.some((n) => n.item === m.item)), ...b.feedbackMap],
+  };
+}
+
+/**
+ * The part of the last task draft that answers these feedback items, so a
+ * batch revises its own tasks and doesn't redraft another batch's. Drops go
+ * with the first batch.
+ */
+export function draftFor(last: TaskDraft, indexes: number[], first: boolean): TaskDraft {
+  const items = new Set(indexes.map((i) => i + 1));
+  const map = last.feedbackMap.filter((m) => items.has(m.item));
+  const ids = new Set(map.flatMap((m) => m.answeredBy));
+  return {
+    added: last.added.filter((t) => ids.has(t.id)),
+    updated: last.updated.filter((t) => ids.has(t.id)),
+    dropped: first ? last.dropped : [],
+    feedbackMap: map,
+  };
+}
+
+async function draftTaskBatch(deps: FlowDeps, s: AmendState, indexes: number[], sofar: TaskDraft, label: string) {
+  const plan = s.plan!;
+  const rejected = s.verdicts.filter((v) => v.verdict === "reject");
+  const next = sofar.added.length + 1;
+  const res = await deps.model.complete({
+    tag: "amend.tasks",
+    model: modelFor(deps.config, "planner"),
+    json: true,
+    system: "You break work into small, independently reviewable tasks with explicit dependencies.",
+    user: render(loadPrompt("planning/amend-tasks"), {
+      items: indexes.map((i) => `${i + 1}. ${s.items[i]}`).join("\n") || "(none)",
+      drafted: sofar.added.length
+        ? sofar.added.map((t) => `- ${t.id}: ${t.title} (${t.acceptanceCriteria.length} criteria; dependsOn ${t.dependsOn.join(", ") || "none"})`).join("\n")
+        : "(none)",
+      next_id: `T-new-${next}`,
+      answers: s.answers,
+      requirements: draftReqs(s.reqs),
+      new_adrs: s.adrs.length ? s.adrs.map((a) => [`${a.id}: ${a.title}`, ...a.clauses.map((c, i) => `  ${i + 1}. ${c}`)].join("\n")).join("\n") : "(none)",
+      rejected: !indexes.length || indexes[0] === 0 ? (rejected.length ? rejected.map((v) => `- ${v.id}: ${proposed(plan, v.id)?.ref.title ?? ""}${v.note ? ` (owner: ${v.note})` : ""}`).join("\n") : "(none)") : "(handled in an earlier batch)",
+      done: plan.tasks.filter((t) => t.status === "done").map((t) => `- ${t.id}: ${t.title}`).join("\n") || "(none)",
+      todo: YAML.stringify(plan.tasks.filter((t) => t.status === "todo")) || "(none)",
+      files: layoutText(plan.files ?? []),
+      checks: checksText(deps.config.delivery?.checks ?? [], plan.scripts ?? []),
+      problems: problemsText(s, "tasks", s.tasks && indexes.length < s.items.length ? draftFor(s.tasks, indexes, indexes[0] === 0) : undefined),
+    }),
+  });
+  const r = parseJsonReply<{ added?: any[]; updated?: any[]; dropped?: any[]; feedbackMap?: any[] }>(res.text, {});
+  const broken = unreadableReply(res.text);
+  const draft: TaskDraft = {
+    added: (r.added ?? []).map((t, i) => asTask(t, /^T-new-\d+$/.test(String(t?.id)) ? String(t.id) : `T-new-${next + i}`)),
+    updated: (r.updated ?? []).map((t) => asTask(t, String(t?.id))),
+    dropped: (r.dropped ?? []).map((d) => ({ id: String(d?.id), ...(d?.reason ? { reason: String(d.reason) } : {}) })),
+    feedbackMap: (r.feedbackMap ?? []).map((m) => ({
+      item: Number(m?.item),
+      answeredBy: Array.isArray(m?.answeredBy) ? m.answeredBy.map(String) : [],
+      ...(m?.note ? { note: String(m.note) } : {}),
+    })),
+  };
+  const prefix = label ? `${label}: ` : "";
+  return {
+    draft,
+    entry: logEntry("amend.tasks", {
+      model: res.model,
+      costUsd: res.costUsd,
+      note: broken ? `${prefix}no tasks: ${broken}` : `${prefix}${draft.added.length} new, ${draft.updated.length} updated, ${draft.dropped.length} dropped`,
+    }),
+  };
+}
 
 /** Models leave fields out or give the wrong type; fill them so checks and files never see "undefined". */
 export function asTask(t: any, id: string): PlannedTask {

@@ -495,3 +495,45 @@ test("a revise picks up items added to the feedback file, and leaves the items a
   assert.match(tasks.user, /3\. Let me print the list/, "the task draft maps the new item");
   assert.ok(state.problems.some((p: any) => /feedback item 3 has no answer/.test(p.text)), "the check holds the map to the new item");
 });
+
+test("amend tasks are drafted a few feedback items at a time, each batch seeing what the earlier ones drafted", async () => {
+  const { amendTasks, TASK_BATCH, draftFor, mergeTaskDrafts } = await import("../src/amend/nodes");
+  const prompts: string[] = [];
+  let call = 0;
+  const deps = {
+    config: { models: { default: "m" }, delivery: { checks: [] } },
+    model: {
+      complete: async (req: { user: string }) => {
+        prompts.push(req.user);
+        call++;
+        // Each batch drafts one task for its first item, numbered from where the last batch stopped.
+        const first = Number(/TO ANSWER NOW[^\n]*\n(\d+)\./.exec(req.user)![1]);
+        const next = /number new tasks from T-new-(\d+)/.exec(req.user)![1];
+        return {
+          text: JSON.stringify({
+            added: [{ id: `T-new-${next}`, title: `Task for item ${first}`, acceptanceCriteria: ["x"], dependsOn: call > 1 ? ["T-new-1"] : [] }],
+            updated: call === 2 ? [{ id: "T-010", title: "Updated twice", acceptanceCriteria: ["b"] }] : call === 1 ? [{ id: "T-010", title: "Updated once", acceptanceCriteria: ["a"] }] : [],
+            feedbackMap: Array.from({ length: TASK_BATCH }, (_, i) => ({ item: first + i, answeredBy: [`T-new-${next}`] })),
+          }),
+          model: "m",
+        };
+      },
+    },
+  } as never;
+  const items = Array.from({ length: 9 }, (_, i) => `item ${i + 1}`);
+  const s = { items, answers: "", verdicts: [], adrs: [], problems: [], plan: { tasks: [], files: [], scripts: [] } } as never;
+  const out = await amendTasks(deps)(s);
+  assert.equal(prompts.length, 3, "9 items in batches of 4: three calls");
+  assert.match(prompts[1]!, /TO ANSWER NOW[^\n]*\n5\. item 5\n6\. item 6/);
+  assert.doesNotMatch(prompts[1]!, /^1\. item 1$/m, "a batch maps only its own items");
+  assert.match(prompts[1]!, /- T-new-1: Task for item 1/, "and sees the tasks drafted before it");
+  assert.match(prompts[2]!, /number new tasks from T-new-3/);
+  assert.deepEqual(out.tasks!.added.map((t) => t.id), ["T-new-1", "T-new-2", "T-new-3"]);
+  assert.deepEqual(out.tasks!.updated.map((t) => t.title), ["Updated twice"], "a later batch's update of the same task wins");
+  assert.equal(out.log!.length, 3);
+  assert.match(out.log![0]!.note!, /^batch 1 of 3: 1 new, 1 updated, 0 dropped$/);
+
+  const last = mergeTaskDrafts(out.tasks!, { added: [], updated: [], dropped: [{ id: "T-020" }], feedbackMap: [] });
+  assert.deepEqual(draftFor(last, [4, 5, 6, 7], false).added.map((t) => t.id), ["T-new-2"], "a fix round shows a batch only its own tasks");
+  assert.deepEqual(draftFor(last, [4, 5, 6, 7], false).dropped, [], "drops go with the first batch");
+});

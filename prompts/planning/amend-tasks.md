@@ -3,7 +3,7 @@ Change the task list so the plan delivers the changed requirements and ADRs. The
 A coding agent builds each task from its description and acceptance criteria alone, and six reviewers check the result against them. Anything the task leaves open, a reviewer will fill in with its own idea. So say exactly what is in and out.
 
 Rules:
-- **Ids:** a new task gets a placeholder id, "T-new-1", "T-new-2" and so on; code assigns the real ids. New requirement and ADR placeholders (R-new-1, ADR-new-1) are valid references.
+- **Ids:** a new task gets a placeholder id, "T-new-1", "T-new-2" and so on, starting from the number given below; code assigns the real ids. New requirement and ADR placeholders (R-new-1, ADR-new-1) are valid references.
 - **Description:** two to four sentences: what the task delivers, why, and what it trusts or assumes.
 - **Requirements and decisions:** the requirement ids it serves and the ADRs it must respect. Cite one clause as "ADR-0001 clause 3".
 - **Dependencies:** dependsOn lists the tasks that must be merged first, done or new. Keep the graph shallow.
@@ -19,8 +19,11 @@ Rules:
 - **Rejected decisions:** for each ADR the owner rejected, add a task that changes the code that follows it.
 - **Feedback map:** for every feedback item by number, the requirements and tasks that answer it, or an empty list with a note saying why nothing changes.
 
-FEEDBACK ITEMS:
+FEEDBACK ITEMS TO ANSWER NOW (the others are answered in another call; map only these):
 {{items}}
+
+TASKS ALREADY DRAFTED FOR OTHER FEEDBACK ITEMS. Depend on them where a new task needs their work, never repeat them, and number new tasks from {{next_id}}:
+{{drafted}}
 
 OWNER'S ANSWERS AND NOTES:
 {{answers}}

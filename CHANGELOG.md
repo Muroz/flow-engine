@@ -4,6 +4,7 @@ What changed in the engine, newest first. Each entry ends with its commit.
 
 ## 2026-12-05
 
+- Amend mode drafts tasks four feedback items at a time, each batch seeing the tasks before it. A whole amendment's tasks in one reply ran past the output limit, and the plugin amend came back with no tasks three times. A reply cut off like that now says so in the log. Claude Code calls allow 64k output tokens per reply.
 - Shaping sees the checks and the agent's commands, and writes a criterion about a command passing only for one of those. A repo rule with no runnable check becomes a criterion about the change itself.
 - An ad hoc task starts at low risk, so a small one can pass the plan gate; the drafted risk and the judge may still raise it.
 - `flows doctor --run-checks` runs the checks once on the base in a scratch worktree and blocks on one that already fails.

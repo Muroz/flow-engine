@@ -291,12 +291,21 @@ export class ClaudeCodeClient implements ModelClient {
 }
 
 /**
+ * The most output tokens one reply may have. Claude Code's own default is
+ * 32k, and an amendment's task list ran past it: the JSON was cut off, read
+ * as nothing, and the amend reported 0 tasks. `CLAUDE_CODE_MAX_OUTPUT_TOKENS`
+ * in your environment still wins.
+ */
+export const CLAUDE_CODE_MAX_OUTPUT = "64000";
+
+/**
  * Spawns `claude` from the system temp folder, so it never picks up a
  * project's CLAUDE.md. Async, so fan-out nodes run their calls in parallel.
  */
 export const runClaudeCli: ClaudeRunner = (args, input) =>
   new Promise((resolve, reject) => {
-    const child = spawn("claude", args, { cwd: tmpdir(), stdio: ["pipe", "pipe", "pipe"], timeout: 10 * 60_000 });
+    const env = { ...process.env, CLAUDE_CODE_MAX_OUTPUT_TOKENS: process.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS ?? CLAUDE_CODE_MAX_OUTPUT };
+    const child = spawn("claude", args, { cwd: tmpdir(), env, stdio: ["pipe", "pipe", "pipe"], timeout: 10 * 60_000 });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (d) => (stdout += d));
@@ -359,6 +368,26 @@ export class MockModelClient implements ModelClient {
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
 /** Pull the first JSON object out of a model reply (tolerates ```json fences and prose). */
+/**
+ * Why a JSON reply can't be read, or undefined when it can. A reply cut off
+ * at the output limit has an opening brace and no closing one; say so, so
+ * a step that gets nothing back can tell an empty answer from a broken one.
+ */
+export function unreadableReply(text: string): string | undefined {
+  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/);
+  const candidate = fenced?.[1] ?? text;
+  const start = candidate.indexOf("{");
+  const end = candidate.lastIndexOf("}");
+  const size = `${text.length} characters`;
+  if (start === -1) return `the reply holds no JSON object (${size})`;
+  try {
+    JSON.parse(candidate.slice(start, end + 1));
+    return undefined;
+  } catch {
+    return `the reply's JSON doesn't parse (${size}), most likely cut off at the output limit; it ends: ${JSON.stringify(text.slice(-120))}`;
+  }
+}
+
 export function parseJsonReply<T>(text: string, fallback: T): T {
   const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/);
   const candidate = fenced?.[1] ?? text;

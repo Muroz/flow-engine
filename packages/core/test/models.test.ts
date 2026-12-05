@@ -215,3 +215,16 @@ test("every call through the recording client lands in the run's usage log, with
     ],
   );
 });
+
+test("unreadableReply tells a reply cut off mid-JSON from a readable or empty one", async () => {
+  const { unreadableReply } = await import("../src/models");
+  assert.equal(unreadableReply('{"added": []}'), undefined);
+  assert.equal(unreadableReply('Here it is:\n```json\n{"added": [1]}\n```'), undefined);
+  assert.match(unreadableReply('{"added": [{"id": "T-new-1", "title": "Plugin regis')!, /doesn't parse \(\d+ characters\), most likely cut off at the output limit; it ends: ".*Plugin regis"/);
+  assert.match(unreadableReply("I drafted the tasks above.")!, /holds no JSON object/);
+});
+
+test("the Claude Code CLI gets a higher per-reply output limit unless the environment sets one", async () => {
+  const { CLAUDE_CODE_MAX_OUTPUT } = await import("../src/models");
+  assert.equal(CLAUDE_CODE_MAX_OUTPUT, "64000");
+});
