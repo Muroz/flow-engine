@@ -428,7 +428,7 @@ Each task gets one git worktree, under the engine's git-ignored `runs/<project>/
   > **Warning:** each `diff-file` attempt runs `git reset --hard` and `git clean -fd` in the task's worktree, sparing only `delivery.copyToWorktree` files. Don't switch a task from `claude-code` to `diff-file` while the agent's work there is uncommitted.
 
 - **`claude-code`** runs `claude -p` headless in the worktree with `--output-format stream-json`, `--permission-mode acceptEdits` and a 30-minute limit. [docs/wiring.md](../../docs/wiring.md#3-coding-agent) explains how to turn it on.
-  - **Tools:** `--allowedTools` gets `delivery.agentTools`, or by default `Read`, `Edit`, `Write`, `Glob` and `Grep` plus one `Bash(<check>)` rule per check. The planner sees the same list.
+  - **Tools:** `--allowedTools` gets `delivery.agentTools`, or by default `Read`, `Edit`, `Write`, `Glob` and `Grep` plus one `Bash(<check>:*)` prefix rule per check, so the agent can narrow a check to one file. The planner sees the same list.
   - **Model:** a `claude-code/<model>` value in `models.implementer` picks `--model`, without any `@effort` suffix. Otherwise it uses `claudeCode.model`, which defaults to `opus`. `default` leaves the choice to Claude Code.
   - **Progress:** the CLI prints one line per tool the agent uses, such as `Edit src/app/page.tsx` or `Bash pnpm test`, with paths relative to the worktree.
 
