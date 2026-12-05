@@ -271,6 +271,8 @@ Delivery also still reads `Declined: <title> — <reason>` and `Blocked: <title>
 
 ### runChecks
 
+Runs of the same project take turns running their checks: `withChecksLock` in `src/checks-lock.ts` holds `runs/<project>/checks.lock` for the length of the suite, and a run that finds it taken waits, saying whose checks it waits for. A lock whose process is gone, or that is older than an hour, is taken over. Four suites at once made repo-dashboard's 100-repo timing test miss by a few hundred milliseconds, and three tasks each spent two rounds on it. `delivery.checksLock: false` turns it off. `flows doctor --run-checks` takes the same lock.
+
 Deterministic. `src/nodes/run-checks.ts`.
 
 - **Reads:** `workdir`. Config: `delivery.checks`.
@@ -555,5 +557,6 @@ Run them with `pnpm test` from the engine root.
 - **`test/doctor.test.ts`:** watch-mode detection, check detection for each ecosystem, allow-list matching, and the findings and `--fix config` on repos shaped like the pilots.
 - **`test/doctor-fixes.test.ts`:** proposed conventions kept from reviewers, convention docs, and drafting conventions and converting ADRs with a fake model.
 - **`test/shape.test.ts`:** when a task is shaped, the shaping routes, `applyShape`, `recordDone`, ad hoc tasks and the `gh` calls with a fake `gh`.
+- **`test/checks-lock.test.ts`:** suites of one project never overlap, and a lock left by a dead or stale run is taken over.
 - **`test/overlap.test.ts`:** the files a task names, the files a worktree changed, which tasks are in flight and which pairs share a file.
 - **`test/walkthrough.test.ts`:** journal entries, how the gate picks the walkthrough's sections and the checks list in the walkthrough prompt.

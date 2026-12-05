@@ -4,6 +4,10 @@ What changed in the engine, newest first. Each entry ends with its commit.
 
 ## 2026-12-05
 
+- Runs of the same project take turns running their checks, through a lock in `runs/<project>/checks.lock`, so one suite's load can't fail another's timing test. `delivery.checksLock: false` turns it off.
+- The amend's cross-check reads six tasks per call, in parallel, so it finds every conflict in one pass instead of one per revise.
+- The amend approve gate offers `resolve` when conflicts are left: one call applies your choice to just the requirements, ADR clauses and tasks they name, and checks only those tasks again.
+- A fix round drafts again only the task batches a problem names, and an empty task draft sends its problems back to the task step, not the ADRs.
 - Amend mode drafts tasks four feedback items at a time, each batch seeing the tasks before it. A whole amendment's tasks in one reply ran past the output limit, and the plugin amend came back with no tasks three times. A reply cut off like that now says so in the log. Claude Code calls allow 64k output tokens per reply.
 - Shaping sees the checks and the agent's commands, and writes a criterion about a command passing only for one of those. A repo rule with no runnable check becomes a criterion about the change itself.
 - An ad hoc task starts at low risk, so a small one can pass the plan gate; the drafted risk and the judge may still raise it.

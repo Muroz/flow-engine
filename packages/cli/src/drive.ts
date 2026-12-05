@@ -55,7 +55,7 @@ export const PAUSE = "pause";
 /** Choices that throw work away ask for confirmation first. */
 const CONFIRM = new Set(["discard", "reject", "abort"]);
 /** Choices that mean nothing without notes. */
-const NEEDS_NOTES = new Set(["revise", "adjust"]);
+const NEEDS_NOTES = new Set(["revise", "adjust", "resolve"]);
 
 /**
  * Runs `input` on thread `threadId`, or, when `input` is undefined, picks up

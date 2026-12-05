@@ -14,6 +14,7 @@ import YAML from "yaml";
 import { adrDir, allAdrs, docPaths, prdPath, tasksPath, type ProjectConfig } from "@flows/core";
 import { agentTools, shellCommands } from "./agents/claude-code";
 import { conventionDocs } from "./doctor-fixes";
+import { withChecksLock } from "./checks-lock";
 import { runCommand } from "./nodes/run-checks";
 
 export type FindingCost = "blocks" | "weakens" | "info";
@@ -376,13 +377,17 @@ export async function runBaseChecks(
     for (const name of config.delivery.copyToWorktree ?? []) {
       if (existsSync(join(config.repoDir, name))) copyFileSync(join(config.repoDir, name), join(dir, name));
     }
-    for (const command of config.delivery.checks) {
-      const started = Date.now();
-      const { code, output } = await run(command, dir);
-      const tail = output.trim().split("\n").slice(-4).join("\n");
-      results.push({ command, code, seconds: (Date.now() - started) / 1000, tail });
-      if (code !== 0) break;
-    }
+    const suite = async () => {
+      for (const command of config.delivery.checks) {
+        const started = Date.now();
+        const { code, output } = await run(command, dir);
+        const tail = output.trim().split("\n").slice(-4).join("\n");
+        results.push({ command, code, seconds: (Date.now() - started) / 1000, tail });
+        if (code !== 0) break;
+      }
+    };
+    if (config.delivery.checksLock === false) await suite();
+    else await withChecksLock(config.project, "flows doctor", suite);
   } finally {
     try {
       git("worktree", "remove", "--force", dir);

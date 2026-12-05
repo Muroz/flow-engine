@@ -26,7 +26,7 @@ import {
 } from "@flows/core";
 import { interrupt } from "@langchain/langgraph";
 import YAML from "yaml";
-import { conflictText, findConflicts } from "../conflicts";
+import { conflictText, findConflicts, type Conflict } from "../conflicts";
 import { checksText } from "../quality";
 import { asClauses } from "../nodes/write-adrs";
 import {
@@ -66,8 +66,12 @@ export type AmendState = {
   /** Conflicts `crossCheck` sent back and the task draft settled by following the plan. The gate lists them. */
   settled: string[];
   conflictRounds: number;
+  /** Task ids the next `crossCheck` checks, set by a settlement so it checks only what it changed. Empty: every changed task. */
+  recheck?: string[];
   fixRounds: number;
-  decision?: "approve" | "revise" | "discard";
+  decision?: "approve" | "revise" | "resolve" | "discard";
+  /** Your choice at the approve gate for the conflicts left, which `resolveConflicts` applies. */
+  resolveNotes?: string;
   emitted: string[];
   log: LogEntry[];
 };
@@ -333,13 +337,52 @@ export const amendTasks =
     if (!batches.length) batches.push([]);
     let tasks: TaskDraft = { added: [], updated: [], dropped: [], feedbackMap: [] };
     const log: LogEntry[] = [];
+    const rerun = batchesToRedraft(s, batches);
     for (const [b, indexes] of batches.entries()) {
-      const { draft, entry } = await draftTaskBatch(deps, s, indexes, tasks, batches.length > 1 ? `batch ${b + 1} of ${batches.length}` : "");
+      const label = batches.length > 1 ? `batch ${b + 1} of ${batches.length}` : "";
+      if (!rerun.has(b)) {
+        // No problem or conflict names this batch's tasks or items: its last draft stands.
+        tasks = mergeTaskDrafts(tasks, draftFor(s.tasks!, indexes, b === 0));
+        log.push(logEntry("amend.tasks", { note: `${label}: kept, no problem names it` }));
+        continue;
+      }
+      const { draft, entry } = await draftTaskBatch(deps, s, indexes, tasks, label);
       tasks = mergeTaskDrafts(tasks, draft);
       log.push(entry);
     }
     return { tasks, log };
   };
+
+/**
+ * The batches a fix round has to draft again: those whose tasks or feedback
+ * items a task problem names, by real id or placeholder. In the plugin
+ * amend, one problem about one task sent all three batches back. A first
+ * draft, a revise (which clears the problems) or a problem that names no
+ * task or item redrafts every batch.
+ */
+export function batchesToRedraft(s: Pick<AmendState, "plan" | "reqs" | "adrs" | "tasks" | "problems">, batches: number[][]): Set<number> {
+  const all = new Set(batches.map((_, b) => b));
+  const problems = s.problems.filter((p) => p.node === "tasks");
+  if (!s.tasks || !problems.length) return all;
+  const ids = numbering(s.plan!, s.reqs ?? { added: [], reworded: [], superseded: [] }, s.adrs, s.tasks);
+  const toPlaceholder = new Map([...ids].map(([placeholder, real]) => [real, placeholder]));
+  const named = new Set<string>();
+  const items = new Set<number>();
+  for (const p of problems) {
+    const tasks = [...p.text.matchAll(/\bT-(?:new-)?\d+\b/g)].map((m) => toPlaceholder.get(m[0]) ?? m[0]);
+    const its = [...p.text.matchAll(/feedback item (\d+)/g)].map((m) => Number(m[1]));
+    if (!tasks.length && !its.length) return all;
+    tasks.forEach((t) => named.add(t));
+    its.forEach((i) => items.add(i));
+  }
+  const out = new Set<number>();
+  batches.forEach((indexes, b) => {
+    const own = draftFor(s.tasks!, indexes, b === 0);
+    const touches = [...own.added, ...own.updated].some((t) => named.has(t.id)) || indexes.some((i) => items.has(i + 1));
+    if (touches) out.add(b);
+  });
+  return out.size ? out : all;
+}
 
 /** Adds a batch's draft to the drafts so far: new tasks appended, a later update or drop of the same task winning. */
 export function mergeTaskDrafts(a: TaskDraft, b: TaskDraft): TaskDraft {
@@ -372,7 +415,9 @@ export function draftFor(last: TaskDraft, indexes: number[], first: boolean): Ta
 async function draftTaskBatch(deps: FlowDeps, s: AmendState, indexes: number[], sofar: TaskDraft, label: string) {
   const plan = s.plan!;
   const rejected = s.verdicts.filter((v) => v.verdict === "reject");
-  const next = sofar.added.length + 1;
+  // Past every placeholder in use, including those of later batches a fix round keeps.
+  const used = [...sofar.added, ...(s.tasks?.added ?? [])].map((t) => Number(/^T-new-(\d+)$/.exec(t.id)?.[1] ?? 0));
+  const next = Math.max(0, ...used) + 1;
   const res = await deps.model.complete({
     tag: "amend.tasks",
     model: modelFor(deps.config, "planner"),
@@ -477,6 +522,25 @@ export const numberAndCheck = async (s: AmendState): Promise<AmendUpdate> => {
   };
 };
 
+/**
+ * Tasks per conflict-check call. One call over a whole amendment's 29 tasks
+ * reported a different one or two conflicts each pass, and each new one
+ * cost a $5 revise: all three were in the first draft. Smaller batches, run
+ * in parallel and each checked against every other task, find them at once.
+ */
+export const CROSS_BATCH = 6;
+
+/** One entry per conflict, when two batches report the same one from both sides. */
+export function dedupeConflicts(cs: Conflict[]): Conflict[] {
+  const seen = new Set<string>();
+  return cs.filter((c) => {
+    const key = [c.taskId, c.conflictsWith].sort().join("|") + `|${c.text.toLowerCase().slice(0, 60)}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 /** How many times `crossCheck` sends its conflicts back to the task draft before the gate shows what's left. */
 export const MAX_CONFLICT_ROUNDS = 1;
 
@@ -494,24 +558,41 @@ export const crossCheck =
     const x = amendInput(s, today());
     const built = buildFiles(x);
     const changed = new Set([...x.tasks.added, ...x.tasks.updated].map((t) => t.id));
+    // After a settlement, only the tasks it touched need checking again.
+    const toCheck = built.tasks.filter((t) => (s.recheck?.length ? s.recheck.includes(t.id) : changed.has(t.id)));
     const live = built.adrRefs.filter((a) => !/superseded|deprecated|rejected/i.test(a.status ?? ""));
-    const r = await findConflicts(deps, {
-      tag: "amend.conflicts",
-      requirements: built.requirements.filter((q) => !q.supersededBy).map((q) => `- ${q.id}: ${q.text}`).join("\n"),
-      adrs: live.map((a) => adrBrief(a)).join("\n\n"),
-      tasks: built.tasks.filter((t) => changed.has(t.id)),
-      others: built.tasks.filter((t) => t.status === "todo" && !changed.has(t.id)),
-    });
+    const requirements = built.requirements.filter((q) => !q.supersededBy).map((q) => `- ${q.id}: ${q.text}`).join("\n");
+    const adrs = live.map((a) => adrBrief(a)).join("\n\n");
+    const batches: (typeof toCheck)[] = [];
+    for (let i = 0; i < toCheck.length; i += CROSS_BATCH) batches.push(toCheck.slice(i, i + CROSS_BATCH));
+    const results = await Promise.all(
+      batches.map((batch) =>
+        findConflicts(deps, {
+          tag: "amend.conflicts",
+          requirements,
+          adrs,
+          tasks: batch,
+          others: built.tasks.filter((t) => (t.status === "todo" || changed.has(t.id)) && !batch.includes(t)),
+        }),
+      ),
+    );
+    const r = {
+      conflicts: dedupeConflicts(results.flatMap((x) => x.conflicts)),
+      model: results.find((x) => x.model)?.model,
+      costUsd: results.reduce((sum, x) => sum + (x.costUsd ?? 0), 0) || undefined,
+    };
     const conflicts = r.conflicts.map(conflictText);
     // A run checkpointed before these fields existed has neither.
     const rounds = s.conflictRounds ?? 0;
     const sendBack = conflicts.length > 0 && rounds < MAX_CONFLICT_ROUNDS;
-    const log = [logEntry("amend.crossCheck", { model: r.model, costUsd: r.costUsd, note: conflicts.length ? `${conflicts.length} conflict(s)${sendBack ? ", sent back to the task draft" : ""}` : "no conflicts", details: conflicts.length ? conflicts : undefined })];
-    if (!sendBack) return { conflicts, log };
+    const checked = `${toCheck.length} task(s) in ${batches.length} batch(es)`;
+    const log = [logEntry("amend.crossCheck", { model: r.model, costUsd: r.costUsd, note: conflicts.length ? `${conflicts.length} conflict(s) in ${checked}${sendBack ? ", sent back to the task draft" : ""}` : `no conflicts in ${checked}`, details: conflicts.length ? conflicts : undefined })];
+    if (!sendBack) return { conflicts, recheck: [], log };
     return {
       conflicts: [],
       settled: [...(s.settled ?? []), ...conflicts],
       conflictRounds: rounds + 1,
+      recheck: [],
       fixRounds: 0,
       problems: [...s.problems, ...conflicts.map((c) => ({ node: "tasks" as const, text: `${c} Settle it in the task: make the criterion agree with the requirement, ADR clause or other task it contradicts. Never settle it by contradicting an accepted requirement, ADR or the owner's answers.` }))],
       log,
@@ -556,18 +637,128 @@ export const approveAmend =
         ...x.tasks.dropped.map((t) => `- ${t.id} dropped${t.reason ? `: ${t.reason}` : ""}`),
         ...x.adrs.map((a) => `+ ${a.id} ${a.title}`),
         "",
+        ...(conflicts.length
+          ? ["resolve applies your notes to just the requirements, decision clauses and tasks the conflicts name, then checks those tasks again. It costs one call, where revise redrafts the whole amendment."]
+          : []),
         "revise sends your notes to each draft, which changes only what they name. Items you add to the feedback file first join the plan and its feedback map.",
       ].join("\n"),
-      options: ["approve", "revise", "discard"],
+      options: conflicts.length ? ["approve", "resolve", "revise", "discard"] : ["approve", "revise", "discard"],
       detailPath,
     });
     const decision = d.decision as AmendState["decision"];
     return {
       decision,
       ...(decision === "revise" ? { answers: `${s.answers}\n\nOwner's notes on the last draft:\n${d.notes ?? "(none)"}`, fixRounds: 0, problems: [], conflicts: [], settled: [], conflictRounds: 0 } : {}),
+      ...(decision === "resolve" ? { resolveNotes: d.notes ?? "", answers: `${s.answers}\n\nOwner's choice on conflicts:\n${d.notes ?? "(none)"}` } : {}),
       log: [logEntry("amend.approve", { note: d.decision })],
     };
   };
+
+/**
+ * Generative. Settles the conflicts left at the approve gate the way you
+ * chose, by editing only the requirements, new decision clauses and tasks
+ * they name, in one call. Then only the edited tasks are checked again. In
+ * the plugin amend, two settlements by revise cost about $5.40 each,
+ * because a revise redrafts requirements, ADRs and every task batch.
+ *
+ * Reads `conflicts`, `resolveNotes` and the drafts. Writes the drafts,
+ * `recheck`, and clears the conflicts.
+ */
+export const resolveConflicts =
+  (deps: FlowDeps) =>
+  async (s: AmendState): Promise<AmendUpdate> => {
+    const x = amendInput(s, today());
+    const conflicts = s.conflicts ?? [];
+    const named = new Set(conflicts.flatMap((c) => [...c.matchAll(/\b(?:T|R|ADR)-\d+\b/g)].map((m) => m[0])));
+    const res = await deps.model.complete({
+      tag: "amend.resolve",
+      model: modelFor(deps.config, "planner"),
+      json: true,
+      system: "You edit a software plan exactly as its owner decided, changing nothing else.",
+      user: render(loadPrompt("planning/amend-resolve"), {
+        conflicts: conflicts.map((c) => `- ${c}`).join("\n") || "(none)",
+        choice: s.resolveNotes?.trim() || "(none)",
+        requirements: draftReqs(x.reqs),
+        adrs: x.adrs.length ? x.adrs.map((a) => [`${a.id}: ${a.title}`, ...a.clauses.map((c, i) => `  ${i + 1}. ${c}`)].join("\n")).join("\n") : "(none)",
+        tasks: YAML.stringify([...x.tasks.added, ...x.tasks.updated, ...s.plan!.tasks.filter((t) => t.status === "todo")].filter((t) => named.has(t.id))) || "(none)",
+      }),
+    });
+    const r = parseJsonReply<{ requirements?: any[]; adrClauses?: any[]; tasks?: any[]; notes?: string }>(res.text, {});
+    const applied = applyResolution(s, r);
+    return {
+      ...applied.drafts,
+      recheck: [...new Set([...applied.tasks, ...conflicts.map((c) => c.split(":")[0]!.trim())])],
+      settled: [...(s.settled ?? []), ...conflicts.map((c) => `${c} Settled as you chose: ${s.resolveNotes?.trim() ?? ""}`)],
+      conflicts: [],
+      problems: [],
+      fixRounds: 0,
+      // What the recheck still finds goes to you, not back to a draft.
+      conflictRounds: MAX_CONFLICT_ROUNDS,
+      log: [
+        logEntry("amend.resolve", {
+          model: res.model,
+          costUsd: res.costUsd,
+          note: `${applied.changed.length} edit(s): ${applied.changed.join(", ") || "none"}${r.notes ? `; ${r.notes}` : ""}`,
+        }),
+      ],
+    };
+  };
+
+/**
+ * Applies a resolution's edits to the drafts, by real id: a requirement or
+ * task this amendment adds keeps its placeholder, an existing requirement is
+ * reworded, an existing todo task is updated, and a clause changes only in
+ * a decision this amendment adds. Returns the drafts, the real ids of the
+ * tasks it changed and a line per edit.
+ */
+export function applyResolution(
+  s: Pick<AmendState, "plan" | "reqs" | "adrs" | "tasks">,
+  r: { requirements?: any[]; adrClauses?: any[]; tasks?: any[] },
+): { drafts: Pick<AmendState, "reqs" | "adrs" | "tasks">; tasks: string[]; changed: string[] } {
+  const reqs = structuredClone(s.reqs ?? { added: [], reworded: [], superseded: [] });
+  const adrs = structuredClone(s.adrs);
+  const tasks = structuredClone(s.tasks ?? { added: [], updated: [], dropped: [], feedbackMap: [] });
+  const ids = numbering(s.plan!, reqs, adrs, tasks);
+  const placeholder = new Map([...ids].map(([p, real]) => [real, p]));
+  const changed: string[] = [];
+  const editedTasks: string[] = [];
+  for (const q of r.requirements ?? []) {
+    const real = String(q?.id ?? "");
+    const text = String(q?.text ?? "").trim();
+    if (!real || !text) continue;
+    const id = placeholder.get(real) ?? real;
+    const added = reqs.added.find((a) => a.id === id);
+    if (added) added.text = text;
+    else {
+      const old = reqs.reworded.find((w) => w.id === id);
+      if (old) old.text = text;
+      else if (s.plan!.requirements.some((p) => p.id === real)) reqs.reworded.push({ id: real, text });
+      else continue;
+    }
+    changed.push(real);
+  }
+  for (const c of r.adrClauses ?? []) {
+    const real = String(c?.id ?? "");
+    const adr = adrs.find((a) => a.id === (placeholder.get(real) ?? real));
+    const n = Number(c?.clause);
+    if (!adr || !Number.isInteger(n) || n < 1 || n > adr.clauses.length + 1 || !String(c?.text ?? "").trim()) continue;
+    adr.clauses[n - 1] = String(c.text).trim();
+    changed.push(`${real} clause ${n}`);
+  }
+  for (const t of r.tasks ?? []) {
+    const real = String(t?.id ?? "");
+    const id = placeholder.get(real) ?? real;
+    const list = tasks.added.some((a) => a.id === id) ? tasks.added : tasks.updated.some((u) => u.id === id) ? tasks.updated : undefined;
+    if (list) {
+      const i = list.findIndex((x) => x.id === id);
+      list[i] = { ...list[i]!, ...asTask(t, id), id };
+    } else if (s.plan!.tasks.some((p) => p.id === real && p.status === "todo")) tasks.updated.push(asTask(t, real));
+    else continue;
+    changed.push(real);
+    editedTasks.push(real);
+  }
+  return { drafts: { reqs, adrs, tasks }, tasks: editedTasks, changed };
+}
 
 /**
  * Where the feedback map goes: named after the feedback file, so two amends

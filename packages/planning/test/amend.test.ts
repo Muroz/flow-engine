@@ -250,6 +250,10 @@ test("problems go back to the earliest draft that caused one, at most twice", ()
   assert.equal(afterCheck(s({ problems: [{ node: "tasks", text: "x" }, { node: "adrs", text: "y" }] })), "amendAdrs");
   assert.equal(afterCheck(s({ problems: [{ node: "adrs", text: "y" }, { node: "requirements", text: "z" }] })), "amendRequirements");
   assert.equal(afterCheck(s({ problems: [{ node: "tasks", text: "x" }], fixRounds: 2 })), "crossCheck");
+  // The plugin amend: a cut-off task reply left no tasks, and the "no task creates this file" problems sent the ADRs back.
+  const empty = { added: [], updated: [], dropped: [], feedbackMap: [] };
+  assert.equal(afterCheck(s({ items: ["a"], tasks: empty, problems: [{ node: "adrs", text: "no task creates test/x.test.ts" }] })), "amendTasks");
+  assert.equal(afterCheck(s({ items: [], tasks: empty, problems: [{ node: "adrs", text: "y" }] })), "amendAdrs", "with no feedback, an empty draft is fine");
 });
 
 test("an offline amend runs both gates, fixes its own draft once and writes the proposal", async () => {
@@ -536,4 +540,126 @@ test("amend tasks are drafted a few feedback items at a time, each batch seeing 
   const last = mergeTaskDrafts(out.tasks!, { added: [], updated: [], dropped: [{ id: "T-020" }], feedbackMap: [] });
   assert.deepEqual(draftFor(last, [4, 5, 6, 7], false).added.map((t) => t.id), ["T-new-2"], "a fix round shows a batch only its own tasks");
   assert.deepEqual(draftFor(last, [4, 5, 6, 7], false).dropped, [], "drops go with the first batch");
+});
+
+test("the cross-check checks changed tasks in batches, in parallel, against every other task, and merges what they find", async () => {
+  const { crossCheck, CROSS_BATCH, dedupeConflicts } = await import("../src/amend/nodes");
+  const { config, runsDir } = fixture();
+  const plan = loadCurrentPlan(config, runsDir);
+  const added = Array.from({ length: 13 }, (_, i) => task({ id: `T-new-${i + 1}`, title: `Task ${i + 1}`, dependsOn: [] }));
+  const seen: string[] = [];
+  const deps = {
+    config,
+    model: {
+      complete: async (req: { user: string }) => {
+        seen.push(req.user);
+        // Every batch reports a conflict for its first task; one is reported twice, from both batches.
+        const first = /TASKS TO CHECK:\n- (T-\d+)/.exec(req.user)?.[1] ?? /TASKS TO CHECK:[\s\S]*?(T-\d+)/.exec(req.user)![1];
+        const conflicts = [{ taskId: first, text: "a criterion", conflictsWith: "R-001", why: "both can't hold", settle: "pick one" }];
+        return { text: JSON.stringify({ conflicts }), model: "m", costUsd: 0.1 };
+      },
+    },
+  } as unknown as FlowDeps;
+  const s = {
+    plan,
+    items: ["x"],
+    verdicts: [],
+    adrs: [],
+    reqs: { added: [], reworded: [], superseded: [] },
+    tasks: { added, updated: [], dropped: [], feedbackMap: [{ item: 1, answeredBy: added.map((t) => t.id) }] },
+    problems: [],
+    feedbackPath: join(runsDir, "feedback.md"),
+    conflictRounds: 1,
+  } as unknown as AmendState;
+  const out = await crossCheck(deps)(s);
+  assert.equal(seen.length, Math.ceil(13 / CROSS_BATCH), "13 changed tasks in batches of 6: three calls");
+  assert.equal(out.conflicts!.length, 3, "one from each batch, merged");
+  assert.match(out.log![0]!.note!, /3 conflict\(s\) in 13 task\(s\) in 3 batch\(es\)/);
+  assert.match(seen[1]!, /OTHER TASKS:[\s\S]*Task 1\b/, "a batch sees the tasks outside it");
+
+  const c = { taskId: "T-089", text: "only confirmWarning calls describe", conflictsWith: "R-101", why: "w", settle: "s" };
+  assert.equal(dedupeConflicts([c, { ...c }, { ...c, conflictsWith: "ADR-0047" }]).length, 2);
+
+  const rechecked = await crossCheck(deps)({ ...s, recheck: [out.conflicts![0]!.split(":")[0]!] } as AmendState);
+  assert.equal(seen.length, 4, "after a settlement only the tasks it touched are checked: one call");
+  assert.match(rechecked.log![0]!.note!, /in 1 task\(s\) in 1 batch/);
+});
+
+test("a fix round drafts again only the batches a task problem names, and keeps the rest", async () => {
+  const { amendTasks, batchesToRedraft } = await import("../src/amend/nodes");
+  const { config, runsDir } = fixture();
+  const plan = loadCurrentPlan(config, runsDir);
+  const t = (n: number) => task({ id: `T-new-${n}`, title: `Task ${n}`, dependsOn: [] });
+  const last = {
+    added: [t(1), t(2), t(3)],
+    updated: [],
+    dropped: [],
+    feedbackMap: [1, 2, 3, 4, 5, 6, 7, 8, 9].map((item) => ({ item, answeredBy: [`T-new-${item <= 4 ? 1 : item <= 8 ? 2 : 3}`] })),
+  };
+  const batches = [[0, 1, 2, 3], [4, 5, 6, 7], [8]];
+  const base = { plan, reqs: { added: [], reworded: [], superseded: [] }, adrs: [], tasks: last } as unknown as AmendState;
+  // T-new-2 becomes the plan's next real id, T-004, so a problem naming T-004 is batch 2's.
+  const real = numbering(plan, base.reqs!, [], last).get("T-new-2")!;
+  assert.deepEqual([...batchesToRedraft({ ...base, problems: [{ node: "tasks", text: `${real} (Task 2): names a missing file` }] }, batches)], [1]);
+  assert.deepEqual([...batchesToRedraft({ ...base, problems: [{ node: "tasks", text: "feedback item 9 has no answer in feedbackMap" }] }, batches)], [2]);
+  assert.deepEqual([...batchesToRedraft({ ...base, problems: [{ node: "tasks", text: "a cycle somewhere" }] }, batches)], [0, 1, 2], "a problem naming nothing redrafts all");
+  assert.deepEqual([...batchesToRedraft({ ...base, problems: [] }, batches)], [0, 1, 2], "a first draft or a revise drafts all");
+
+  const prompts: string[] = [];
+  const deps = {
+    config: { models: { default: "m" }, delivery: { checks: [] } },
+    model: {
+      complete: async (req: { user: string }) => {
+        prompts.push(req.user);
+        const next = /number new tasks from T-new-(\d+)/.exec(req.user)![1];
+        return { text: JSON.stringify({ added: [{ id: `T-new-${next}`, title: "Task 2, fixed", acceptanceCriteria: ["y"] }], feedbackMap: [5, 6, 7, 8].map((item) => ({ item, answeredBy: [`T-new-${next}`] })) }), model: "m" };
+      },
+    },
+  } as never;
+  const out = await amendTasks(deps)({ ...base, items: Array.from({ length: 9 }, (_, i) => `item ${i + 1}`), answers: "", verdicts: [], problems: [{ node: "tasks", text: `${real}: names a missing file` }] } as unknown as AmendState);
+  assert.equal(prompts.length, 1, "one call, for batch 2 only");
+  assert.match(prompts[0]!, /number new tasks from T-new-4/, "past every placeholder in use, so it can't collide with batch 3's T-new-3");
+  assert.deepEqual(out.tasks!.added.map((x) => `${x.id} ${x.title}`), ["T-new-1 Task 1", "T-new-4 Task 2, fixed", "T-new-3 Task 3"]);
+  assert.match(out.log![0]!.note!, /batch 1 of 3: kept, no problem names it/);
+});
+
+test("resolve edits only what the conflicts name, by real id, and rechecks just those tasks", async () => {
+  const { resolveConflicts, applyResolution } = await import("../src/amend/nodes");
+  const { config, runsDir } = fixture();
+  const plan = loadCurrentPlan(config, runsDir);
+  const tasks = { added: [task({ id: "T-new-1", title: "Registry" }), task({ id: "T-new-2", title: "Card slot" })], updated: [], dropped: [], feedbackMap: [{ item: 1, answeredBy: ["T-new-1", "T-new-2"] }] };
+  const reqs = { added: [{ id: "R-new-1", text: "No plugin process runs while none is enabled." }], reworded: [], superseded: [] };
+  const adrs = [{ id: "ADR-new-1", title: "Plugins", context: "c", clauses: ["Added by hand.", "Spawned by one runner."], consequences: "x", relations: [] }];
+  const ids = numbering(plan, reqs, adrs as never, tasks);
+  const [r1, t1, a1] = [ids.get("R-new-1")!, ids.get("T-new-1")!, ids.get("ADR-new-1")!];
+
+  const out = applyResolution({ plan, reqs, adrs: adrs as never, tasks }, {
+    requirements: [{ id: r1, text: "No plugin process runs while none is enabled, except the describe you confirm while adding one." }],
+    adrClauses: [{ id: a1, clause: 2, text: "Spawned by one runner, or once by the confirmed describe." }],
+    tasks: [{ id: t1, title: "Registry, with the confirmed describe", acceptanceCriteria: ["describe runs only after you confirm"] }],
+  });
+  assert.match(out.drafts.reqs!.added[0]!.text, /except the describe you confirm/);
+  assert.equal(out.drafts.reqs!.added[0]!.id, "R-new-1", "placeholders stay");
+  assert.equal(out.drafts.adrs![0]!.clauses[1], "Spawned by one runner, or once by the confirmed describe.");
+  assert.equal(out.drafts.tasks!.added[0]!.title, "Registry, with the confirmed describe");
+  assert.equal(out.drafts.tasks!.added[1]!.title, "Card slot", "a task the edit doesn't name stays");
+  assert.deepEqual(out.tasks, [t1]);
+  assert.equal(applyResolution({ plan, reqs, adrs: adrs as never, tasks }, { adrClauses: [{ id: "ADR-0001", clause: 1, text: "x" }] }).changed.length, 0, "an existing ADR can't be edited");
+
+  const deps = {
+    config,
+    model: { complete: async () => ({ text: JSON.stringify({ tasks: [{ id: t1, title: "Registry v2", acceptanceCriteria: ["a"] }] }), model: "m", costUsd: 0.2 }) },
+  } as unknown as FlowDeps;
+  const s = { plan, reqs, adrs, tasks, items: ["x"], verdicts: [], problems: [], feedbackPath: join(runsDir, "f.md"), conflicts: [`${t1}: "only confirm runs describe" contradicts ${r1}. why.`], settled: [], resolveNotes: "allow the confirmed describe" } as unknown as AmendState;
+  const res = await resolveConflicts(deps)(s);
+  assert.deepEqual(res.recheck, [t1], "only the edited and conflicting tasks are checked again");
+  assert.deepEqual(res.conflicts, []);
+  assert.match(res.settled![0]!, /Settled as you chose: allow the confirmed describe/);
+  assert.match(res.log![0]!.note!, new RegExp(`1 edit\\(s\\): ${t1}`));
+});
+
+test("resolve at the approve gate goes to resolveConflicts, which feeds the checks", async () => {
+  const { afterApprove } = await import("../src/amend/graph");
+  assert.equal(afterApprove({ decision: "resolve" } as AmendState), "resolveConflicts");
+  assert.equal(afterApprove({ decision: "revise" } as AmendState), "refreshFeedback");
 });

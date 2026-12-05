@@ -91,6 +91,8 @@ export type ProjectConfig = {
     checks: string[];
     /** The branch delivery starts from and merges into, when `--base` doesn't name one. Defaults to main. */
     base?: string;
+    /** Runs of the same project take turns running their checks, so one suite's load can't fail another's timing test. On unless set to false. */
+    checksLock?: boolean;
     /** Comment on a task's issue when work starts and when it merges. On unless set to false. */
     issueComments?: boolean;
     /**

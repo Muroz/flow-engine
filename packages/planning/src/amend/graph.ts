@@ -22,6 +22,7 @@ import {
   approveAmend,
   crossCheck,
   emitAmend,
+  resolveConflicts,
   loadPlan,
   numberAndCheck,
   refreshFeedback,
@@ -49,9 +50,11 @@ export const AmendAnnotation = Annotation.Root({
   problems: Annotation<Problem[]>({ reducer: last, default: () => [] }),
   conflicts: Annotation<string[]>({ reducer: last, default: () => [] }),
   settled: Annotation<string[]>({ reducer: last, default: () => [] }),
+  recheck: Annotation<string[]>({ reducer: last, default: () => [] }),
   conflictRounds: Annotation<number>({ reducer: last, default: () => 0 }),
   fixRounds: Annotation<number>({ reducer: last, default: () => 0 }),
   decision: Annotation<AmendState["decision"]>,
+  resolveNotes: Annotation<string | undefined>,
   emitted: Annotation<string[]>({ reducer: last, default: () => [] }),
   log: Annotation<LogEntry[]>({ reducer: concat, default: () => [] }),
 });
@@ -69,9 +72,16 @@ export const afterSettle = (s: AmendState) => (s.decision === "discard" ? END : 
  */
 export const afterCheck = (s: AmendState) => {
   if (!s.problems.length || s.fixRounds >= MAX_FIX_ROUNDS) return "crossCheck";
+  // An empty task draft for feedback that needs answers is the task step's fault: every "no task creates
+  // this file" problem then follows from it. In the plugin amend, those sent the ADRs back four times.
+  if (emptyTaskDraft(s)) return "amendTasks";
   if (s.problems.some((p) => p.node === "requirements")) return "amendRequirements";
   return s.problems.some((p) => p.node === "adrs") ? "amendAdrs" : "amendTasks";
 };
+
+/** No task added, updated or dropped, though there is feedback to answer. */
+export const emptyTaskDraft = (s: Pick<AmendState, "items" | "tasks">) =>
+  (s.items?.length ?? 0) > 0 && !!s.tasks && !s.tasks.added.length && !s.tasks.updated.length && !s.tasks.dropped.length;
 
 /**
  * Conflicts sent back go to the task draft; otherwise the gate. `crossCheck`
@@ -81,7 +91,8 @@ export const afterCheck = (s: AmendState) => {
 export const afterCross = (s: AmendState) => (s.fixRounds === 0 ? "amendTasks" : "approveAmend");
 
 /** approve writes the files, revise rereads the feedback and redrafts from the requirements, discard ends the run. */
-export const afterApprove = (s: AmendState) => (s.decision === "approve" ? "emitAmend" : s.decision === "revise" ? "refreshFeedback" : END);
+export const afterApprove = (s: AmendState) =>
+  s.decision === "approve" ? "emitAmend" : s.decision === "revise" ? "refreshFeedback" : s.decision === "resolve" ? "resolveConflicts" : END;
 
 export type AmendGraphOptions = {
   /** Where `emitAmend` writes: a proposal folder, or the artifacts folder with --write. */
@@ -108,6 +119,7 @@ export function buildAmendGraph(rawDeps: FlowDeps, opts: AmendGraphOptions) {
     .addNode("approveAmend", approveAmend(opts.detailDir))
     .addNode("emitAmend", emitAmend(opts.outDir, opts.detailDir, docPaths(deps.config)))
     .addNode("refreshFeedback", refreshFeedback(deps))
+    .addNode("resolveConflicts", resolveConflicts(deps))
     .addEdge(START, "loadPlan")
     .addEdge("loadPlan", "triageFeedback")
     .addEdge("triageFeedback", "settle")
@@ -117,7 +129,8 @@ export function buildAmendGraph(rawDeps: FlowDeps, opts: AmendGraphOptions) {
     .addEdge("amendTasks", "numberAndCheck")
     .addConditionalEdges("numberAndCheck", afterCheck, ["amendRequirements", "amendAdrs", "amendTasks", "crossCheck"])
     .addConditionalEdges("crossCheck", afterCross, ["amendTasks", "approveAmend"])
-    .addConditionalEdges("approveAmend", afterApprove, ["emitAmend", "refreshFeedback", END])
+    .addConditionalEdges("approveAmend", afterApprove, ["emitAmend", "refreshFeedback", "resolveConflicts", END])
+    .addEdge("resolveConflicts", "numberAndCheck")
     .addEdge("refreshFeedback", "amendRequirements")
     .addEdge("emitAmend", END)
     .compile({ checkpointer: opts.checkpointer ?? new MemorySaver() });

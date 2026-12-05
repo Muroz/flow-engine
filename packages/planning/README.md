@@ -401,6 +401,7 @@ START → loadPlan → triageFeedback → settle (gate) ─(discard)─► END
 
 - **Reads:** `items`, `answers`, `reqs`, the new ADRs by clause, the ADRs you rejected, the done tasks by title, the todo tasks in full, the repo's files, the checks and its own problems and last draft. Prompt `amend-tasks.md`.
 - **Does:** drafts added tasks with placeholder ids such as `T-new-1`, updated todo tasks in full, dropped todo tasks with a reason, and the feedback map. See [Prompt rules for tasks](#prompt-rules-for-tasks). `asTask` fills missing fields, sets a missing or unknown risk to `medium` and keeps only the ids in each id list, so `ADR-0017 clause 1` becomes `ADR-0017`.
+- **Fix rounds:** `batchesToRedraft` sends back only the batches whose tasks or feedback items a task problem names, by real id or placeholder; the others keep their last draft. A problem that names no task or item, a first draft and a revise draft every batch. New placeholders are numbered past every one in use, so a redrafted batch can't take a kept batch's ids.
 - **Batches:** it drafts `TASK_BATCH` feedback items, 4, per model call, in order. Each call answers only its own items, sees the tasks the earlier calls drafted, so it can depend on them, and numbers its new tasks on from theirs. `mergeTaskDrafts` joins the batches, a later update or drop of the same task winning. In a fix round, `draftFor` shows each batch only the part of its last draft that answers its items. One call for a whole amendment ran past the output limit: Claude Code continues a reply that hits it in a new turn and returns only the last fragment.
 - **Writes:** `tasks`. One log entry `amend.tasks` per batch, such as `batch 2 of 3: 4 new, 1 updated, 0 dropped`. A reply that isn't readable JSON says so, such as "most likely cut off at the output limit", instead of reporting no tasks.
 
@@ -416,8 +417,14 @@ START → loadPlan → triageFeedback → settle (gate) ─(discard)─► END
 #### `crossCheck`
 
 - **Reads:** the numbered drafts and built files, `problems`, `settled` and `conflictRounds`.
-- **Does:** calls `findConflicts` with tag `amend.conflicts`. It checks the new and updated tasks against three things: the requirements that aren't superseded, the live ADRs and the todo tasks the amendment leaves alone. A live ADR is one whose status isn't superseded, deprecated or rejected. The first time it finds conflicts, it sends them back to the task draft. See [Fix rounds and conflicts](#fix-rounds-and-conflicts).
-- **Writes:** when it sends conflicts back, `problems` (adding one task problem per conflict), `settled`, `conflictRounds`, `fixRounds: 0` and an empty `conflicts`. Otherwise, `conflicts`. Log entry `amend.crossCheck`.
+- **Does:** calls `findConflicts` with tag `amend.conflicts`, `CROSS_BATCH` (6) tasks per call, all calls in parallel, and merges what they find with `dedupeConflicts`. One call over a whole amendment found a different one or two conflicts each pass, so each new one cost a revise. After a `resolve`, it checks only the tasks in `recheck`. It checks the tasks against three things: the requirements that aren't superseded, the live ADRs and the todo tasks the amendment leaves alone. A live ADR is one whose status isn't superseded, deprecated or rejected. The first time it finds conflicts, it sends them back to the task draft. See [Fix rounds and conflicts](#fix-rounds-and-conflicts).
+- **Writes:** when it sends conflicts back, `problems` (adding one task problem per conflict), `settled`, `conflictRounds`, `fixRounds: 0` and an empty `conflicts`. Otherwise, `conflicts`. Either way, an empty `recheck`. Log entry `amend.crossCheck`, naming how many tasks it checked in how many batches.
+
+#### `resolveConflicts`
+
+- **Reads:** `conflicts`, `resolveNotes` and the drafts. Prompt `amend-resolve.md`.
+- **Does:** one call that applies your choice from the approve gate to just the requirements, new ADR clauses and tasks the conflicts name. `applyResolution` maps each edit from its real id back to the draft: a requirement or task the amendment adds keeps its placeholder, an existing requirement is reworded, an existing todo task is updated, and an ADR clause changes only in an ADR the amendment adds.
+- **Writes:** the drafts, `recheck` (the tasks it edited and the ones the conflicts named), `settled`, and clears `conflicts` and `problems`. It sets `conflictRounds` to its limit, so a conflict the recheck still finds comes back to you rather than to a draft. Log entry `amend.resolve`, then the flow goes on to `numberAndCheck`.
 
 #### `approveAmend` (gate)
 
@@ -440,12 +447,14 @@ The functions live in `src/amend/graph.ts`.
 | `settle` | `discard` | END, nothing written | `afterSettle` |
 | `settle` | `continue` | `amendRequirements` | `afterSettle` |
 | `numberAndCheck` | No problems, or `fixRounds` has reached `MAX_FIX_ROUNDS` (2) | `crossCheck` | `afterCheck` |
+| `numberAndCheck` | Problems, and the task draft is empty though there is feedback to answer | `amendTasks` | `afterCheck` |
 | `numberAndCheck` | A requirements problem | `amendRequirements` | `afterCheck` |
 | `numberAndCheck` | An ADR problem and no requirements problem | `amendAdrs` | `afterCheck` |
 | `numberAndCheck` | Only task problems | `amendTasks` | `afterCheck` |
 | `crossCheck` | `fixRounds` is 0, which only happens when `crossCheck` sent conflicts back | `amendTasks` | `afterCross` |
 | `crossCheck` | Otherwise | `approveAmend` | `afterCross` |
 | `approveAmend` | `approve` | `emitAmend` | `afterApprove` |
+| `approveAmend` | `resolve` | `resolveConflicts`, then `numberAndCheck` | `afterApprove` |
 | `approveAmend` | `revise` | `refreshFeedback`, then `amendRequirements` | `afterApprove` |
 | `approveAmend` | `discard` | END, nothing written | `afterApprove` |
 
@@ -525,6 +534,7 @@ The title gives the counts of new requirements, new ADRs and new and updated tas
 Options:
 
 - **`approve`** writes the files.
+- **`resolve`**, shown when conflicts are left, needs notes: your choice for each conflict. `resolveConflicts` applies it in one call and checks only the tasks it touched, where `revise` redrafts the whole amendment. In the plugin amend, each settlement by revise cost about $5.40.
 - **`revise`** adds your notes to `answers` under `Owner's notes on the last draft:`, resets the rounds, picks up any items you added to the feedback file through `refreshFeedback`, and redrafts from `amendRequirements`. To add a request, add it to the feedback file before you revise, so it gets a row in the feedback map; a request given only in the notes gets none. Each draft node gets its last draft through `problemsText`, so it changes only what your notes name.
 - **`discard`** ends the run without writing anything.
 

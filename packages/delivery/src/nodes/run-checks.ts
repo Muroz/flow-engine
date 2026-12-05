@@ -5,6 +5,7 @@ import { logEntry, type FlowDeps } from "@flows/core";
 import type { LangGraphRunnableConfig } from "@langchain/langgraph";
 import type { CheckResult, DeliveryState, DeliveryUpdate } from "../state";
 import { recordGenerated, untrackedPaths } from "../agents/claude-code";
+import { withChecksLock } from "../checks-lock";
 import { say } from "./shared";
 
 /**
@@ -32,18 +33,23 @@ export const runChecks =
     // Only a git worktree can tell which files the checks wrote.
     const tracked = !!s.workdir && existsSync(join(s.workdir, ".git"));
     const before = tracked ? untrackedPaths(s.workdir!) : [];
-    for (const command of cmds) {
-      if (failure) {
-        results.push({ command, status: "not run", seconds: 0 });
-        continue;
+    const suite = async () => {
+      for (const command of cmds) {
+        if (failure) {
+          results.push({ command, status: "not run", seconds: 0 });
+          continue;
+        }
+        say(config, `      running ${command}`);
+        const started = Date.now();
+        const { code, output } = await runCommand(command, s.workdir ?? deps.config.repoDir);
+        const seconds = (Date.now() - started) / 1000;
+        results.push({ command, status: code === 0 ? "passed" : "failed", seconds });
+        if (code !== 0) failure = `${command} failed:\n${output.slice(-2000)}`;
       }
-      say(config, `      running ${command}`);
-      const started = Date.now();
-      const { code, output } = await runCommand(command, s.workdir ?? deps.config.repoDir);
-      const seconds = (Date.now() - started) / 1000;
-      results.push({ command, status: code === 0 ? "passed" : "failed", seconds });
-      if (code !== 0) failure = `${command} failed:\n${output.slice(-2000)}`;
-    }
+    };
+    // Suites of the same project take turns, so one run's load can't fail another's timing test.
+    if (deps.config.delivery.checksLock === false || !deps.config.project) await suite();
+    else await withChecksLock(deps.config.project, s.task?.id ?? "another run", suite, (holder) => say(config, `      waiting for ${holder}'s checks to finish`));
     const passed = !failure;
     const generated = tracked ? recordGenerated(s.workdir!, before) : [];
     const left = generated.length ? [`left out of the change, since the checks wrote them: ${generated.join(", ")}`] : [];
