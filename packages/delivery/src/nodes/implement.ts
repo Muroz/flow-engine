@@ -247,7 +247,8 @@ export function commandsSection(tools: string[]): string {
     `What you can run. This session allows only the following; every other command is denied, and nobody can approve one while you work.\n${commandsBrief(tools)}`,
     "Run one command per call. The allow-list matches the start of the command line, so a line that starts with a variable, a loop or a `cd`, or chains commands with `;`, `&&` or `|`, is denied even when each part is allowed. Use the Read, Glob and Grep tools to look at files, not `cat` or `ls`.",
     "When you need a command that isn't listed, look for a listed one that can do the job, such as a script file run through a listed package runner. " +
-      "Delete any scratch file before you finish, or keep it as a real project file the checks accept. The flow stages every file in the worktree, so you never need git to add or remove one.",
+      "Delete any scratch file before you finish, or keep it as a real project file the checks accept. The flow stages every file in the worktree, so you never need git to add or remove one. " +
+      "Never run git, directly or through a package runner: your branch may lag behind the base while other tasks merge, and the merge gate brings the base in. Your change is measured from where your branch started, so files other tasks merged since don't show as yours.",
     "If no listed command can do what a note or an acceptance criterion needs, don't fake the result, for example by writing by hand what should be recorded or generated. " +
       "End your reply with one line per item, in the form `Blocked: <note title or criterion> — <the command that was denied and what it was for>`. The flow stops and a person decides.",
   ].join("\n\n");

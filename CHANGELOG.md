@@ -4,6 +4,8 @@ What changed in the engine, newest first. Each entry ends with its commit.
 
 ## 2026-12-05
 
+- A task's diff is measured from the commit its branch shares with the base, so tasks merged while it waits no longer show as deleted in its review.
+- The agent is denied git on its own and through any package runner, and its prompt says why: the merge gate brings the base in.
 - Runs of the same project take turns running their checks, through a lock in `runs/<project>/checks.lock`, so one suite's load can't fail another's timing test. `delivery.checksLock: false` turns it off.
 - The amend's cross-check reads six tasks per call, in parallel, so it finds every conflict in one pass instead of one per revise.
 - The amend approve gate offers `resolve` when conflicts are left: one call applies your choice to just the requirements, ADR clauses and tasks they name, and checks only those tasks again.

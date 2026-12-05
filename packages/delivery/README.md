@@ -213,7 +213,7 @@ Agent. `src/nodes/implement.ts`.
 
 With `delivery.agent: claude-code`, the node makes or reuses the task's worktree (see [Worktrees](#worktrees)), builds the prompt with `agentPrompt` and runs Claude Code headless there. Each round adds to the worktree, so a later round fixes the code an earlier one left. When Claude Code fails, the node logs `agent failed` with the first line of the error, keeps the error as `agentNote` and carries on: checks and review decide what happens next.
 
-After the agent finishes, `worktreeDiff` stages everything in the worktree except files the checks wrote and diffs it against the base. `snapshotTree` records the staged tree as `tree`, so later steps can tell what changed between rounds. An empty diff sends the run to the escalate gate.
+After the agent finishes, `worktreeDiff` stages everything in the worktree except files the checks wrote and diffs it from `diffBase`: the commit the task's branch shares with the base, not the base as it is now. Measured from a base that moved on, other tasks merged since showed as deleted, and a README-only task drew a blocking finding for "removing" another task's guards. While the merge gate's fix is merging the base in, the base itself is the starting point. `snapshotTree` records the staged tree as `tree`, so later steps can tell what changed between rounds. An empty diff sends the run to the escalate gate.
 
 With `delivery.agent: diff-file`, or offline, the node replays a fixed diff instead. See [Agents](#agents).
 
@@ -432,7 +432,7 @@ Each task gets one git worktree, under the engine's git-ignored `runs/<project>/
   > **Warning:** each `diff-file` attempt runs `git reset --hard` and `git clean -fd` in the task's worktree, sparing only `delivery.copyToWorktree` files. Don't switch a task from `claude-code` to `diff-file` while the agent's work there is uncommitted.
 
 - **`claude-code`** runs `claude -p` headless in the worktree with `--output-format stream-json`, `--permission-mode acceptEdits` and a 30-minute limit. [docs/wiring.md](../../docs/wiring.md#3-coding-agent) explains how to turn it on.
-  - **Tools:** `--allowedTools` gets `delivery.agentTools`, or by default `Read`, `Edit`, `Write`, `Glob` and `Grep` plus one `Bash(<check>:*)` prefix rule per check, so the agent can narrow a check to one file. The planner sees the same list.
+  - **Tools:** `--allowedTools` gets `delivery.agentTools`, or by default `Read`, `Edit`, `Write`, `Glob` and `Grep` plus one `Bash(<check>:*)` prefix rule per check, so the agent can narrow a check to one file. The planner sees the same list. `--disallowedTools` gets `DENIED_TOOLS`: git on its own and through every package runner, such as `pnpm exec git`. The flow stages, commits and merges, and one agent had fast-forwarded its own branch through `pnpm exec`.
   - **Model:** a `claude-code/<model>` value in `models.implementer` picks `--model`, without any `@effort` suffix. Otherwise it uses `claudeCode.model`, which defaults to `opus`. `default` leaves the choice to Claude Code.
   - **Progress:** the CLI prints one line per tool the agent uses, such as `Edit src/app/page.tsx` or `Bash pnpm test`, with paths relative to the worktree.
 

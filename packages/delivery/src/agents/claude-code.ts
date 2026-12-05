@@ -13,6 +13,9 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, real
 import { dirname, join } from "node:path";
 import { claudeCodeModel, ENGINE_ROOT, isClaudeCodeModel } from "@flows/core";
 
+/** git in every form the allow-list could otherwise reach: on its own, or through a package runner that can run any binary. */
+export const DENIED_TOOLS = ["git", "pnpm exec git", "pnpm dlx git", "npm exec git", "npx git", "yarn exec git", "yarn dlx git", "bunx git", "bun run git", "uv run git"].map((c) => `Bash(${c}:*)`);
+
 /** Read-only and edit tools the agent always gets. Checks are added per project. */
 export const BASE_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep"];
 
@@ -127,6 +130,9 @@ export function runClaudeCode(
     "--verbose",
     "--permission-mode", "acceptEdits",
     "--allowedTools", allowedTools.join(","),
+    // The agent never runs git: the flow stages, commits and merges. In one run it reached git through
+    // the `pnpm exec` allowance and fast-forwarded its branch; deny git through every runner too.
+    "--disallowedTools", DENIED_TOOLS.join(","),
     ...(model ? ["--model", model] : []),
   ];
   // Claude Code reports absolute paths, sometimes through /private on macOS.
@@ -219,10 +225,28 @@ function stageWork(workdir: string): void {
   if (generated.length) execFileSync("git", ["-C", workdir, "reset", "-q", "--", ...generated], { stdio: "pipe" });
 }
 
-/** Everything the agent changed in `workdir`, staged, as a diff against `base`. Files the checks wrote stay out. */
+/**
+ * What a task's change is measured from: the commit its branch shares with
+ * `base`, not the base as it is now. Measured from a base that moved on, the
+ * diff showed every task merged since as deleted: T-103, a README change,
+ * drew a blocking finding for "removing" the plugin guards T-107 had just
+ * merged. While the merge gate's fix is merging the base in, the base
+ * itself is the starting point, since its changes are part of the merge.
+ */
+export function diffBase(workdir: string, base: string): string {
+  const git = (...args: string[]) => execFileSync("git", ["-C", workdir, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  try {
+    if (existsSync(git("rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD"))) return base;
+    return git("merge-base", base, "HEAD") || base;
+  } catch {
+    return base;
+  }
+}
+
+/** Everything the agent changed in `workdir`, staged, as a diff from `diffBase`. Files the checks wrote stay out. */
 export function worktreeDiff(workdir: string, base: string): string {
   stageWork(workdir);
-  return execFileSync("git", ["-C", workdir, "diff", "--cached", base], {
+  return execFileSync("git", ["-C", workdir, "diff", "--cached", diffBase(workdir, base)], {
     encoding: "utf8",
     maxBuffer: 32 * 1024 * 1024,
   });

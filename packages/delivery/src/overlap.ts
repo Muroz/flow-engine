@@ -11,7 +11,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mentionedPaths, type PlannedTask } from "@flows/core";
-import { generatedPaths, untrackedPaths, worktreePath } from "./agents/claude-code";
+import { diffBase, generatedPaths, untrackedPaths, worktreePath } from "./agents/claude-code";
 
 export type TaskFiles = { id: string; files: string[] };
 export type Overlap = { id: string; other: string; files: string[] };
@@ -28,7 +28,7 @@ export function plannedFiles(task: Pick<PlannedTask, "description" | "acceptance
  */
 export function worktreeFiles(workdir: string, base: string): string[] {
   try {
-    const changed = execFileSync("git", ["-C", workdir, "diff", "--name-only", base], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+    const changed = execFileSync("git", ["-C", workdir, "diff", "--name-only", diffBase(workdir, base)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
       .split("\n")
       .filter(Boolean);
     const generated = new Set(generatedPaths(workdir));

@@ -438,3 +438,32 @@ test("a fix round on a branch that has its base leaves the merge alone", (t) => 
     assert.equal(git(dir, "rev-list", "--count", "HEAD").trim(), "1", "nothing committed or merged");
   });
 });
+
+test("a task's diff is measured from where its branch started, so tasks merged since don't show as deleted", async (t) => {
+  const { diffBase } = await import("../src/agents/claude-code");
+  const repo = tempRepo();
+  const project = `test-diffbase-${process.pid}`;
+  t.after(() => {
+    rmSync(join(ENGINE_ROOT, "runs", project), { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true });
+  });
+  const dir = ensureWorktree(repo, project, "T-103", "main");
+  writeFileSync(join(dir, "README.md"), "plugins\n");
+  // T-107 lands on main while T-103 waits.
+  writeFileSync(join(repo, "guard.mts"), "export const markupHits = 1;\n");
+  git(repo, "add", "-A");
+  git(repo, "commit", "-q", "-m", "T-107");
+  const diff = worktreeDiff(dir, "main");
+  assert.match(diff, /^\+\+\+ b\/README\.md$/m);
+  assert.doesNotMatch(diff, /guard\.mts/, "the other task's file isn't shown as removed");
+
+  // While the merge gate's fix merges main in, the change is measured from main itself.
+  startBaseMerge(dir, "main", "T-103: README");
+  assert.equal(diffBase(dir, "main"), "main");
+  assert.doesNotMatch(worktreeDiff(dir, "main"), /guard\.mts/);
+});
+
+test("the agent is denied git, on its own and through any package runner", async () => {
+  const { DENIED_TOOLS } = await import("../src/agents/claude-code");
+  for (const c of ["git", "pnpm exec git", "npx git", "yarn dlx git", "bunx git"]) assert.ok(DENIED_TOOLS.includes(`Bash(${c}:*)`), c);
+});
