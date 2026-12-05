@@ -1,5 +1,6 @@
 import { adrBrief, loadAdrs, loadPrompt, logEntry, modelFor, noul, parseJsonReply, render, type FlowDeps, type PlannedTask, type Risk } from "@flows/core";
 import type { DeliveryState, DeliveryUpdate, ShapeQuestion, ShapeState } from "../state";
+import { agentTools, commandsBrief } from "../agents/claude-code";
 import { bullets, gate } from "./shared";
 
 /** Question rounds `shapeTask` may take before it drafts the task with its own recommendations. */
@@ -78,6 +79,11 @@ export const researchTask =
         answers: shape.answers.length ? shape.answers.map((a, i) => `Round ${i + 1}: ${a}`).join("\n") : "(none yet)",
         adrs: loadAdrs(deps.config, s.task.adrRefs.length ? s.task.adrRefs : undefined).map(adrBrief).join("\n\n") || "(none)",
         conventions: [...deps.config.conventions, ...deps.config.standards.map((x) => `standard: ${x.path}`)].join("\n") || "(none)",
+        // In the portfolio pilot, a draft asked for a lint script that wasn't a check and failed on main; no change could meet it.
+        agent_commands: [
+          deps.config.delivery.checks.length ? `Checks: ${deps.config.delivery.checks.join(", ")}` : "Checks: none configured.",
+          deps.config.delivery.agent === "claude-code" ? commandsBrief(agentTools(deps.config.delivery)) : "No coding agent runs commands for this task.",
+        ].join("\n"),
         round: String(round),
       }),
     });

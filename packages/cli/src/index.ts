@@ -7,7 +7,7 @@
  *   flows deliver --repo <dir> --describe "text" | --issue 123 [--id WEB-12] [--shape]   ad hoc work, shaped first
  *   flows plan    --repo <dir> --brief brief.md [--write]
  *   flows plan    --repo <dir> --amend feedback.md [--include-follow-ups] [--write]
- *   flows doctor  --repo <dir> [--quiet] [--json] [--fix config] [--dry-run]   what the repo needs, read-only unless --fix
+ *   flows doctor  --repo <dir> [--quiet] [--json] [--run-checks] [--fix config|standards|adrs] [--dry-run]   what the repo needs, read-only unless --fix
  *   flows tasks   --repo <dir> [--done T-001,T-002] [--sync]     task DAG, with paths that don't fit the repo
  *   flows explain --repo <dir> --task T-002 [--diff-file f | --base main --head HEAD]
  *   flows adrs    --repo <dir>            ADR statuses and links, with broken links
@@ -63,6 +63,7 @@ import {
   buildDeliveryGraph,
   diagnose,
   draftConfig,
+  runBaseChecks,
   formatReport,
   describeOverlap,
   inFlight,
@@ -108,6 +109,7 @@ const { positionals, values: args } = parseArgs({
     fix: { type: "string" },
     quiet: { type: "boolean", default: false },
     "dry-run": { type: "boolean", default: false },
+    "run-checks": { type: "boolean", default: false },
     describe: { type: "string" },
     issue: { type: "string" },
     id: { type: "string" },
@@ -184,6 +186,11 @@ if (command === "adrs") {
 if (command === "doctor") {
   // No models needed: reads the repo and its config, and writes only with --fix.
   const report = diagnose(config, args.base!);
+  // Runs the repo's own code, so only when asked, and only when there is a base to run it on.
+  if (args["run-checks"] && !report.findings.some((f) => f.id === "git.empty" || f.id === "git.base" || f.id === "git.none")) {
+    console.log(`Running ${config.delivery.checks.length} check(s) on ${args.base} in a scratch worktree...`);
+    report.findings.push(...(await runBaseChecks(config, args.base!)).findings);
+  }
   if (args.fix === "standards" || args.fix === "adrs") {
     const fixDeps = createDeps(config, { offline: args.offline, claudeCode: args["claude-code"] });
     registerDeliveryMocks(fixDeps);

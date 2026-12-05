@@ -116,3 +116,18 @@ test("a repo with no commits, or uncommitted work in the checkout, blocks delive
   const dirty = diagnose(loadConfig(dir), "main", always).findings.find((f) => f.id === "git.dirty");
   assert.match(dirty!.message, /1 uncommitted change\(s\), such as draft\.md/, "the doctor's own .flows.yaml doesn't count");
 });
+
+test("--run-checks runs the checks on the base in a scratch worktree, stops at the first failure and removes the worktree", async (t) => {
+  const { runBaseChecks } = await import("../src/doctor");
+  const dir = repo(t, {
+    ".flows.yaml": "delivery:\n  checks:\n    - node -e \"process.exit(0)\"\n    - node -e \"console.log('2 suites failed'); process.exit(3)\"\n    - node -e \"process.exit(0)\"\n",
+  });
+  const out = await runBaseChecks(loadConfig(dir), "main");
+  assert.deepEqual(out.results.map((r) => r.code), [0, 3], "it stops at the first failure, as delivery does");
+  assert.equal(out.findings[0]!.id, "checks.failing");
+  assert.match(out.findings[0]!.message, /fails on main before any change \(exit 3\)[\s\S]*2 suites failed/);
+  assert.equal(execFileSync("git", ["-C", dir, "worktree", "list"], { encoding: "utf8" }).trim().split("\n").length, 1, "the scratch worktree is gone");
+
+  const green = repo(t, { ".flows.yaml": "delivery:\n  checks:\n    - node -e \"process.exit(0)\"\n" });
+  assert.equal((await runBaseChecks(loadConfig(green), "main")).findings[0]!.id, "checks.pass");
+});

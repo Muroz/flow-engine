@@ -82,7 +82,7 @@ conventions:
 | `paths.adrs` | `docs/adr` when it exists, else another tool's ADR folder such as `docs/decisions`, else `.flows/adr` | Where ADRs live. The engine reads other tools' formats too, such as adr-tools and MADR; `flows doctor` says which files aren't in its template. |
 | `paths.prd` | `docs/prd.md` when it exists, else `.flows/prd.md` | The PRD. Optional: planning works from the code and your requests without one. |
 | `paths.tasks` | `plan/tasks.yaml` when it exists, else `.flows/tasks.yaml` | The task list. Delivery creates it when it first records an ad hoc task. |
-| `tasks.idPattern` | `^T-\d{3}$` | A regular expression for ad hoc task ids. `flows deliver --describe` or `--issue` without `--id` generates a random id that matches it and that no task or run already has. It understands literals, `\d`, `\w`, character classes, groups with `\|` and the quantifiers `{n}`, `{n,m}`, `?`, `+` and `*`. |
+| `tasks.idPattern` | `^A-\d{3}$` | A regular expression for ad hoc task ids, kept apart from the planner's `T-` ids by default, since the planner numbers new tasks on from the highest id in the list. `flows deliver --describe` or `--issue` without `--id` generates a random id that matches it and that no task or run already has. It understands literals, `\d`, `\w`, character classes, groups with `\|` and the quantifiers `{n}`, `{n,m}`, `?`, `+` and `*`. |
 
 ### Models
 

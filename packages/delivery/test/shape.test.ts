@@ -129,3 +129,30 @@ test("loadConfig keeps issue comments on unless .flows.yaml turns them off", (t)
   writeFileSync(join(dir, ".flows.yaml"), "delivery:\n  issueComments: false\n");
   assert.equal(loadConfig(dir).delivery.issueComments, false);
 });
+
+test("an ad hoc task starts at low risk, so a low draft and a low plan pass the plan gate", async () => {
+  const t1 = adHocTask("A-001", "Add tests for Button");
+  assert.equal(t1.risk, "low", "medium held every pilot's plan at the gate");
+  const draft = { title: "Button tests", acceptanceCriteria: ["x"], outOfScope: [], risk: "low" as const, files: [] };
+  assert.equal((await applyShape(state({ task: t1, shape: shape({ draft }) }))).task!.risk, "low");
+  assert.equal((await applyShape(state({ task: t1, shape: shape({ draft: { ...draft, risk: "high" } }) }))).task!.risk, "high", "the draft can still raise it");
+});
+
+test("research sees the checks and the agent's commands, so a criterion names only a command it can run", async () => {
+  const { researchTask } = await import("../src/nodes");
+  const dir = mkdtempSync(join(tmpdir(), "flows-record-"));
+  t2cleanup.push(dir);
+  writeFileSync(join(dir, ".flows.yaml"), "delivery:\n  agent: claude-code\n  checks:\n    - npm test\n    - npm run lint\n");
+  const seen: string[] = [];
+  const deps = {
+    config: loadConfig(dir),
+    model: { complete: async (req: { user: string }) => (seen.push(req.user), { text: "{}", model: "m" }) },
+  } as unknown as FlowDeps;
+  await researchTask(deps)(state({ task: adHocTask("A-002", "Show reading time"), shape: shape({ round: 0 }) }));
+  assert.match(seen[0]!, /Checks: npm test, npm run lint/);
+  assert.match(seen[0]!, /Shell commands: `npm test:\*`, `npm run lint:\*`/);
+  assert.match(seen[0]!, /a criterion that a command passes names only a command from the list above/);
+});
+
+const t2cleanup: string[] = [];
+test.after(() => t2cleanup.forEach((d) => rmSync(d, { recursive: true, force: true })));

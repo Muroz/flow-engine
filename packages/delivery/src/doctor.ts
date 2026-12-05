@@ -7,12 +7,14 @@
  * `detectChecks` drafts them from the repo's own manifests.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import YAML from "yaml";
 import { adrDir, allAdrs, docPaths, prdPath, tasksPath, type ProjectConfig } from "@flows/core";
 import { agentTools, shellCommands } from "./agents/claude-code";
 import { conventionDocs } from "./doctor-fixes";
+import { runCommand } from "./nodes/run-checks";
 
 export type FindingCost = "blocks" | "weakens" | "info";
 
@@ -347,4 +349,59 @@ export function draftConfig(existing: string | undefined, config: ProjectConfig,
   if (detected.checks.length) setIfMissing(["delivery", "checks"], detected.checks);
   if (detected.afterMerge.length) setIfMissing(["delivery", "afterMerge"], detected.afterMerge);
   return { text: doc.toString(), added };
+}
+
+export type BaseCheck = { command: string; code: number; seconds: number; tail: string };
+
+/**
+ * Runs `delivery.checks` once on the base branch, in a scratch worktree the
+ * function removes afterwards, and returns a finding for the first check
+ * that fails. A check that fails before any change sends every attempt
+ * back to the agent: the portfolio pilot's tests and its color lint both
+ * failed on main, and only running them showed it. It stops at the first
+ * failure, as delivery does. Files `delivery.copyToWorktree` names, such as
+ * `.env`, are copied in. This runs the repo's own code, so the doctor does
+ * it only with `--run-checks`.
+ */
+export async function runBaseChecks(
+  config: ProjectConfig,
+  base: string,
+  run: (command: string, cwd: string) => Promise<{ code: number; output: string }> = runCommand,
+): Promise<{ results: BaseCheck[]; findings: Finding[] }> {
+  const dir = mkdtempSync(join(tmpdir(), "flows-doctor-checks-"));
+  const git = (...args: string[]) => execFileSync("git", ["-C", config.repoDir, ...args], { stdio: "pipe" });
+  const results: BaseCheck[] = [];
+  try {
+    git("worktree", "add", "--detach", "--quiet", dir, base);
+    for (const name of config.delivery.copyToWorktree ?? []) {
+      if (existsSync(join(config.repoDir, name))) copyFileSync(join(config.repoDir, name), join(dir, name));
+    }
+    for (const command of config.delivery.checks) {
+      const started = Date.now();
+      const { code, output } = await run(command, dir);
+      const tail = output.trim().split("\n").slice(-4).join("\n");
+      results.push({ command, code, seconds: (Date.now() - started) / 1000, tail });
+      if (code !== 0) break;
+    }
+  } finally {
+    try {
+      git("worktree", "remove", "--force", dir);
+    } catch {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  const failed = results.find((r) => r.code !== 0);
+  const findings: Finding[] = failed
+    ? [
+        {
+          id: "checks.failing",
+          cost: "blocks",
+          message: `\`${failed.command}\` fails on ${base} before any change (exit ${failed.code}), so every attempt would fail it:\n${failed.tail.replace(/^/gm, "        ")}`,
+          fix: `fix it on ${base}, or take it out of delivery.checks`,
+        },
+      ]
+    : results.length
+      ? [{ id: "checks.pass", cost: "info", message: `all ${results.length} checks pass on ${base}: ${results.map((r) => `${r.command} (${r.seconds.toFixed(1)}s)`).join(", ")}` }]
+      : [];
+  return { results, findings };
 }

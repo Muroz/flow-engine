@@ -77,7 +77,9 @@ export function adHocTask(id: string, request: string, issue?: Issue): PlannedTa
     adrRefs: [],
     dependsOn: [],
     acceptanceCriteria: [],
-    risk: "medium",
+    // A placeholder, not a judgment: shaping drafts the risk and the judge checks the plan,
+    // and both may raise it. Medium here held every ad hoc plan at the gate.
+    risk: "low",
     status: "todo",
     ...(issue ? { issue: { number: issue.number, url: issue.url } } : {}),
   };

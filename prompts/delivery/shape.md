@@ -14,6 +14,9 @@ DECISIONS TO RESPECT:
 CONVENTIONS AND STANDARDS:
 {{conventions}}
 
+WHAT THE CODING AGENT CAN RUN, AND THE CHECKS DELIVERY RUNS ON EVERY ATTEMPT:
+{{agent_commands}}
+
 This is question round {{round}} of at most 2.
 
 Do this:
@@ -25,6 +28,7 @@ Do this:
    - a title of at most ten words;
    - a description of two to four sentences: what changes, where, and why;
    - acceptance criteria, each one observable behaviour checkable from a diff plus tests, naming the files, commands or inputs it covers. Use only paths that exist, or that the task creates and says so. Avoid words a reviewer must interpret, such as robust or properly;
+   - a criterion that a command passes names only a command from the list above. When the repo has another check the agent can't run, or one that already fails on the base branch, state what it guards as a criterion about this change instead, such as "the changes add no hardcoded color classes";
    - what is out of scope;
    - a risk: "low", "medium" or "high", higher for data migrations, auth, payments, public APIs and irreversible operations;
    - the files the task will change or create.

@@ -138,8 +138,12 @@ export const ADOPTED_PATHS: DocPaths = { adrs: ".flows/adr", prd: ".flows/prd.md
 /** ADR folders other tools use, checked in this order when `.flows.yaml` names none. */
 export const KNOWN_ADR_DIRS = ["docs/adr", "docs/adrs", "docs/decisions", "doc/adr", "docs/architecture/decisions", "adr", "decisions"];
 
-/** Ad hoc task ids: `T-` and three digits, unless `tasks.idPattern` says otherwise. */
-export const DEFAULT_TASK_ID_PATTERN = "^T-\\d{3}$";
+/**
+ * Ad hoc task ids: `A-` and three digits, unless `tasks.idPattern` says
+ * otherwise. A prefix of their own keeps them apart from planned `T-` ids,
+ * which the planner numbers on from the highest one.
+ */
+export const DEFAULT_TASK_ID_PATTERN = "^A-\\d{3}$";
 
 /**
  * Each document's path. A path `.flows.yaml` names wins. Otherwise the path

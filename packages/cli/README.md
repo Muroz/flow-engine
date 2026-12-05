@@ -162,7 +162,7 @@ The table has one row per run, oldest first:
 Below the table come these lines:
 
 - **Totals:** the number of runs, their cost and the share spent after round 1.
-- **Where it went:** cost by stage. `plan` is delivery's plan and risk steps, `agent` the coding agent, `reviewers` the review specialists, `verifier` the verifier, `walkthrough` the walkthrough and `other` everything else, such as an LLM judge. Stages that cost nothing are left out.
+- **Where it went:** cost by stage. `shape` is shaping a task that lacked context: the context check and the research. `plan` is delivery's plan and risk steps, `agent` the coding agent, `reviewers` the review specialists, `verifier` the verifier, `walkthrough` the walkthrough and `other` everything else, such as an LLM judge. Stages that cost nothing are left out.
 - **Tokens:** the total, then input, output, cache reads and cache writes. It appears only when some run has tokens.
 - **Verifier models:** one line per model and tier, from `verify.jsonl`: findings checked, how many were valid, invalid, a conflict or unchecked, and, for sampled minor findings, how often the main verifier agreed. It appears only when some run has `verify.jsonl`. An offline run prints lines like these:
 

@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { addTokens, claudeTokens, type LogEntry, type PriorFinding, type TokenUsage } from "@flows/core";
 
 /** Where a run's money went. */
-export type Stages = { plan: number; agent: number; reviewers: number; verifier: number; walkthrough: number; other: number };
+export type Stages = { shape: number; plan: number; agent: number; reviewers: number; verifier: number; walkthrough: number; other: number };
 
 export type VerifyLine = {
   round: number;
@@ -58,6 +58,8 @@ const stageOf = (node: string): keyof Stages =>
       ? "verifier"
       : node === "delivery.walkthrough"
         ? "walkthrough"
+        : node === "delivery.researchTask" || node === "delivery.assessContext"
+          ? "shape"
         : node === "delivery.plan" || node === "delivery.assessRisk"
           ? "plan"
           : node.startsWith("review.") && !["review.triage", "review.aggregate", "review.decide", "review.loadContext"].includes(node)
@@ -73,7 +75,7 @@ export function summarize(
   extra: { agentTokens?: TokenUsage; usageTokens?: TokenUsage; verify?: VerifyLine[] } = {},
 ): RunRow {
   const log = state.log ?? [];
-  const stages: Stages = { plan: 0, agent: 0, reviewers: 0, verifier: 0, walkthrough: 0, other: 0 };
+  const stages: Stages = { shape: 0, plan: 0, agent: 0, reviewers: 0, verifier: 0, walkthrough: 0, other: 0 };
   let round = 0;
   let costUsd = 0;
   let extraUsd = 0;
@@ -209,7 +211,7 @@ export function reportText(rows: RunRow[]): string {
   const line = (cells: string[]) => cells.map((c, i) => c.padEnd(widths[i]!)).join("  ").trimEnd();
   const total = rows.reduce((a, r) => a + r.costUsd, 0);
   const extra = rows.reduce((a, r) => a + r.extraUsd, 0);
-  const stages = rows.reduce<Stages>((a, r) => Object.fromEntries(Object.entries(a).map(([k, v]) => [k, v + r.stages[k as keyof Stages]])) as Stages, { plan: 0, agent: 0, reviewers: 0, verifier: 0, walkthrough: 0, other: 0 });
+  const stages = rows.reduce<Stages>((a, r) => Object.fromEntries(Object.entries(a).map(([k, v]) => [k, v + r.stages[k as keyof Stages]])) as Stages, { shape: 0, plan: 0, agent: 0, reviewers: 0, verifier: 0, walkthrough: 0, other: 0 });
   const tokens = rows.reduce<TokenUsage | undefined>((a, r) => addTokens(a, r.tokens), undefined);
   const partial = rows.some((r) => r.tokens && !r.tokensComplete);
   const watch = rows.filter((r) => r.rounds >= 3 || r.repeated.length || r.unchecked || r.escalations);

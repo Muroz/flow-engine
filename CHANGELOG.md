@@ -2,6 +2,15 @@
 
 What changed in the engine, newest first. Each entry ends with its commit.
 
+## 2026-12-05
+
+- Shaping sees the checks and the agent's commands, and writes a criterion about a command passing only for one of those. A repo rule with no runnable check becomes a criterion about the change itself.
+- An ad hoc task starts at low risk, so a small one can pass the plan gate; the drafted risk and the judge may still raise it.
+- `flows doctor --run-checks` runs the checks once on the base in a scratch worktree and blocks on one that already fails.
+- `flows report` counts shaping as its own stage instead of "other".
+- Ad hoc task ids default to `^A-\d{3}$`, apart from the planner's `T-` ids.
+- The agent's default allow-list makes each check a prefix rule, so it can run one test file, and the doctor takes a repo's `lint:*` and `format:check` scripts as checks. It also flags a repo with no commits and uncommitted work in the checkout.
+
 ## 2026-12-04
 
 - `flows doctor` says what a repo needs before the engine can work in it: what blocks delivery, what weakens review and what is only information, each with its fix. `--fix config` writes `.flows.yaml` from the checks the repo's manifests suggest, running a watch-mode test script once instead. `--fix standards` drafts the conventions the code keeps as `Proposed`, which bind reviewers only once accepted. `--fix adrs` rewrites ADRs in other formats into the engine's template.

@@ -30,7 +30,7 @@ test("loadConfig reads paths and the ad hoc id pattern from .flows.yaml", (t) =>
   assert.equal(config.paths.adrs, "docs/decisions");
   assert.equal(config.paths.tasks, ".flows/tasks.yaml");
   assert.equal(config.tasks.idPattern, "^WEB-\\d{4}$");
-  assert.equal(loadConfig(mkdtempSync(join(tmpdir(), "flows-adopt-"))).tasks.idPattern, "^T-\\d{3}$");
+  assert.equal(loadConfig(mkdtempSync(join(tmpdir(), "flows-adopt-"))).tasks.idPattern, "^A-\\d{3}$", "ad hoc ids stay apart from planned T- ids");
 });
 
 test("adrNumber reads the number from other tools' file names", () => {

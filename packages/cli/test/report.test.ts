@@ -8,6 +8,7 @@ test("a run's row counts rounds, the cost after round 1, repeated findings, unch
     outcome: "merged",
     task: { id: "T-051" },
     log: [
+      { node: "delivery.researchTask", at: "", costUsd: 0.3 },
       { node: "delivery.implement", at: "", costUsd: 1 },
       { node: "review.verify", at: "", costUsd: 0.5, note: "1 call: 0 valid, 0 invalid, 0 conflict, 2 unchecked" },
       { node: "delivery.implement", at: "", costUsd: 0.75 },
@@ -18,16 +19,17 @@ test("a run's row counts rounds, the cost after round 1, repeated findings, unch
   });
   assert.equal(row.task, "T-051");
   assert.equal(row.rounds, 2);
-  assert.equal(row.costUsd, 2.5);
+  assert.equal(row.costUsd, 2.8);
   assert.equal(row.extraUsd, 1);
-  assert.deepEqual(row.stages, { plan: 0, agent: 1.75, reviewers: 0, verifier: 0.75, walkthrough: 0, other: 0 });
+  assert.deepEqual(row.stages, { shape: 0.3, plan: 0, agent: 1.75, reviewers: 0, verifier: 0.75, walkthrough: 0, other: 0 }, "shaping is its own stage, not other");
   assert.deepEqual(row.repeated, ["Add postcss to package.json"]);
   assert.deepEqual(row.blockingPerRound, [["[major] Add postcss to package.json"], ["[major] Add postcss to package.json"]]);
   assert.equal(row.unchecked, 2);
   assert.equal(row.escalations, 1);
   assert.equal(row.tokens, undefined);
   const text = reportText([row, { ...row, task: "T-052", rounds: 1, extraUsd: 0, repeated: [], unchecked: 0, escalations: 0, costUsd: 1.5 }]);
-  assert.match(text, /2 run\(s\), \$4\.00 in all, \$1\.00 \(25%\) after round 1\./);
+  assert.match(text, /2 run\(s\), \$4\.30 in all, \$1\.00 \(23%\) after round 1\./);
+  assert.match(text, /Where it went: shape \$0\.60 \(14%\)/, "shaping shows in the breakdown");
   assert.match(text, /Worth a look:\n  T-051 \([^)]+\): sent more than once: Add postcss to package\.json, 2 finding\(s\) the verifier couldn't check, 1 escalation\(s\)$/);
   assert.doesNotMatch(text, /T-052 \(/, "a clean run isn't listed");
 });
