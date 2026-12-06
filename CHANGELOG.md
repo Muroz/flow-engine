@@ -4,6 +4,7 @@ What changed in the engine, newest first. Each entry ends with its commit.
 
 ## 2026-12-06
 
+- `flows tasks --json` prints the task board as one object, for the repo dashboard's flow-engine plugin.
 - The engine keeps its documents under `docs/flow/`: the PRD, ADRs, task list, brief, feedback and drafted standards. `flows doctor --fix layout` moves an existing repo's documents there with `git mv` and rewrites references to them. Feedback maps are named `<feedback>.map.md`.
 - Steps get in full only the ADRs they need: the ones a task cites or names, and the ones whose new `Applies to:` globs match the files in play. The rest go by title. The verifier no longer gets every ADR on each call, and a task citing none no longer gets them all.
 - `delivery.finish: pr`, or `--finish pr`, ends a task with a pushed branch and a pull request instead of a merge. The task is done once the pull request merges and `flows tasks --sync` sees it.

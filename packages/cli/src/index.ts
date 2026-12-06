@@ -8,7 +8,7 @@
  *   flows plan    --repo <dir> --brief brief.md [--write]
  *   flows plan    --repo <dir> --amend feedback.md [--include-follow-ups] [--write]
  *   flows doctor  --repo <dir> [--quiet] [--json] [--run-checks] [--fix config|standards|adrs|layout] [--dry-run]   what the repo needs, read-only unless --fix
- *   flows tasks   --repo <dir> [--done T-001,T-002] [--sync] [--publish tasks.yaml]     task DAG, with paths that don't fit the repo
+ *   flows tasks   --repo <dir> [--done T-001,T-002] [--sync] [--publish tasks.yaml] [--json]     task DAG, with paths that don't fit the repo
  *   flows explain --repo <dir> --task T-002 [--diff-file f | --base main --head HEAD]
  *   flows adrs    --repo <dir>            ADR statuses and links, with broken links
  *   flows runs    [--repo <dir>]          paused runs
@@ -65,14 +65,15 @@ import {
   buildDeliveryGraph,
   diagnose,
   moveLayout,
+  boardText,
   openReviews,
+  taskBoard,
   pullRequestState,
   draftConfig,
   runBaseChecks,
   formatReport,
   describeOverlap,
   inFlight,
-  overlappingPairs,
   overlapsWith,
   plannedFiles,
   registerDeliveryMocks,
@@ -313,6 +314,7 @@ if (command === "tasks" && args.publish) {
 
 if (command === "tasks") {
   // No models needed: just show the task DAG and what's ready to pick up.
+  const synced: string[] = [];
   if (args.sync) {
     // Marks done every task the journal shows as merged, for plans written before tasks had a status.
     const file = tasksPath(config);
@@ -321,45 +323,40 @@ if (command === "tasks") {
     let text = existsSync(file) ? readFileSync(file, "utf8") : "tasks:\n";
     for (const id of missing) text = setTaskStatusText(text, id, "done");
     if (missing.length) saveTasks(config, text);
-    console.log(missing.length ? `Marked done from the journal: ${missing.join(", ")}\n` : "Every merged task is already marked done.\n");
-  }
-  // Pull requests the merge gate opened: a merged one marks its task done.
-  const reviews = openReviews(config.project, loadTasks(config));
-  if (args.sync && reviews.length) {
-    const file = tasksPath(config);
-    for (const r of reviews) {
+    synced.push(missing.length ? `Marked done from the journal: ${missing.join(", ")}` : "Every merged task is already marked done.");
+    // Pull requests the merge gate opened: a merged one marks its task done.
+    for (const r of openReviews(config.project, loadTasks(config))) {
       const state = pullRequestState(r.url, config.repoDir);
       if (state === "MERGED") {
         if (existsSync(file)) saveTasks(config, setTaskStatusText(readFileSync(file, "utf8"), r.taskId, "done"));
-        console.log(`${r.taskId}: ${r.url} merged, so marked done`);
-      } else if (state === "CLOSED") console.log(`${r.taskId}: ${r.url} closed without merging; the task stays todo`);
-      else if (!state) console.log(`${r.taskId}: couldn't read ${r.url} with gh`);
+        synced.push(`${r.taskId}: ${r.url} merged, so marked done`);
+      } else if (state === "CLOSED") synced.push(`${r.taskId}: ${r.url} closed without merging; the task stays todo`);
+      else if (!state) synced.push(`${r.taskId}: couldn't read ${r.url} with gh`);
     }
-    console.log("");
   }
   const done = new Set((args.done ?? "").split(",").filter(Boolean));
   const all = loadTasks(config);
   const inReview = new Map(openReviews(config.project, all).map((r) => [r.taskId, r.url]));
-  const ready = new Set(readyTasks(all, done).filter((t) => !inReview.has(t.id)).map((t) => t.id));
-  const mark = (t: (typeof all)[number]) =>
-    t.status === "done" || done.has(t.id) ? "✔" : t.status === "dropped" ? "✗" : inReview.has(t.id) ? "◐" : ready.has(t.id) ? "▶" : "·";
-  for (const t of all) console.log(`${mark(t)} ${t.id} [${t.risk}] ${t.title}  ← ${t.dependsOn.join(", ") || "—"}${inReview.has(t.id) ? `  🔀 ${inReview.get(t.id)}` : ""}`);
-  // Tasks in flight or ready that change the same files conflict at the second merge.
-  const running = inFlight(config.project, all, args.base!);
-  const runningIds = new Set(running.map((r) => r.id));
-  const candidates = [...running, ...all.filter((t) => ready.has(t.id) && !runningIds.has(t.id) && !done.has(t.id)).map((t) => ({ id: t.id, files: plannedFiles(t) }))];
-  const pairs = overlappingPairs(candidates);
-  if (pairs.length) {
-    const label = (id: string) => (runningIds.has(id) ? `${id} (in flight)` : id);
-    console.log(
-      `\n⚠ Tasks in flight or ready that change the same files (${pairs.length}); deliver each pair one after the other, or the second merge conflicts:\n` +
-        pairs.map((o) => `  ${describeOverlap({ ...o, id: label(o.id), other: label(o.other) })}`).join("\n"),
-    );
+  const board = taskBoard({
+    tasks: all,
+    store: config.tasks.store ?? "file",
+    done,
+    inReview,
+    ready: new Set(readyTasks(all, done).map((t) => t.id)),
+    // Tasks in flight or ready that change the same files conflict at the second merge.
+    running: inFlight(config.project, all, args.base!),
+    // A task that names a wrong path can't pass review; deliver stops at the plan gate for it.
+    pathGaps: planPathGaps(all, repoFiles(config.repoDir)),
+    synced,
+  });
+  if (args.json) {
+    // For the repo dashboard's plugin: path gaps are data here, not a failure.
+    console.log(JSON.stringify(board, null, 2));
+    process.exit(0);
   }
-  // A task that names a wrong path can't pass review; deliver stops at the plan gate for it.
-  const gaps = planPathGaps(all, repoFiles(config.repoDir));
-  if (gaps.length) console.log(`\n⚠ Paths that don't fit the repo (${gaps.length}); correct them before you deliver:\n${gaps.map((g) => `  ${g}`).join("\n")}`);
-  process.exit(gaps.length ? 1 : 0);
+  if (synced.length) console.log(`${synced.join("\n")}\n`);
+  console.log(boardText(board, describeOverlap));
+  process.exit(board.pathGaps.length ? 1 : 0);
 }
 
 const deps = createDeps(config, { offline: args.offline, claudeCode: args["claude-code"] });

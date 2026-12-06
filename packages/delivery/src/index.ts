@@ -10,3 +10,4 @@ export * from "./issues";
 export * from "./doctor-fixes";
 export * from "./checks-lock";
 export * from "./layout";
+export * from "./board";
