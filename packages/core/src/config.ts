@@ -141,7 +141,54 @@ export type ProjectConfig = {
 
   /** Project standards files. The coding agent reads them all; each reviewer gets the ones listed for it. */
   standards: StandardRef[];
+
+  /** Style experiments: shadow deliveries of each task in other writing styles. Off unless `experiments.enabled`; a hand-built config may leave it out. */
+  experiments?: ExperimentConfig;
 };
+
+/** The task writing styles a shadow delivery can use. `current` is the task as written. */
+export const TASK_STYLES = ["current", "ste", "ears", "gwt"] as const;
+export type TaskStyle = (typeof TASK_STYLES)[number];
+
+/**
+ * Off by default, and nothing in a live delivery changes when it is off. On,
+ * a live delivery records the commit it started from, and `flows experiment`
+ * (or `auto`) delivers the same task again in each style from that commit,
+ * without merging, to compare loops, cost, results, code quality and time.
+ */
+export type ExperimentConfig = {
+  enabled: boolean;
+  /** The styles each task is delivered in. Include `current` so the task as written runs under the same rules as the others. */
+  styles: TaskStyle[];
+  /** Run the shadow deliveries right after a live delivery merges or opens a pull request. Otherwise run `flows experiment`. */
+  auto: boolean;
+  /** The share of tasks `auto` runs shadows for, from 0 to 1. Each task is picked by its id, so a rerun picks the same ones. */
+  sample: number;
+  /** Tasks with every style finished before `flows report --experiment` names a leader. */
+  minTasks: number;
+  /** Times the quality judge scores each final diff. The spread between its scores is its noise. */
+  judgeRuns: number;
+};
+
+/** The config's experiment settings, or the defaults (off) when a hand-built config has none. */
+export const experimentsOf = (config: Pick<ProjectConfig, "experiments">): ExperimentConfig => config.experiments ?? DEFAULT_EXPERIMENTS;
+
+export const DEFAULT_EXPERIMENTS: ExperimentConfig = { enabled: false, styles: ["current", "ste", "ears", "gwt"], auto: false, sample: 1, minTasks: 30, judgeRuns: 2 };
+
+/** `experiments:` from `.flows.yaml`, with unknown styles dropped and numbers kept in range. */
+export function parseExperiments(raw: unknown): ExperimentConfig {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const styles = Array.isArray(r.styles) ? r.styles.map(String).filter((x): x is TaskStyle => (TASK_STYLES as readonly string[]).includes(x)) : DEFAULT_EXPERIMENTS.styles;
+  const num = (v: unknown, d: number, lo: number, hi: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
+  return {
+    enabled: r.enabled === true,
+    styles: [...new Set(styles.length ? styles : DEFAULT_EXPERIMENTS.styles)],
+    auto: r.auto === true,
+    sample: num(r.sample, DEFAULT_EXPERIMENTS.sample, 0, 1),
+    minTasks: Math.round(num(r.minTasks, DEFAULT_EXPERIMENTS.minTasks, 1, 10_000)),
+    judgeRuns: Math.round(num(r.judgeRuns, DEFAULT_EXPERIMENTS.judgeRuns, 1, 5)),
+  };
+}
 
 /** Where the planning documents live, each relative to `artifactsDir`. `feedback` holds feedback files and the amend's feedback maps. */
 export type DocPaths = { adrs: string; prd: string; tasks: string; feedback: string };
@@ -209,7 +256,7 @@ export function parseStandards(raw: unknown): StandardRef[] {
   });
 }
 
-const DEFAULTS: Omit<ProjectConfig, "project" | "repoDir" | "artifactsDir" | "paths" | "tasks"> = {
+const DEFAULTS: Omit<ProjectConfig, "project" | "repoDir" | "artifactsDir" | "paths" | "tasks" | "experiments"> = {
   // Slugs from https://openrouter.ai/models. Keep the reviewer on a different vendor from the implementer.
   models: {
     default: "anthropic/claude-sonnet-5.5",
@@ -283,6 +330,7 @@ export function loadConfig(repoDir: string, artifactsDir?: string): ProjectConfi
       store: raw.tasks?.store === "github" ? "github" : "file",
     },
     claudeCodeModel: raw.claudeCode?.model ?? DEFAULTS.claudeCodeModel,
+    experiments: parseExperiments(raw.experiments),
   };
 }
 

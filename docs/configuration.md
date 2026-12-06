@@ -210,10 +210,48 @@ With `tasks.store: github`, each task is an issue in the repo's GitHub remote, t
 - **Title:** `<id>: <title>`.
 - **Body:** the description, criteria and scope for people to read, then the whole task in a fenced `flows-task` YAML block. The engine reads only that block, so edit it to change a task.
 - **Status:** an open issue is todo and a closed one done; `flows:dropped` on a closed issue means dropped, and `flows:in-review` marks a task whose pull request is open.
-- **Reading:** each `deliver`, `tasks`, `plan`, `review` and `explain` command first rewrites a cache in `runs/<project>/issue-tasks.yaml` from the issues.
+- **Reading:** each `deliver`, `tasks`, `plan`, `review`, `explain` and `experiment` command first rewrites a cache in `runs/<project>/issue-tasks.yaml` from the issues.
 - **Writing:** `flows plan --write` and `flows plan --amend … --write` create and edit the issues and leave no task list in the repo. Without `--write`, `flows tasks --publish <proposed tasks.yaml>` does the same. A merge closes the task's issue, creating it first for an ad hoc task; a pull request closes it when it merges.
 
 `flows doctor` blocks when the repo has no `origin` remote.
+
+## Style experiments
+
+Style experiments find out which way of writing a task gets the best delivery. They are off by default, and while they are off nothing in a live delivery changes. To turn them on:
+
+```yaml
+experiments:
+  enabled: true
+  styles: [current, ste, ears, gwt]   # current is the task as written
+  auto: false        # true runs the shadow deliveries right after a live merge or pull request
+  sample: 1          # the share of tasks auto runs them for, picked by task id
+  minTasks: 30       # tasks finished in every style before the report names a leader
+  judgeRuns: 2       # times the quality judge scores each final diff
+```
+
+The styles are `current`, the task as written; `ste`, ASD-STE100 Simplified Technical English; `ears`, criteria in the five EARS patterns; and `gwt`, criteria as Given/When/Then scenarios. Each style's rules live in `prompts/experiments/style-<style>.md`.
+
+With experiments on, a live delivery records the commit its first attempt started from. `flows experiment --repo <dir> --task <id>` then delivers the same task once per style, from that commit, as shadow deliveries:
+
+1. **Rewrite.** A model rewrites the task in the style. A program checks that every criterion, out-of-scope line, backticked term and id survived, and a second model compares the meaning line by line. A rewrite with any problem isn't run, and the report lists it.
+2. **Deliver.** The shadow delivery runs the same plan, agent, checks and review loop as a live one, under its own id, such as `T-118--ste`, and its own worktree. Its gates answer themselves: it approves the plan, goes on without shaping, and stops at the first escalation, which counts as its result. It never merges, opens a pull request, comments on an issue or writes a walkthrough.
+3. **Judge.** A model scores the final diff against the task as written, blind to the style, `judgeRuns` times.
+
+Each style's results go to `runs/<project>/experiments/<task>/<style>/`: the rewritten task, state, diff, review reports, usage log and `metrics.json`. The live delivery is measured too, under `live/`. Every model call in a shadow delivery carries `experiment` and `style` labels in `usage.jsonl`. `metrics.json` covers:
+
+- **Loops:** rounds, fix rounds, escalations and findings that came back.
+- **Cost:** the total, the cost after round 1 and the cost by stage. The rewrite and the judge are counted apart, as overhead.
+- **Results:** whether the delivery reached the merge gate, whether the checks passed, and the criteria the judge found met.
+- **Code quality:** the judge's scores for correctness, tests, simplicity, scope and conventions, out of 25 together, with the spread between its runs; the findings the review sent, by severity; the blocking findings of round 1; the minor findings left open; and the diff's size.
+- **Time:** the shadow delivery's wall time, and the agent's, the model calls' and the checks' own time.
+
+A delivery the usage limit stopped, or one the agent crashed, counts as invalid and stays out of the comparison. `--styles ste,ears` runs only those styles. A style with metrics already is skipped unless you pass `--force`. `--base <commit>` names the start commit for a task delivered before experiments were on.
+
+`flows report --repo <dir> --experiment` compares the styles over the tasks every style finished. For each style it shows the share that passed, rounds, cost, cost after round 1, median minutes, quality, criteria met, round 1 blocking findings and findings sent. It then compares each style with `current`, task by task, as better, same or worse on each measure. A quality gap within the judge's own spread counts as the same, as does a cost gap within $0.25 or a time gap within two minutes. It also shows run noise: how far the live delivery and its `current` shadow differ, which is what chance alone moves. It names a leader only once `minTasks` tasks are in. `--json` prints the same as one object.
+
+**Warning:** each style is a full delivery, about what the live one cost. Four styles cost about four times a live delivery for each task. Use `sample` with `auto`, or run `flows experiment` on the tasks you pick.
+
+To stop experimenting, set `enabled: false` or remove the `experiments:` block. The results stay in `runs/<project>/experiments/`, and `flows report --experiment` still reads them.
 
 ## Environment variables
 

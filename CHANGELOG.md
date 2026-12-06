@@ -4,6 +4,7 @@ What changed in the engine, newest first. Each entry ends with its commit.
 
 ## 2026-12-06
 
+- Style experiments, off unless `experiments.enabled`: `flows experiment` delivers a task again in each writing style (as written, ASD-STE100, EARS, Given/When/Then) from the commit its live delivery started from, without merging, and measures loops, cost, results, code quality and time. `flows report --experiment` compares the styles task by task and names a leader only after `experiments.minTasks` tasks.
 - `flows tasks --json` prints the task board as one object, for the repo dashboard's flow-engine plugin.
 - The engine keeps its documents under `docs/flow/`: the PRD, ADRs, task list, brief, feedback and drafted standards. `flows doctor --fix layout` moves an existing repo's documents there with `git mv` and rewrites references to them. Feedback maps are named `<feedback>.map.md`.
 - Steps get in full only the ADRs they need: the ones a task cites or names, and the ones whose new `Applies to:` globs match the files in play. The rest go by title. The verifier no longer gets every ADR on each call, and a task citing none no longer gets them all.

@@ -31,6 +31,10 @@ Each generative node has one Markdown prompt here, so you can read, diff and tes
 | `planning/amend-adrs.md` | `amendAdrs` | `requirements`, `items`, `answers`, `rework`, `adrs`, `files`, `checks`, `problems` |
 | `planning/amend-tasks.md` | `amendTasks` | `items`, `answers`, `requirements`, `new_adrs`, `rejected`, `done`, `todo`, `files`, `checks`, `problems` |
 | `planning/conflicts.md` | `checkCoverage` and, in amend mode, `crossCheck`, through `findConflicts` in `packages/planning/src/conflicts.ts` | `requirements`, `adrs`, `tasks`, `others` |
+| `experiments/restyle.md` | `restyle` in `packages/cli/src/experiment.ts` | `style_name`, `style_rules`, `task` |
+| `experiments/style-ste.md`, `style-ears.md`, `style-gwt.md` | `restyle`, as `{{style_rules}}` | none |
+| `experiments/fidelity.md` | `restyle`, the meaning check | `original`, `rewrite` |
+| `experiments/quality.md` | `judgeQuality` in `packages/cli/src/experiment.ts` | `task`, `diff` |
 
 Every prompt except `delivery/walkthrough.md` asks for a single JSON object, the review specialists through `review/_output.md`, and the node parses it with `parseJsonReply`. If you change the JSON shape in a prompt, change the parsing in the node too. The walkthrough prompt asks for Markdown, and the merge gate shows its `## In short` and `## How it works` sections, so keep both headings.
 

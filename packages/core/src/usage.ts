@@ -27,6 +27,12 @@ export type UsageLine = {
 };
 
 let usageFile: string | undefined;
+let runLabels: Record<string, string> | undefined;
+
+/** Labels added to every line from now on, such as a style experiment's `style`. Undefined clears them. */
+export function setUsageLabels(labels: Record<string, string> | undefined): void {
+  runLabels = labels && Object.keys(labels).length ? { ...labels } : undefined;
+}
 
 /** Where calls from now on are logged. The CLI sets it once it knows the run. */
 export function setUsageLog(path: string | undefined): void {
@@ -40,7 +46,7 @@ export class RecordingModelClient implements ModelClient {
 
   async complete(req: CompletionRequest): Promise<CompletionResult> {
     const started = Date.now();
-    const base = { at: new Date(started).toISOString(), tag: req.tag, requested: req.model, ...(req.readRoot ? { readRepo: true } : {}), ...(req.labels ? { labels: req.labels } : {}) };
+    const base = { at: new Date(started).toISOString(), tag: req.tag, requested: req.model, ...(req.readRoot ? { readRepo: true } : {}), ...(req.labels || runLabels ? { labels: { ...runLabels, ...req.labels } } : {}) };
     try {
       const res = await this.inner.complete(req);
       record({ ...base, model: res.model, ...(res.tokens ? { tokens: res.tokens } : {}), ...(res.costUsd !== undefined ? { costUsd: res.costUsd } : {}), ms: Date.now() - started });

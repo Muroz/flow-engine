@@ -13,6 +13,8 @@
  *   flows adrs    --repo <dir>            ADR statuses and links, with broken links
  *   flows runs    [--repo <dir>]          paused runs
  *   flows resume  <run id> [--finish merge|pr]   pick a paused run up at its gate
+ *   flows experiment --repo <dir> --task T-002 [--styles current,ste] [--base <commit>] [--force] [--diff-file f]   shadow deliveries in each writing style (needs experiments.enabled)
+ *   flows report  --repo <dir> --experiment [--json]   compare the styles
  *
  * Common: [--artifacts <dir>] (shadow workspace) [--offline] [--claude-code] (every model on local Claude Code)
  *         [--yes] (auto-approve gates)
@@ -24,6 +26,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { dirname, join, resolve } from "node:path";
 import YAML from "yaml";
 import { loadPlanningRows, loadRows, reportText, taskText } from "./report";
+import { experimentText, liveRun, loadExperiments, registerExperimentMocks, runExperiment, sampled, summarizeExperiments } from "./experiment";
 import { parseArgs } from "node:util";
 import {
   allAdrs,
@@ -51,6 +54,9 @@ import {
   writeRunFile,
   type DiffSource,
   docPaths,
+  experimentsOf,
+  TASK_STYLES,
+  type TaskStyle,
   generateTaskId,
   taskIdProblem,
 } from "@flows/core";
@@ -122,6 +128,9 @@ const { positionals, values: args } = parseArgs({
     shape: { type: "boolean", default: false },
     finish: { type: "string" },
     publish: { type: "string" },
+    experiment: { type: "boolean", default: false },
+    styles: { type: "string" },
+    force: { type: "boolean", default: false },
   },
 });
 
@@ -161,11 +170,13 @@ if (!command || !args.repo) {
 
 const abs = (p: string | undefined) => (p === undefined ? undefined : resolve(here, p));
 const config = loadConfig(abs(args.repo)!, abs(args.artifacts));
+/** --base as typed, before the default fills it in. */
+const givenBase = args.base;
 // --base wins; then the repo's delivery.base; then main.
 args.base ??= config.delivery.base ?? "main";
 
 // With task issues, each command starts from what GitHub holds now.
-if (config.tasks.store === "github" && !args.offline && ["deliver", "tasks", "plan", "review", "explain"].includes(command)) {
+if (config.tasks.store === "github" && !args.offline && ["deliver", "tasks", "plan", "review", "explain", "experiment"].includes(command)) {
   try {
     refreshTasks(config);
   } catch (e: any) {
@@ -182,6 +193,15 @@ function publishWritten(): void {
   const changes = saveTasks(config, readFileSync(file, "utf8"));
   rmSync(file);
   console.log(changes.length ? `Task issues:\n${changes.map((c) => `  ${c}`).join("\n")}` : "Task issues already match the plan.");
+}
+
+if (command === "report" && args.experiment) {
+  // No models needed: the metrics files the shadow deliveries left.
+  const exp = experimentsOf(config);
+  const summary = summarizeExperiments(loadExperiments(join(ENGINE_ROOT, "runs", config.project)), exp.styles, exp.minTasks);
+  const text = args.json ? JSON.stringify(summary, null, 2) : experimentText(summary);
+  await new Promise<void>((done) => process.stdout.write(`${text}\n`, () => done()));
+  process.exit(0);
 }
 
 if (command === "report") {
@@ -363,6 +383,7 @@ const deps = createDeps(config, { offline: args.offline, claudeCode: args["claud
 registerReviewMocks(deps);
 registerDeliveryMocks(deps);
 registerPlanningMocks(deps);
+registerExperimentMocks(deps);
 
 const diffSource: DiffSource = args["diff-file"] ? { diffFile: abs(args["diff-file"])! } : { base: args.base!, head: args.head! };
 let task = args.task ? findTask(config, args.task) : undefined;
@@ -390,6 +411,10 @@ if (command === "deliver" && (args.describe || args.issue)) {
 }
 if (args.task && !task) {
   console.error(`Task ${args.task} not found in ${tasksPath(config)}`);
+  process.exit(1);
+}
+if (command === "experiment" && !experimentsOf(config).enabled) {
+  console.error("Style experiments are off. Set experiments.enabled: true in .flows.yaml to run them; see docs/configuration.md.");
   process.exit(1);
 }
 if (command === "deliver" && !resumed && task && task.status !== "todo") {
@@ -465,6 +490,27 @@ switch (command) {
     if (final.pullRequest) console.log(`🔀 ${final.pullRequest}`);
     if (final.workdir && existsSync(final.workdir)) console.log(`🌿 branch flows/${task.id} in ${final.workdir}`);
     console.log(`📁 ${runDir(config, runId)}`);
+    const exp = experimentsOf(config);
+    if (exp.enabled && final.baseCommit && (final.outcome === "merged" || final.outcome === "pr-opened")) {
+      if (exp.auto && sampled(task.id, exp.sample)) {
+        console.log(`\n▶ style experiment: ${exp.styles.join(", ")} from ${final.baseCommit.slice(0, 10)}`);
+        await runExperiment(deps, task, { styles: exp.styles, base: final.baseCommit });
+      } else if (!exp.auto) console.log(`\nStyle experiment: flows experiment --repo ${args.repo} --task ${task.id}`);
+    }
+    break;
+  }
+
+  case "experiment": {
+    if (!task) throw new Error("experiment needs --task");
+    const exp = experimentsOf(config);
+    const styles = args.styles ? args.styles.split(",").map((x) => x.trim()).filter(Boolean) : exp.styles;
+    const unknown = styles.filter((x) => !(TASK_STYLES as readonly string[]).includes(x));
+    if (unknown.length) throw new Error(`Unknown style(s) ${unknown.join(", ")}. Styles: ${TASK_STYLES.join(", ")}.`);
+    // Every style starts from the code the live delivery started from, so the merged work isn't already there.
+    const base = givenBase ?? liveRun(config, task.id)?.state.baseCommit;
+    if (!base) throw new Error(`No start commit for ${task.id}: its live delivery ran before experiments.enabled, or hasn't run. Pass --base <commit>, the commit the task should start from.`);
+    const metrics = await runExperiment(deps, task, { styles: styles as TaskStyle[], base, force: args.force, diffFile: abs(args["diff-file"]) });
+    console.log(`\n■ ${metrics.length} style(s) measured for ${task.id}. Compare with: flows report --repo ${args.repo} --experiment`);
     break;
   }
 

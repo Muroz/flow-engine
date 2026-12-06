@@ -81,6 +81,8 @@ export function mergeBaseForFix(
 export const approveMerge =
   (deps: FlowDeps) =>
   async (s: DeliveryState, config?: LangGraphRunnableConfig): Promise<DeliveryUpdate> => {
+    // A shadow delivery stops here: its diff is the result, and nothing lands.
+    if (s.shadow) return { outcome: "shadow", log: [logEntry("delivery.approveMerge", { note: "shadow delivery: not merged" })] };
     const comments = (s.review?.findings ?? []).map(findingNote);
     const finish = s.finish ?? deps.config.delivery.finish ?? "merge";
     const land = finish === "pr" ? "pr" : "merge";

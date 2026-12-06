@@ -47,6 +47,14 @@ export type DeliveryState = {
   runId: string;
   /** `--shape`: shape the task whatever the judge says about its context. */
   forceShape?: boolean;
+  /**
+   * A style experiment's shadow delivery: it never merges, opens a pull
+   * request, comments on an issue or writes a walkthrough. Its merge gate
+   * ends the run with `outcome: "shadow"`. See `flows experiment`.
+   */
+  shadow?: boolean;
+  /** The commit the first attempt's worktree started from. Recorded only with `experiments.enabled`, so shadow deliveries can start from the same code. */
+  baseCommit?: string;
   /** Set when the task lacked context and went through `shapeTask`. */
   shape?: ShapeState;
 
@@ -112,7 +120,8 @@ export type DeliveryState = {
   mergeProblem?: string;
 
   // ── result ──
-  outcome?: "merged" | "rejected" | "escalated" | "pr-opened";
+  /** `shadow`: a shadow delivery reached the merge gate, which it never passes. */
+  outcome?: "merged" | "rejected" | "escalated" | "pr-opened" | "shadow";
   /** `merge` or `pr`, from `--finish`; unset, `delivery.finish` decides at the merge gate. */
   finish?: "merge" | "pr";
   /** The pull request the merge gate opened, with `finish: pr`. */

@@ -74,6 +74,8 @@ export const DeliveryAnnotation = Annotation.Root({
   base: Annotation<string>,
   runId: Annotation<string>,
   forceShape: Annotation<boolean | undefined>,
+  shadow: Annotation<boolean | undefined>,
+  baseCommit: Annotation<string | undefined>,
   shape: Annotation<DeliveryState["shape"]>,
   plan: Annotation<DeliveryPlan | undefined>,
   attempts: Annotation<number>({ reducer: (_a, b) => b, default: () => 0 }),

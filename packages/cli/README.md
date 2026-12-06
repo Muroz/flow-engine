@@ -24,7 +24,8 @@ The CLI resolves `--repo`, `--artifacts`, `--diff-file`, `--brief` and `--amend`
 | `tasks --publish <file>` | No | With `tasks.store: github`, makes the task issues match a task list, such as a plan's proposal: creates, edits, closes and reopens issues. |
 | `adrs` | No | Lists the ADRs with their status, date, clause count and relations. Exits 1 if an ADR departs from the template or a link is broken. |
 | `explain --task <id>` | Yes | Writes a plain-language walkthrough of a task's changes. It reads the diff from the task's worktree when there is one, and otherwise from `--diff-file` or `--base...--head`. It reuses the plan, review and checks from the task's latest delivery run that wasn't offline. |
-| `report` | No | Shows how a project's delivery runs went. See [Reading `flows report`](#reading-flows-report). |
+| `report` | No | Shows how a project's delivery runs went. See [Reading `flows report`](#reading-flows-report). `--experiment` compares the writing styles of a style experiment instead. |
+| `experiment --task <id>` | Yes | Delivers the task again in each writing style of `experiments.styles`, from the commit its live delivery started from, without merging, and measures each one. Needs `experiments.enabled`. `--styles` picks styles, `--base` names the start commit and `--force` runs a measured style again. See [Style experiments](../../docs/configuration.md#style-experiments). |
 | `runs` | No | Lists runs that haven't finished: paused, or stopped between gates. Add `--repo <dir>` to list only that project's runs. |
 | `resume <run id>` | Yes | Picks a run up where it stopped. `--finish merge\|pr` changes how its merge gate ends. It needs no other option: `run.json` holds the command, the options and the folder you ran it from. |
 
@@ -195,9 +196,10 @@ Round 3: nothing blocking
 | File | What it does |
 |---|---|
 | `src/index.ts` | Parses arguments, loads the config, picks the flow and writes run output. |
-| `src/drive.ts` | Runs a checkpointed graph to the end and prints progress. At each `interrupt()`, it shows the `GateRequest`, reads your decision and resumes the graph with `Command({ resume })`. It handles `back` by forking the run from the previous gate's checkpoint. With `--yes`, it picks the first option. |
+| `src/drive.ts` | Runs a checkpointed graph to the end and prints progress. At each `interrupt()`, it shows the `GateRequest`, reads your decision and resumes the graph with `Command({ resume })`. It handles `back` by forking the run from the previous gate's checkpoint. With `--yes`, it picks the first option. An `answer` function answers every gate instead, as shadow deliveries do. |
 | `src/runs.ts` | Reads and writes `run.json`, lists unfinished runs and opens the checkpoint database. |
 | `src/report.ts` | Builds `flows report` from the run folders. |
+| `src/experiment.ts` | Runs style experiments: rewrites a task in each style, checks the rewrite, runs the shadow deliveries, judges each final diff and builds `flows report --experiment`. |
 
 `drive` is the only part that knows about the terminal. To answer gates from Slack or a phone instead, replace `drive` and leave the graphs alone. [docs/wiring.md](../../docs/wiring.md#4-persistent-runs-and-gates-away-from-the-terminal) sketches how.
 

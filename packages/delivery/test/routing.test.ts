@@ -471,3 +471,15 @@ test("a fix after a merge that didn't land sends only the merge unless you pick 
   assert.deepEqual(fixComments(comments, "2", true), ["b"]);
   assert.deepEqual(fixComments(comments, undefined, false), ["a", "b", "c"], "a fix for comments still sends them all");
 });
+
+test("a shadow delivery ends at the merge gate without a gate, a merge or a walkthrough", async () => {
+  const { approveMerge, explainWork } = await import("../src/nodes");
+  const shadow = s({ shadow: true, task: { id: "T-1--ste", title: "t", requirementIds: [], adrRefs: [], dependsOn: [], acceptanceCriteria: [], risk: "low" } });
+  // A gate outside a running graph throws, so reaching one fails the test.
+  const merged = await approveMerge(deps)(shadow);
+  assert.equal(merged.outcome, "shadow");
+  assert.equal(afterMerge({ ...shadow, ...merged } as DeliveryState), END);
+  const explained = await explainWork(deps)(shadow);
+  assert.equal(explained.walkthrough, undefined);
+  assert.match(explained.log![0]!.note!, /shadow delivery/);
+});

@@ -14,7 +14,9 @@ import {
   type FlowDeps,
   type PriorFinding,
   docPaths,
+  experimentsOf,
 } from "@flows/core";
+import { execFileSync } from "node:child_process";
 import { join, relative } from "node:path";
 import type { LangGraphRunnableConfig } from "@langchain/langgraph";
 import { agentModel, agentTools, commandsBrief, ensureWorktree, runClaudeCode, snapshotTree, worktreeDiff } from "../agents/claude-code";
@@ -44,7 +46,7 @@ export const implement =
     const addressing = s.fixNotes.length ? `, addressing ${s.fixNotes.length} note(s)` : "";
     const details = s.fixNotes.map((n) => `addressing: ${n.split("\n")[0]}`);
     // The first attempt tells the task's issue that work started, with the task as delivery builds it.
-    if (attempt === 1 && s.task.issue && !deps.offline && deps.config.delivery.issueComments !== false) {
+    if (attempt === 1 && s.task.issue && !s.shadow && !deps.offline && deps.config.delivery.issueComments !== false) {
       details.push(commentOnIssue(s.task.issue, startComment(s.task), deps.config.repoDir));
     }
 
@@ -72,6 +74,8 @@ export const implement =
     }
 
     const workdir = ensureWorktree(deps.config.repoDir, deps.config.project, s.task.id, s.base, deps.config.delivery.copyToWorktree);
+    // Before the agent's first edit the worktree's HEAD is the commit the task starts from; shadow deliveries start there too.
+    const baseCommit = !s.baseCommit && !s.shadow && experimentsOf(deps.config).enabled ? headCommit(workdir) : undefined;
     const prompt = agentPrompt(s, deps);
 
     // The transcript goes to run files, not state. A failed agent run still
@@ -130,9 +134,19 @@ export const implement =
       agentNote,
       blocked,
       ledger: declined,
+      ...(baseCommit ? { baseCommit } : {}),
       log: [logEntry("delivery.implement", { note, costUsd, details: [...details, ...declined.map((d) => `declined: ${d.title} — ${d.note}`)] })],
     };
   };
+
+/** The commit a worktree's HEAD names, or undefined when git can't say. */
+function headCommit(workdir: string): string | undefined {
+  try {
+    return execFileSync("git", ["-C", workdir, "rev-parse", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * The usage-limit message when the agent stopped on one, such as "You've hit

@@ -43,6 +43,8 @@ export type DriveOptions = {
   prompter?: Prompter;
   /** Where progress and gates are printed. */
   print?: (line: string) => void;
+  /** Answers every gate without asking, such as a shadow delivery's fixed answers. Wins over `yes`. */
+  answer?: (request: GateRequest) => GateDecision;
 };
 
 export type DriveResult<S> =
@@ -64,7 +66,7 @@ const NEEDS_NOTES = new Set(["revise", "adjust", "resolve"]);
 export async function drive<S>(graph: Checkpointed, input: unknown, threadId: string, opts: DriveOptions): Promise<DriveResult<S>> {
   const thread: RunConfig = { configurable: { thread_id: threadId } };
   const print = opts.print ?? ((line: string) => console.log(line));
-  const prompter = opts.prompter ?? (opts.yes ? undefined : terminalPrompter());
+  const prompter = opts.prompter ?? (opts.yes || opts.answer ? undefined : terminalPrompter());
   const gateStack = [...(opts.gateStack ?? [])];
 
   let next: unknown = input;
@@ -85,7 +87,7 @@ export async function drive<S>(graph: Checkpointed, input: unknown, threadId: st
 
       const choices = [...request.options, ...(gateStack.length ? [BACK] : []), PAUSE];
       showGate(request, choices, print);
-      const decision = opts.yes ? autoPick(request, print) : await choose(choices, prompter!, print);
+      const decision = opts.answer ? scripted(request, opts.answer, print) : opts.yes ? autoPick(request, print) : await choose(choices, prompter!, print);
 
       if (decision.decision === PAUSE) return { status: "paused", gate: request, gateStack };
       if (decision.decision === BACK) {
@@ -176,6 +178,12 @@ function showGate(req: GateRequest, choices: string[], print: (line: string) => 
   for (const line of req.summary.split("\n")) print(`┃ ${line}`);
   if (req.detailPath) print(`┃ full text: ${req.detailPath}`);
   print(`┗━ ${choices.map((c, i) => `${i + 1}) ${c}`).join("  ")}`);
+}
+
+function scripted(req: GateRequest, answer: (r: GateRequest) => GateDecision, print: (line: string) => void): GateDecision {
+  const d = answer(req);
+  print(`   → ${d.decision}${d.notes ? `: ${d.notes}` : ""}`);
+  return d;
 }
 
 function autoPick(req: GateRequest, print: (line: string) => void): GateDecision {

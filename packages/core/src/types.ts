@@ -26,6 +26,8 @@ export type PlannedTask = {
   status?: TaskStatus;
   /** The issue an ad hoc task came from, which delivery comments on as the work moves. */
   issue?: IssueRef;
+  /** The writing style of a task a style experiment rewrote, such as `ste`. Unset for a task as written. */
+  style?: string;
 };
 
 /** A GitHub issue, as `gh` names it. */

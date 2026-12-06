@@ -17,6 +17,8 @@ import { writeWalkthrough } from "../walkthrough";
 export const explainWork =
   (deps: FlowDeps) =>
   async (s: DeliveryState): Promise<DeliveryUpdate> => {
+    // Nobody reads a shadow delivery's walkthrough, and its cost would skew the comparison.
+    if (s.shadow) return { log: [logEntry("delivery.walkthrough", { note: "shadow delivery: no walkthrough" })] };
     if (onlyCommentsSince(s)) {
       return { log: [logEntry("delivery.walkthrough", { note: "kept the last walkthrough: nothing but comments changed since it was written" })] };
     }
