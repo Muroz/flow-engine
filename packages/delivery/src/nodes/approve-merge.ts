@@ -25,6 +25,17 @@ export function pickComments(comments: string[], notes: string | undefined, asNo
 }
 
 /**
+ * The comments a fix sends. With no notes, all of them, except after a merge
+ * that didn't land: then the fix is for the merge, and comments go only when
+ * you pick them. In repo-dashboard, T-101's merge fix took its five minor
+ * comments along, as a round's worth of work nobody asked for.
+ */
+export function fixComments(comments: string[], notes: string | undefined, mergeProblem: boolean, asNote: (text: string) => string = (t) => t): string[] {
+  if (mergeProblem && !notes?.trim()) return [];
+  return pickComments(comments, notes, asNote);
+}
+
+/**
  * The fix note after `startBaseMerge` ran: for a merge that didn't land, with
  * its problem, or for a base that moved on before a fix round, without one.
  */
@@ -85,7 +96,12 @@ export const approveMerge =
         ...(comments.length ? ["", "Open review comments:", ...comments.map((c, i) => `  ${i + 1}. ${c}`)] : []),
         ...(openItems(s.ledger ?? []).length ? ["", "Declined or in conflict, from any round:", ...openItems(s.ledger ?? []).map((o) => `  ${o}`)] : []),
         ...(comments.length
-          ? ["", `fix sends comments back for ${deps.config.delivery.retryAttempts} more attempt(s): no notes for all, "1,3" for some, or your own text.`]
+          ? [
+              "",
+              s.mergeProblem
+                ? `fix sends only the merge for ${deps.config.delivery.retryAttempts} more attempt(s); add "1,3" to send comments too, or your own text.`
+                : `fix sends comments back for ${deps.config.delivery.retryAttempts} more attempt(s): no notes for all, "1,3" for some, or your own text.`,
+            ]
           : []),
         ...(s.mergeProblem
           ? [
@@ -100,7 +116,7 @@ export const approveMerge =
     if (d.decision === "fix") {
       const baseMerge = mergeBaseForFix(s);
       const mergeNote = baseMerge ? [baseMerge.note] : [];
-      const picked = comments.length || !mergeNote.length || d.notes?.trim() ? pickComments(comments, d.notes, (t) => decisionNote(s.ledger ?? [], t)) : [];
+      const picked = fixComments(comments, d.notes, !!s.mergeProblem, (t) => decisionNote(s.ledger ?? [], t));
       return {
         mergeProblem: undefined,
         attemptLimit: raisedLimit(deps, s),
@@ -154,6 +170,7 @@ export const approveMerge =
     const followUps = [
       ...(s.review?.findings ?? []).map((f) => `${findingLabel(f)} ${f.title}${f.file ? ` (\`${f.file}${f.line ? `:${f.line}` : ""}\`)` : ""}`),
       ...openDecisions(s.ledger ?? []),
+      ...(s.flaky ?? []).map((f) => `[flaky check] ${f}`),
     ];
     if (landed && statusFile && !statusFile.inRepo && recordDone(statusFile.path, s.task, rewrite)) notes.push(`marked ${s.task.id} done`);
     if (landed && s.task.issue && !deps.offline && deps.config.delivery.issueComments !== false) {

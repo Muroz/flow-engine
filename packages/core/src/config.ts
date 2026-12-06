@@ -93,6 +93,8 @@ export type ProjectConfig = {
     base?: string;
     /** Runs of the same project take turns running their checks, so one suite's load can't fail another's timing test. On unless set to false. */
     checksLock?: boolean;
+    /** With false, a failing check counts at once instead of running a second time. */
+    rerunChecks?: boolean;
     /** Comment on a task's issue when work starts and when it merges. On unless set to false. */
     issueComments?: boolean;
     /**

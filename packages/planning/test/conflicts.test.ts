@@ -52,3 +52,26 @@ test("findConflicts makes no call when there is nothing to check", async () => {
   assert.deepEqual((await findConflicts(d, { tag: "test.conflicts", requirements: R22, adrs: "", tasks: [] })).conflicts, []);
   assert.equal(prompts.length, 0);
 });
+
+test("findConflicts asks for pieces no task connects, and shows one as unwired", async () => {
+  // repo-dashboard plugin phase: T-096 sent card results, T-098 stored them and
+  // T-099 drew them, but nothing fed the store until A-813.
+  const T098 = task("T-098", "src/renderer/store/pluginStore.ts holds contributions and streamed card results");
+  const { deps: d, prompts } = deps({
+    conflicts: [
+      {
+        taskId: "T-098",
+        kind: "unwired",
+        text: "a renderer store holds card results",
+        conflictsWith: "T-096, T-099",
+        why: "T-096 sends on plugins:cardResult and T-099 draws the store, but no task subscribes or fills it.",
+        settle: "add the preload listener and App effect to T-098, or a new task",
+      },
+    ],
+  });
+  const r = await findConflicts(d, { tag: "test.conflicts", requirements: "", adrs: "", tasks: [T098], others: [task("T-096", "sends plugins:cardResult"), task("T-099", "draws the slot from the store")] });
+  assert.match(prompts[0]!, /never reaches the running app/);
+  assert.match(prompts[0]!, /Tests that feed it fixtures don't count/);
+  assert.equal(r.conflicts[0]!.kind, "unwired");
+  assert.match(conflictText(r.conflicts[0]!), /^T-098: "a renderer store holds card results" never reaches the running app: no task connects it\. T-096 sends/);
+});

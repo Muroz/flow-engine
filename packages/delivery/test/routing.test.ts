@@ -436,3 +436,38 @@ test("notes from approving the plan reach every round as instructions, not as a 
   assert.doesNotMatch(first, /This is a follow-up round/);
   assert.match(agentPrompt(s({ task, planNotes: "Use the existing store.", fixNotes: ["[major] X"] }), cfg), /Follow them:\nUse the existing store\.[\s\S]*This is a follow-up round/);
 });
+
+test("failing checks go to you when the agent was blocked or declined the failure", async () => {
+  // repo-dashboard T-112: round 1 ended "Blocked: … Someone needs to decide which
+  // task owns that wiring", and rounds 2 and 3 declined the same e2e failure.
+  const failed = { passed: false, output: "x", results: [] };
+  const blocked = { items: ["pnpm run test:e2e failed — the renderer never receives plugin data"], denied: [] };
+  assert.equal(afterChecks(deps)(s({ checks: failed, attempts: 1, blocked })), "escalate");
+  assert.equal(afterChecks(deps)(s({ checks: { ...failed, passed: true }, blocked })), "runReview", "passing checks still go to review");
+
+  const { checkDeclines } = await import("../src/nodes/implement");
+  const answers = [
+    { title: "pnpm run test:e2e failed", status: "declined" as const, evidence: "nothing feeds the store" },
+    { title: "Add a test", status: "declined" as const, evidence: "out of scope" },
+  ];
+  assert.deepEqual(checkDeclines(answers, failed), [{ title: "pnpm run test:e2e failed", reason: "declined: nothing feeds the store" }]);
+  assert.deepEqual(checkDeclines(answers, { ...failed, passed: true }), [], "only while the checks that sent the round failed");
+});
+
+test("a round the usage limit stopped goes to you and the limit message is read", async () => {
+  // repo-dashboard T-097, T-098 and T-109 each lost an attempt to the limit.
+  const { usageLimit } = await import("../src/nodes/implement");
+  assert.equal(usageLimit("You've hit your 5-hour limit · resets 7pm (America/Halifax)"), "You've hit your 5-hour limit · resets 7pm (America/Halifax)");
+  assert.equal(usageLimit("I fixed the rate limit check in src/limit.ts."), undefined);
+  assert.equal(usageLimit(`${"Long reply. ".repeat(50)}\nThe test covers the usage limit banner.`), undefined, "a long reply that mentions a limit is work, not the limit");
+  assert.equal(afterImplement(deps)(s({ limited: "You've hit your 5-hour limit", diff: "diff --git a/x b/x" })), "escalate");
+});
+
+test("a fix after a merge that didn't land sends only the merge unless you pick comments", async () => {
+  // repo-dashboard T-101: the merge fix took its five minor comments along.
+  const { fixComments } = await import("../src/nodes/approve-merge");
+  const comments = ["a", "b", "c"];
+  assert.deepEqual(fixComments(comments, undefined, true), []);
+  assert.deepEqual(fixComments(comments, "2", true), ["b"]);
+  assert.deepEqual(fixComments(comments, undefined, false), ["a", "b", "c"], "a fix for comments still sends them all");
+});

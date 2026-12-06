@@ -4,6 +4,12 @@ What changed in the engine, newest first. Each entry ends with its commit.
 
 ## 2026-12-06
 
+- Failing checks go to the escalate gate when the agent reported a blocked note or declined the failure, instead of running more rounds.
+- A failing check runs once more; a pass on the rerun goes on and is listed as a flaky check in the journal. `delivery.rerunChecks: false` turns it off.
+- The plan and amend cross-check also reports a store, channel, API or component no task connects to the running app.
+- A round stopped by the usage limit uses no attempt, and the escalate gate says to retry once it resets.
+- A fix after a merge that didn't land sends only the merge unless you pick comments.
+- Resolving amend conflicts matches task ids by number, so ids from before a renumbering still match.
 - A retry at the escalate gate merges in a base that moved on, as a fix at the merge gate does.
 
 ## 2026-12-05

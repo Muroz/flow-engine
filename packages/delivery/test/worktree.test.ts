@@ -488,3 +488,32 @@ test("a retry at the escalate gate merges in a base that moved on", async (t) =>
   assert.deepEqual(fresh.fixNotes, ["earlier"]);
   assert.equal(fresh.reviewedTree, undefined);
 });
+
+test("a check that fails and then passes on a rerun goes on, and is kept as flaky", async (t) => {
+  // repo-dashboard T-102 and T-117 each spent a round on the same integration
+  // test timing out under load, then collided at merge on the fix.
+  const { runChecks } = await import("../src/nodes/run-checks");
+  const repo = tempRepo();
+  const project = `test-flaky-${process.pid}`;
+  t.after(() => {
+    rmSync(join(ENGINE_ROOT, "runs", project), { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true });
+  });
+  const dir = ensureWorktree(repo, project, "T-001", "main");
+  const once = "if [ -f .seen ]; then exit 0; else touch .seen; echo 'row timed out in 5000ms'; exit 1; fi";
+  const deps = { config: { delivery: { checks: [once] } }, offline: false } as any;
+  const out = await runChecks(deps)({ workdir: dir } as any);
+  assert.equal(out.checks?.passed, true);
+  assert.equal(out.fixNotes, undefined, "no round for the agent");
+  assert.equal(out.flaky?.length, 1);
+  assert.match(out.flaky![0]!, /failed, then passed on a rerun: row timed out in 5000ms/);
+  assert.match(out.log![0]!.note!, /1 passed, 1 only on a rerun/);
+
+  rmSync(join(dir, ".seen"));
+  const off = await runChecks({ config: { delivery: { checks: [once], rerunChecks: false } }, offline: false } as any)({ workdir: dir } as any);
+  assert.equal(off.checks?.passed, false, "with rerunChecks off, the first failure counts");
+
+  const always = await runChecks({ config: { delivery: { checks: ["echo broken; exit 1"] } }, offline: false } as any)({ workdir: dir } as any);
+  assert.equal(always.checks?.passed, false, "a check that fails twice still fails");
+  assert.equal(always.flaky, undefined);
+});

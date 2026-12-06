@@ -166,7 +166,7 @@ Unless a node says otherwise, generative nodes use the `planner` model role and 
 - **Does:** four checks.
   1. One judge call asks, for each MVP requirement, whether the tasks' acceptance criteria fully deliver it. A requirement counts as covered at a probability of 0.6 or above.
   2. Plain code lists orphan tasks, the ones that name no MVP requirement. Orphans only reach the log; they don't send the breakdown back.
-  3. `findConflicts` asks a model, with prompt `conflicts.md`, for criteria that contradict a requirement, an ADR clause or another task, so that no code can meet both. The review would fail such a task every round. It skips the call when there are no tasks.
+  3. `findConflicts` asks a model, with prompt `conflicts.md`, for criteria that contradict a requirement, an ADR clause or another task, so that no code can meet both. The review would fail such a task every round. It also asks for a piece no task connects to the running app, a store, channel, API or component that tasks build and test only with fixtures, and marks it `kind: "unwired"`. In repo-dashboard's plugin phase, nothing fed the store between T-096's card results and T-099's slot, and T-112's e2e check found that three rounds in. It skips the call when there are no tasks.
   4. `gateGaps` lists each ADR clause whose check neither the repo nor any task adds.
 - **Writes:** `coverage`, `conflicts` (one line each, from `conflictText`) and `gates`. Log entries `planning.coverage` (gaps and orphan tasks), `planning.gates` and `planning.conflicts`.
 
@@ -424,6 +424,7 @@ START → loadPlan → triageFeedback → settle (gate) ─(discard)─► END
 
 - **Reads:** `conflicts`, `resolveNotes` and the drafts. Prompt `amend-resolve.md`.
 - **Does:** one call that applies your choice from the approve gate to just the requirements, new ADR clauses and tasks the conflicts name. `applyResolution` maps each edit from its real id back to the draft: a requirement or task the amendment adds keeps its placeholder, an existing requirement is reworded, an existing todo task is updated, and an ADR clause changes only in an ADR the amendment adds.
+- **Ids:** it matches the ids a conflict names by prefix and number through `idKey`, so a conflict that named T-00118 before the drafts were renumbered still finds T-118.
 - **Writes:** the drafts, `recheck` (the tasks it edited and the ones the conflicts named), `settled`, and clears `conflicts` and `problems`. It sets `conflictRounds` to its limit, so a conflict the recheck still finds comes back to you rather than to a draft. Log entry `amend.resolve`, then the flow goes on to `numberAndCheck`.
 
 #### `approveAmend` (gate)

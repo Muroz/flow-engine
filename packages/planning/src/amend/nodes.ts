@@ -670,7 +670,8 @@ export const resolveConflicts =
   async (s: AmendState): Promise<AmendUpdate> => {
     const x = amendInput(s, today());
     const conflicts = s.conflicts ?? [];
-    const named = new Set(conflicts.flatMap((c) => [...c.matchAll(/\b(?:T|R|ADR)-\d+\b/g)].map((m) => m[0])));
+    // By number, so T-00118 in a conflict found before a renumbering still names T-118.
+    const named = new Set(conflicts.flatMap((c) => [...c.matchAll(/\b(?:T|R|ADR)-\d+\b/g)].map((m) => idKey(m[0]))));
     const res = await deps.model.complete({
       tag: "amend.resolve",
       model: modelFor(deps.config, "planner"),
@@ -681,14 +682,14 @@ export const resolveConflicts =
         choice: s.resolveNotes?.trim() || "(none)",
         requirements: draftReqs(x.reqs),
         adrs: x.adrs.length ? x.adrs.map((a) => [`${a.id}: ${a.title}`, ...a.clauses.map((c, i) => `  ${i + 1}. ${c}`)].join("\n")).join("\n") : "(none)",
-        tasks: YAML.stringify([...x.tasks.added, ...x.tasks.updated, ...s.plan!.tasks.filter((t) => t.status === "todo")].filter((t) => named.has(t.id))) || "(none)",
+        tasks: YAML.stringify([...x.tasks.added, ...x.tasks.updated, ...s.plan!.tasks.filter((t) => t.status === "todo")].filter((t) => named.has(idKey(t.id)))) || "(none)",
       }),
     });
     const r = parseJsonReply<{ requirements?: any[]; adrClauses?: any[]; tasks?: any[]; notes?: string }>(res.text, {});
     const applied = applyResolution(s, r);
     return {
       ...applied.drafts,
-      recheck: [...new Set([...applied.tasks, ...conflicts.map((c) => c.split(":")[0]!.trim())])],
+      recheck: [...new Set([...applied.tasks, ...conflicts.map((c) => realId(c.split(":")[0]!.trim(), x.tasks.added))])],
       settled: [...(s.settled ?? []), ...conflicts.map((c) => `${c} Settled as you chose: ${s.resolveNotes?.trim() ?? ""}`)],
       conflicts: [],
       problems: [],
@@ -704,6 +705,12 @@ export const resolveConflicts =
       ],
     };
   };
+
+/** An id as prefix and number, so T-00118 and T-118 match. */
+export const idKey = (id: string) => id.replace(/^([A-Z]+)-0*(\d)/, "$1-$2");
+
+/** The task id a conflict names, as the drafts number it now. */
+const realId = (id: string, added: { id: string }[]) => added.find((t) => idKey(t.id) === idKey(id))?.id ?? id;
 
 /**
  * Applies a resolution's edits to the drafts, by real id: a requirement or

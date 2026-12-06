@@ -40,12 +40,22 @@ export const afterRisk = (deps: FlowDeps) => (s: DeliveryState) =>
 /** After the plan gate: reject ends the run, revise goes back to `makePlan`, approve goes on. */
 export const afterPlanGate = (s: DeliveryState) => (s.outcome === "rejected" ? END : s.planFeedback ? "makePlan" : "implement");
 
-/** An empty diff skips checks and review, which would pass the untouched code. */
-export const afterImplement = (deps: FlowDeps) => (s: DeliveryState) => (!deps.offline && !s.diff?.trim() ? "escalate" : "runChecks");
+/**
+ * An empty diff skips checks and review, which would pass the untouched code.
+ * A round the usage limit stopped goes to you too: nothing can run until it resets.
+ */
+export const afterImplement = (deps: FlowDeps) => (s: DeliveryState) => (s.limited || (!deps.offline && !s.diff?.trim()) ? "escalate" : "runChecks");
 
-/** Passing checks go to review. Failing ones retry while attempts and budget last, then escalate. */
+/**
+ * Passing checks go to review. Failing ones retry while attempts and budget
+ * last, then escalate. They escalate at once when the agent said it was
+ * blocked, or declined to fix the failing check: another round would get the
+ * same answer. repo-dashboard T-112 ran three rounds after its agent wrote
+ * "Someone needs to decide which task owns that wiring".
+ */
 export const afterChecks = (deps: FlowDeps) => (s: DeliveryState) => {
   if (s.checks?.passed) return "runReview";
+  if (s.blocked?.items.length) return "escalate";
   return attemptsLeft(deps, s) && !overBudget(deps, s) ? "implement" : "escalate";
 };
 

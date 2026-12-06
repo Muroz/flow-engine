@@ -82,6 +82,7 @@ export const implement =
     let agentNote: string | undefined;
     // Always set, so a round that isn't blocked clears the last one's.
     let blocked: NonNullable<DeliveryState["blocked"]> = { items: [], denied: [] };
+    let limited = "";
     try {
       const run = await runClaudeCode(workdir, prompt, tools, model, (step) => say(config, `      ${step}`));
       writeRunFile(dir, `agent-${round}.json`, run.result);
@@ -90,6 +91,8 @@ export const implement =
       if (run.costUsd !== undefined) note += `, agent list price $${run.costUsd.toFixed(2)}`;
       const reply = resultText(run.result);
       agentNote = reply;
+      limited = usageLimit(reply) ?? "";
+      if (limited) note += `: usage limit (${limited}), so this round uses no attempt`;
       const answers = parseNoteAnswers(reply);
       declined = mergeDeclines(parseDeclines(reply, s.ledger ?? [], round), answeredDeclines(answers, s.ledger ?? [], round));
       if (declined.length) note += `, declined ${declined.length}`;
@@ -97,6 +100,7 @@ export const implement =
       const items = [
         ...lines,
         ...answers.filter((a) => a.status === "blocked" && !lines.some((b) => sameTitle(b.title, a.title))).map((a) => ({ title: a.title, reason: a.evidence })),
+        ...checkDeclines(answers, s.checks),
       ];
       const denied = deniedCommands(run.result);
       if (denied.length) note += `, ${denied.length} command(s) denied`;
@@ -113,7 +117,9 @@ export const implement =
 
     const diff = worktreeDiff(workdir, s.base);
     return {
-      attempts: attempt,
+      // A round the usage limit stopped did no work, so it costs no attempt.
+      attempts: limited ? s.attempts : attempt,
+      limited,
       workdir,
       diff,
       tree: snapshotTree(workdir),
@@ -123,6 +129,26 @@ export const implement =
       log: [logEntry("delivery.implement", { note, costUsd, details: [...details, ...declined.map((d) => `declined: ${d.title} — ${d.note}`)] })],
     };
   };
+
+/**
+ * The usage-limit message when the agent stopped on one, such as "You've hit
+ * your 5-hour limit · resets 7pm (America/Halifax)". In repo-dashboard, T-097,
+ * T-098 and T-109 each lost an attempt to it and escalated as "changed nothing".
+ */
+export function usageLimit(reply: string): string | undefined {
+  const line = reply.split("\n").find((l) => /\b(?:hit your|reached your)\b.*\blimit\b|\busage limit\b/i.test(l));
+  return line && reply.trim().length < 400 ? line.trim() : undefined;
+}
+
+/**
+ * A failing check the agent declined to fix, as a blocked item: it says the
+ * failure isn't this task's to fix, so another round would answer the same.
+ * Only while the checks that sent the round failed.
+ */
+export function checkDeclines(answers: NoteAnswer[], checks: DeliveryState["checks"]): { title: string; reason: string }[] {
+  if (!checks || checks.passed) return [];
+  return answers.filter((a) => a.status === "declined" && /\bfailed\b/i.test(a.title)).map((a) => ({ title: a.title, reason: `declined: ${a.evidence}` }));
+}
 
 /** The agent's final message, from Claude Code's result event. */
 function resultText(resultLine: string): string {

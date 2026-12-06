@@ -35,7 +35,7 @@ export type ShapeState = {
   applied?: boolean;
 };
 
-export type CheckResult = { command: string; status: "passed" | "failed" | "not run"; seconds: number };
+export type CheckResult = { command: string; status: "passed" | "failed" | "not run"; seconds: number; rerun?: boolean };
 
 export type DeliveryState = {
   // ── input ──
@@ -69,9 +69,13 @@ export type DeliveryState = {
    * same wall.
    */
   blocked?: { items: string[]; denied: string[] };
+  /** The agent's usage-limit message when the last round hit one, or empty. Such a round uses no attempt. */
+  limited?: string;
   /** The agent's git worktree, when it has one. Checks run here. */
   workdir?: string;
   checks?: { passed: boolean; output: string; results: CheckResult[] };
+  /** Checks that failed and then passed on a rerun, one line each, kept for the journal. */
+  flaky?: string[];
   /** Git tree of the worktree after the last implement round. */
   tree?: string;
   /** Git tree the last review saw. Later rounds review what changed since. */

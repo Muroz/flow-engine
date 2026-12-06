@@ -19,7 +19,15 @@ import { say } from "./shared";
  * `test-results/.last-run.json` reached the diff, and the review called it a
  * broken build.
  *
- * Reads `workdir`. Writes `checks`, and `fixNotes` on a failure.
+ * A check that fails runs once more before it counts. When the rerun
+ * passes, the failure was the machine, not the change: the run goes on and
+ * the journal lists the check as flaky, so it's fixed once in the project.
+ * In repo-dashboard, T-102 and T-117 each spent a round raising the same
+ * integration test's timeout, then collided at merge. `delivery.rerunChecks:
+ * false` turns the rerun off.
+ *
+ * Reads `workdir`. Writes `checks`, `flaky` when a rerun passed, and
+ * `fixNotes` on a failure.
  */
 export const runChecks =
   (deps: FlowDeps) =>
@@ -30,6 +38,7 @@ export const runChecks =
     }
     const results: CheckResult[] = [];
     let failure: string | undefined;
+    const flaky: string[] = [];
     // Only a git worktree can tell which files the checks wrote.
     const tracked = !!s.workdir && existsSync(join(s.workdir, ".git"));
     const before = tracked ? untrackedPaths(s.workdir!) : [];
@@ -41,9 +50,17 @@ export const runChecks =
         }
         say(config, `      running ${command}`);
         const started = Date.now();
-        const { code, output } = await runCommand(command, s.workdir ?? deps.config.repoDir);
+        let { code, output } = await runCommand(command, s.workdir ?? deps.config.repoDir);
+        let rerun = false;
+        if (code !== 0 && deps.config.delivery.rerunChecks !== false) {
+          say(config, `      ${command} failed; running it once more`);
+          const first = output;
+          ({ code, output } = await runCommand(command, s.workdir ?? deps.config.repoDir));
+          rerun = true;
+          if (code === 0) flaky.push(`${command} failed, then passed on a rerun: ${lastLines(first)}`);
+        }
         const seconds = (Date.now() - started) / 1000;
-        results.push({ command, status: code === 0 ? "passed" : "failed", seconds });
+        results.push({ command, status: code === 0 ? "passed" : "failed", seconds, ...(rerun ? { rerun } : {}) });
         if (code !== 0) failure = `${command} failed:\n${output.slice(-2000)}`;
       }
     };
@@ -56,9 +73,10 @@ export const runChecks =
     return {
       checks: { passed, output: failure ?? "ok", results },
       ...(failure ? { fixNotes: [failure] } : {}),
+      ...(flaky.length ? { flaky } : {}),
       log: [
         logEntry("delivery.checks", {
-          note: passed ? `${cmds.length} passed` : `failed: ${results.find((r) => r.status === "failed")!.command}`,
+          note: (passed ? `${cmds.length} passed` : `failed: ${results.find((r) => r.status === "failed")!.command}`) + (flaky.length ? `, ${flaky.length} only on a rerun` : ""),
           details: [...results.map(describeCheck), ...left],
         }),
       ],
@@ -67,7 +85,17 @@ export const runChecks =
 
 /** One check as a line, such as "✓ pnpm test (4.2s)". */
 export const describeCheck = (r: CheckResult) =>
-  `${{ passed: "✓", failed: "✗", "not run": "·" }[r.status]} ${r.command}${r.status === "not run" ? " (not run)" : ` (${r.seconds.toFixed(1)}s)`}`;
+  `${{ passed: "✓", failed: "✗", "not run": "·" }[r.status]} ${r.command}${r.status === "not run" ? " (not run)" : ` (${r.seconds.toFixed(1)}s${r.rerun ? ", after a rerun" : ""})`}`;
+
+/** The failure's last few non-empty lines, joined, for a one-line journal entry. */
+const lastLines = (output: string) =>
+  output
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .slice(-3)
+    .join(" / ")
+    .slice(0, 300);
 
 /** Runs one shell command, with a ten-minute limit, and returns its exit code and combined output. */
 export function runCommand(command: string, cwd: string): Promise<{ code: number; output: string }> {

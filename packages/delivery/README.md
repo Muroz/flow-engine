@@ -123,9 +123,10 @@ Plain code in `src/nodes/routing.ts` picks every branch, and `test/routing.test.
 | `approvePlan` | `reject` | END | `afterPlanGate` |
 | `approvePlan` | `revise` | `makePlan` | `afterPlanGate` |
 | `approvePlan` | `approve` | `implement` | `afterPlanGate` |
-| `implement` | The diff is empty, in an online run | `escalate` | `afterImplement` |
+| `implement` | The agent hit its usage limit, or the diff is empty in an online run | `escalate` | `afterImplement` |
 | `implement` | Otherwise | `runChecks` | `afterImplement` |
 | `runChecks` | Every check passed | `runReview` | `afterChecks` |
+| `runChecks` | A check failed, and the agent reported a blocked note or declined the failure | `escalate` | `afterChecks` |
 | `runChecks` | A check failed, with attempts and budget left | `implement` | `afterChecks` |
 | `runChecks` | A check failed, otherwise | `escalate` | `afterChecks` |
 | `runReview` | `pass` | `explainWork` | `afterReview` |
@@ -143,9 +144,9 @@ Rows for the same node apply in order, so the first that holds wins. The risk sc
 
 ### Early escalation
 
-`afterReview` sends a review that isn't `pass` to the escalate gate, even with attempts and budget left, when another round can't change the answer:
+`afterReview` sends a review that isn't `pass` to the escalate gate, even with attempts and budget left, when another round can't change the answer. `afterChecks` does the same for failing checks when the agent was blocked:
 
-- **Blocked:** `blocked.items` is not empty. The agent reported work it couldn't do because a command it needed was denied, and the next round would hit the same wall.
+- **Blocked:** `blocked.items` is not empty. The agent reported work it couldn't do, because a command it needed was denied or because it needs a decision, or it declined to fix the failing check (`checkDeclines`). The next round would answer the same. In repo-dashboard, T-112 ran three more rounds after its agent wrote "Someone needs to decide which task owns that wiring".
 - **Unchanged:** `review.unchanged` is set. The agent changed nothing since the last review.
 - **Recurring:** `review.recurring` is not empty. `recurringFindings` in `src/nodes/shared.ts` lists each blocking finding, that is, one the judge rated `major` or `blocker`, that came back with nothing it rests on changed. A finding recurs when the review sent it last round and the files it cites, from last round's entry and this finding, are all absent from `touchedFiles` of the delta since the last review. It also recurs when the review sent it in each of the two rounds before, whatever changed. This test doesn't depend on what the agent wrote.
 - **Stuck:** `stuckFindings` finds a blocking finding that matches one the agent declined in an earlier round. The agent gave its reason and the reviewer raised it again, so only you can settle it.
@@ -207,13 +208,15 @@ The gate opens when `afterRisk` sends the run here. It shows the tool gaps with 
 Agent. `src/nodes/implement.ts`.
 
 - **Reads:** `task`, `plan`, `planNotes`, `fixNotes`, `ledger`, `base`, `attempts`, `attemptLimit`, `runId` and `diffSource`. Config: `delivery.agent`, `delivery.agentTools`, `delivery.checks`, `delivery.copyToWorktree`, `models.implementer`, `claudeCode.model`, `standards`, `conventions` and the journal.
-- **Writes:** `attempts` (one more), `workdir`, `diff`, `tree`, `agentNote` and `blocked`, plus `ledger` entries for notes the agent declined, found already done or couldn't finish. Run files `agent-<n>.json` and `agent-<n>.jsonl`, or `agent-<n>.log` when the agent fails. Log entry `delivery.implement` with the round, the attempt, the agent's list price and the counts of declines, denied commands and blocked notes. Its details hold one line per note addressed and per decline.
+- **Writes:** `attempts` (one more, unless the usage limit stopped the round), `workdir`, `diff`, `tree`, `agentNote`, `blocked` and `limited`, plus `ledger` entries for notes the agent declined, found already done or couldn't finish. Run files `agent-<n>.json` and `agent-<n>.jsonl`, or `agent-<n>.log` when the agent fails. Log entry `delivery.implement` with the round, the attempt, the agent's list price and the counts of declines, denied commands and blocked notes. Its details hold one line per note addressed and per decline.
 
 `<n>` is the round: the count of `delivery.implement` log entries so far, which keeps growing across retries.
 
 With `delivery.agent: claude-code`, the node makes or reuses the task's worktree (see [Worktrees](#worktrees)), builds the prompt with `agentPrompt` and runs Claude Code headless there. Each round adds to the worktree, so a later round fixes the code an earlier one left. When Claude Code fails, the node logs `agent failed` with the first line of the error, keeps the error as `agentNote` and carries on: checks and review decide what happens next.
 
 After the agent finishes, `worktreeDiff` stages everything in the worktree except files the checks wrote and diffs it from `diffBase`: the commit the task's branch shares with the base, not the base as it is now. Measured from a base that moved on, other tasks merged since showed as deleted, and a README-only task drew a blocking finding for "removing" another task's guards. While the merge gate's fix is merging the base in, the base itself is the starting point. `snapshotTree` records the staged tree as `tree`, so later steps can tell what changed between rounds. An empty diff sends the run to the escalate gate.
+
+When the agent's whole reply is a usage-limit message, such as "You've hit your 5-hour limit · resets 7pm", `usageLimit` reads it into `limited`. That round uses no attempt, and `afterImplement` sends it to the escalate gate, which shows the message: retry once the limit resets.
 
 With `delivery.agent: diff-file`, or offline, the node replays a fixed diff instead. See [Agents](#agents).
 
@@ -290,6 +293,7 @@ delivery:
 
 - **Where:** each command runs through the shell in the worktree, or in the repo as it is when the run has no worktree.
 - **Order:** the commands run in the order you list them, each with a ten-minute limit. Exit code 0 passes. The first failure stops the run, and the commands after it show as `not run`. Put the fastest checks first.
+- **Rerun:** a command that fails runs once more before it counts. When the rerun passes, the run goes on, the log notes it and `flaky` keeps a line for it, which the merge adds to the journal's follow-ups as `[flaky check]`, so the flake is fixed once in the project. In repo-dashboard, T-102 and T-117 each spent a round raising the same integration test's timeout, then collided at merge. `delivery.rerunChecks: false` turns the rerun off.
 - **On failure:** the note reads `<command> failed:` followed by the last 2,000 characters of its output. The round counts toward the attempt limit, and the review doesn't run.
 - **Files the checks write:** before the checks, the node lists the worktree's untracked paths. After them, `recordGenerated` appends every new untracked path, such as `test-results/`, to `flows-generated` in the worktree's own git folder. The agent's files are already staged by then, so only the checks can have made these. `stageWork` resets every listed path out of the index, so the diff, the review and the merge commit leave them out.
 
@@ -385,7 +389,7 @@ Options: `merge`, `reject` and, when there are open comments or the last merge d
 
 `fix` sends comments back for `delivery.retryAttempts` more attempts and starts the cost count again. The work then goes through checks, review and the walkthrough before you see the merge gate again. `pickComments` reads your notes:
 
-- No notes: every open comment.
+- No notes: every open comment, except after a merge that didn't land. Then `fixComments` sends only the merge, and comments go only when you pick them. T-101's merge fix took its five minor comments along.
 - Numbers, such as `1,3`: those comments. Add text after a colon, such as `1,3: also rename the helper`, to send it too.
 - Text alone: only your text.
 

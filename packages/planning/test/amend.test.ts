@@ -672,3 +672,25 @@ test("new task ids keep the plan's width, whatever ad hoc ids the list holds", (
   const id = numbering(withAdHoc, { added: [], reworded: [], superseded: [] }, [], tasks).get("T-new-1")!;
   assert.match(id, /^T-\d{3}$/, `${id}: the plugin amend made T-00116 next to A-384`);
 });
+
+test("resolve finds a task a conflict named before the drafts were renumbered", async () => {
+  // repo-dashboard scan retarget amend: crossCheck named T-00118, the drafts
+  // were renumbered T-118 before resolve, and resolve saw no named task.
+  const { resolveConflicts, idKey } = await import("../src/amend/nodes");
+  assert.equal(idKey("T-00118"), "T-118");
+  assert.equal(idKey("ADR-0053"), "ADR-53");
+  const { config, runsDir } = fixture();
+  const plan = loadCurrentPlan(config, runsDir);
+  const tasks = { added: [task({ id: "T-new-1", title: "Scan id tags" })], updated: [], dropped: [], feedbackMap: [{ item: 1, answeredBy: ["T-new-1"] }] };
+  const t1 = numbering(plan, { added: [], reworded: [], superseded: [] }, [], tasks).get("T-new-1")!;
+  const padded = t1.replace(/^T-/, "T-00");
+  const prompts: string[] = [];
+  const deps = {
+    config,
+    model: { complete: async (req: any) => (prompts.push(req.user), { text: JSON.stringify({ tasks: [] }), model: "m", costUsd: 0.1 }) },
+  } as unknown as FlowDeps;
+  const s = { plan, reqs: undefined, adrs: [], tasks, items: ["x"], verdicts: [], problems: [], feedbackPath: join(runsDir, "f.md"), conflicts: [`${padded}: "drops details" contradicts R-1. why.`], settled: [], resolveNotes: "follow R-1" } as unknown as AmendState;
+  const res = await resolveConflicts(deps)(s);
+  assert.match(prompts[0]!, /Scan id tags/, "the named task reaches the prompt");
+  assert.deepEqual(res.recheck, [t1], "and is checked again under its current id");
+});

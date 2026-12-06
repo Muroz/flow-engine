@@ -35,12 +35,16 @@ export const escalate =
     const empty = !s.diff?.trim();
     const blocked = s.blocked?.items ?? [];
     const stuck = s.review?.verdict === "fix" ? stuckFindings(s) : [];
-    const why = empty
+    const why = s.limited
+      ? `The agent hit its usage limit: ${s.limited}. That round used no attempt. Retry once the limit resets.`
+      : empty
       ? "The agent changed nothing. Its last message:"
       : overBudget(deps, s)
       ? `Cost limit: $${spent.toFixed(2)} spent, limit $${runCostLimit(deps, s).toFixed(2)} for ${s.plan?.risk ?? s.task.risk} risk (delivery.maxCostUsd).`
-      : blocked.length
+      : blocked.length && s.blocked?.denied.length
       ? "The agent couldn't finish this work, because a command it needed was denied:"
+      : blocked.length
+      ? "The agent says it can't finish this work, and another round would answer the same:"
       : stuck.length
       ? "The reviewer and the agent disagree, and another round won't change that. The agent declined these and the reviewer raised them again:"
       : s.review?.verdict === "fix" && s.review.recurring?.length
@@ -59,12 +63,14 @@ export const escalate =
       detailPath: s.review?.reportPath,
       summary: [
         why,
-        ...(empty ? (s.agentNote?.trim() || "(none)").split("\n").slice(0, 15).map((l) => `  ${l}`) : []),
+        ...(empty && !s.limited ? (s.agentNote?.trim() || "(none)").split("\n").slice(0, 15).map((l) => `  ${l}`) : []),
         ...(blocked.length && !empty
           ? [
               ...blocked.map((b) => `  ${b}`),
               ...(s.blocked!.denied.length ? ["Denied commands:", ...s.blocked!.denied.slice(0, 6).map((c) => `  ${c}`)] : []),
-              "To unblock it, add the command to delivery.agentTools in .flows.yaml and run the task again, or retry with a note that says how to do it with the commands it has.",
+              s.blocked!.denied.length
+                ? "To unblock it, add the command to delivery.agentTools in .flows.yaml and run the task again, or retry with a note that says how to do it with the commands it has."
+                : "Settle it: retry with a note that decides it, accept to go on to the merge gate as it is, or abort and change the plan.",
             ]
           : []),
         ...(stuck.length && !empty && !blocked.length
@@ -85,7 +91,7 @@ export const escalate =
         `retry gives ${retryAttempts} more attempt(s) and resets the cost limit. Notes you add go to the agent.`,
       ].join("\n"),
       // An empty diff has nothing to accept.
-      options: empty ? ["abort", "retry"] : ["abort", "retry", "accept"],
+      options: empty || s.limited ? ["abort", "retry"] : ["abort", "retry", "accept"],
     });
     if (d.decision === "retry") return retryUpdate(deps, s, d.notes);
     if (d.decision === "accept") return { escalation: "accept", log: [logEntry("delivery.escalate", { note: "accepted as-is" })] };
@@ -107,6 +113,7 @@ export function retryUpdate(
   const baseMerge = mergeBase(s);
   return {
     escalation: "retry",
+    limited: "",
     attemptLimit: raisedLimit(deps, s),
     budgetFrom: totalCost(s.log),
     fixNotes: [...s.fixNotes, ...(baseMerge ? [baseMerge.note] : []), ...(notes?.trim() ? [decisionNote(s.ledger ?? [], notes.trim())] : [])],

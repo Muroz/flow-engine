@@ -3,11 +3,17 @@
  * or another task, before delivery starts. In repo-dashboard, T-033 asked
  * that no list entry move during a scan while R-22 sorts unloaded repos to
  * the end; the review failed the task every round until a person chose.
+ *
+ * It also finds a piece no task connects to the running app: a store, channel,
+ * API or component that tasks build and test only with fixtures. In
+ * repo-dashboard's plugin phase, T-096 sent card results, T-098 stored them
+ * and T-099 drew them, but nothing fed the store, and T-112's e2e check found
+ * that after three rounds.
  */
 import { loadPrompt, modelFor, parseJsonReply, render, type FlowDeps, type PlannedTask } from "@flows/core";
 import YAML from "yaml";
 
-export type Conflict = { taskId: string; text: string; conflictsWith: string; why: string; settle: string };
+export type Conflict = { taskId: string; text: string; conflictsWith: string; why: string; settle: string; kind?: "unwired" };
 
 export type ConflictInput = {
   /** `- R-1: text` lines. */
@@ -46,6 +52,7 @@ export async function findConflicts(deps: FlowDeps, x: ConflictInput): Promise<{
       conflictsWith: String(c?.conflictsWith ?? "").trim(),
       why: String(c?.why ?? "").trim(),
       settle: String(c?.settle ?? "").trim(),
+      ...(c?.kind === "unwired" ? { kind: "unwired" as const } : {}),
     }))
     .filter((c) => ids.has(c.taskId) && c.why);
   return { conflicts, model: res.model, costUsd: res.costUsd };
@@ -53,4 +60,6 @@ export async function findConflicts(deps: FlowDeps, x: ConflictInput): Promise<{
 
 /** One line per conflict, as checks and gates show them. */
 export const conflictText = (c: Conflict) =>
-  `${c.taskId}: "${c.text}" contradicts ${c.conflictsWith}. ${c.why}${c.settle ? ` To settle: ${c.settle}` : ""}`;
+  c.kind === "unwired"
+    ? `${c.taskId}: "${c.text}" never reaches the running app: no task connects it. ${c.why}${c.settle ? ` To settle: ${c.settle}` : ""}`
+    : `${c.taskId}: "${c.text}" contradicts ${c.conflictsWith}. ${c.why}${c.settle ? ` To settle: ${c.settle}` : ""}`;

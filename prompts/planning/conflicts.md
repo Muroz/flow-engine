@@ -7,6 +7,8 @@ Check each criterion and description in TASKS TO CHECK against:
 - every decision clause
 - the other tasks' criteria, including OTHER TASKS
 
+Also report a piece that never reaches the running app. A task builds a store, channel, event, API or component, and no task, in TASKS TO CHECK or OTHER TASKS, connects it in production code: nothing sends to it, nothing reads from it, or nothing renders it outside tests. Tests that feed it fixtures don't count. Example: "T-098: a renderer store holds card results" while T-096 sends results on a channel and T-099 draws the store, but no task subscribes to the channel or fills the store, so no card ever shows. Give it `"kind": "unwired"`, name in `conflictsWith` the tasks on either side of the gap, and in `settle` say which task should connect it or that a new task should.
+
 Don't report:
 - vague wording, missing detail or style
 - a task doing less than a requirement asks, when another task covers the rest
@@ -25,4 +27,4 @@ TASKS TO CHECK:
 OTHER TASKS:
 {{others}}
 
-Reply with a single JSON object: {"conflicts": [{"taskId": "T-033", "text": "the criterion or sentence, quoted short", "conflictsWith": "R-22", "why": "one sentence: the case where both can't hold", "settle": "the choice a person has to make, as two options"}]}. Reply {"conflicts": []} when there are none.
+Reply with a single JSON object: {"conflicts": [{"taskId": "T-033", "text": "the criterion or sentence, quoted short", "conflictsWith": "R-22", "why": "one sentence: the case where both can't hold", "settle": "the choice a person has to make, as two options"}]}. An unwired piece adds `"kind": "unwired"`. Reply {"conflicts": []} when there are none.
