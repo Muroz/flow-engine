@@ -4,6 +4,9 @@ What changed in the engine, newest first. Each entry ends with its commit.
 
 ## 2026-12-06
 
+- `flows runs --json` lists open runs with their task, state and what their gate asks, for the repo dashboard's plugin. A run marked running whose process is gone shows as `stopped`.
+- `flows resume <run> --answer <choice> [--notes <text>]` answers the waiting gate without a prompt and pauses at the next.
+- Each gated run writes `events.jsonl` in its run folder: its progress lines, each gate it waits at, and its outcome, numbered on across resumes.
 - Style experiments, off unless `experiments.enabled`: `flows experiment` delivers a task again in each writing style (as written, ASD-STE100, EARS, Given/When/Then) from the commit its live delivery started from, without merging, and measures loops, cost, results, code quality and time. `flows report --experiment` compares the styles task by task and names a leader only after `experiments.minTasks` tasks.
 - `flows tasks --json` prints the task board as one object, for the repo dashboard's flow-engine plugin.
 - The engine keeps its documents under `docs/flow/`: the PRD, ADRs, task list, brief, feedback and drafted standards. `flows doctor --fix layout` moves an existing repo's documents there with `git mv` and rewrites references to them. Feedback maps are named `<feedback>.map.md`.

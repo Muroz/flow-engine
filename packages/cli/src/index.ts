@@ -11,8 +11,8 @@
  *   flows tasks   --repo <dir> [--done T-001,T-002] [--sync] [--publish tasks.yaml] [--json]     task DAG, with paths that don't fit the repo
  *   flows explain --repo <dir> --task T-002 [--diff-file f | --base main --head HEAD]
  *   flows adrs    --repo <dir>            ADR statuses and links, with broken links
- *   flows runs    [--repo <dir>]          paused runs
- *   flows resume  <run id> [--finish merge|pr]   pick a paused run up at its gate
+ *   flows runs    [--repo <dir>] [--json]   paused runs, with what each gate asks
+ *   flows resume  <run id> [--finish merge|pr] [--answer <choice> [--notes <text>]]   pick a paused run up at its gate
  *   flows experiment --repo <dir> --task T-002 [--styles current,ste] [--base <commit>] [--force] [--diff-file f]   shadow deliveries in each writing style (needs experiments.enabled)
  *   flows report  --repo <dir> --experiment [--json]   compare the styles
  *
@@ -91,8 +91,9 @@ import {
 } from "@flows/delivery";
 import { buildAmendGraph, buildPlanningGraph, registerPlanningMocks, type AmendState, type PlanningState } from "@flows/planning";
 import { buildReviewGraph, registerReviewMocks, type ReviewState } from "@flows/review";
-import { drive, runWithProgress, type DriveResult } from "./drive";
-import { checkpointer, findRun, openRuns, saveRun, type RunRecord } from "./runs";
+import { drive, onceThenPause, runWithProgress, type DriveResult } from "./drive";
+import { eventLog } from "./events";
+import { checkpointer, findRun, openRuns, runSummary, saveRun, type RunRecord } from "./runs";
 
 // Load .env from the engine root if present (Node ≥ 20.12).
 const envFile = resolve(ENGINE_ROOT, ".env");
@@ -128,6 +129,8 @@ const { positionals, values: args } = parseArgs({
     shape: { type: "boolean", default: false },
     finish: { type: "string" },
     publish: { type: "string" },
+    answer: { type: "string" },
+    notes: { type: "string" },
     experiment: { type: "boolean", default: false },
     styles: { type: "string" },
     force: { type: "boolean", default: false },
@@ -147,9 +150,21 @@ let resumed: RunRecord | undefined;
 if (command === "runs") {
   const project = args.repo ? loadConfig(resolve(here, args.repo), args.artifacts && resolve(here, args.artifacts)).project : undefined;
   const runs = openRuns(project);
+  if (args.json) {
+    // For the repo dashboard's plugin: each open run with the task, what its gate asks and whether its process still runs.
+    console.log(JSON.stringify(runs.map(runSummary), null, 2));
+    process.exit(0);
+  }
   if (!runs.length) console.log("No paused runs.");
   for (const r of runs) console.log(`${r.runId}  ${r.project}  ${r.status}${r.gate ? ` at ${r.gate}` : ""}`);
   process.exit(0);
+}
+
+/** `--answer` and `--notes` as typed at resume, before the saved run's options replace the rest. */
+const given = { answer: args.answer, notes: args.notes };
+if (given.notes !== undefined && given.answer === undefined) {
+  console.error("--notes goes with --answer.");
+  process.exit(1);
 }
 
 if (command === "resume") {
@@ -438,18 +453,40 @@ function streamReview(input: unknown): Promise<unknown> {
  */
 async function runGated<S>(graph: Parameters<typeof drive>[0], input: unknown, runId: string): Promise<S | undefined> {
   const dir = runDir(config, runId);
-  const record = { runId, project: config.project, command: command!, args, here };
-  saveRun(dir, { ...record, status: "running" });
-  const result: DriveResult<S> = await drive<S>(graph, resumed ? undefined : input, runId, {
-    yes: args.yes!,
-    gateStack: resumed?.gateStack,
-  });
+  const { answer: _a, notes: _n, ...kept } = args;
+  const record = { runId, project: config.project, command: command!, args: kept, here };
+  saveRun(dir, { ...record, status: "running", pid: process.pid });
+  const events = eventLog(dir);
+  // With --answer, the waiting gate gets that answer and the run pauses at the next one.
+  const once = given.answer !== undefined ? onceThenPause({ decision: given.answer, notes: given.notes }) : undefined;
+  let result: DriveResult<S>;
+  try {
+    result = await drive<S>(graph, resumed ? undefined : input, runId, {
+      yes: args.yes!,
+      gateStack: resumed?.gateStack,
+      ...(once ? { answer: once.answer } : {}),
+      print: (line) => {
+        console.log(line);
+        events.log(line);
+      },
+    });
+  } catch (e: any) {
+    events.failed(String(e?.message ?? e).split("\n")[0]!);
+    throw e;
+  }
   if (result.status === "paused") {
-    saveRun(dir, { ...record, status: "paused", gate: result.gate.gate, gateStack: result.gateStack });
+    saveRun(dir, { ...record, status: "paused", gate: result.gate.gate, request: result.gate, spentUsd: result.spentUsd, gateStack: result.gateStack });
+    events.decision(result.gate, result.spentUsd);
+    if (once?.rejected()) {
+      console.error(`\n${once.rejected()}. The run still waits there.`);
+      process.exitCode = 1;
+    }
     console.log(`\n⏸ paused at ${result.gate.gate}. Resume with: flows resume ${runId}`);
     return undefined;
   }
   saveRun(dir, { ...record, status: "done" });
+  const values = result.values as { outcome?: string; emitted?: string[]; log?: { costUsd?: number }[] };
+  events.done(values.outcome ?? (values.emitted?.length ? "emitted" : "done"), `cost $${totalCost((values.log ?? []) as never).toFixed(2)}`);
   return result.values;
 }
 

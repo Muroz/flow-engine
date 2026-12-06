@@ -43,13 +43,13 @@ export type DriveOptions = {
   prompter?: Prompter;
   /** Where progress and gates are printed. */
   print?: (line: string) => void;
-  /** Answers every gate without asking, such as a shadow delivery's fixed answers. Wins over `yes`. */
+  /** Answers every gate without asking, such as a shadow delivery's fixed answers, or `onceThenPause`. Wins over `yes`. */
   answer?: (request: GateRequest) => GateDecision;
 };
 
 export type DriveResult<S> =
   | { status: "done"; values: S }
-  | { status: "paused"; gate: GateRequest; gateStack: RunConfig[] };
+  | { status: "paused"; gate: GateRequest; gateStack: RunConfig[]; spentUsd: number };
 
 /** Navigation choices the driver adds to every gate. */
 export const BACK = "back";
@@ -89,7 +89,7 @@ export async function drive<S>(graph: Checkpointed, input: unknown, threadId: st
       showGate(request, choices, print);
       const decision = opts.answer ? scripted(request, opts.answer, print) : opts.yes ? autoPick(request, print) : await choose(choices, prompter!, print);
 
-      if (decision.decision === PAUSE) return { status: "paused", gate: request, gateStack };
+      if (decision.decision === PAUSE) return { status: "paused", gate: request, gateStack, spentUsd: spent };
       if (decision.decision === BACK) {
         // A fork from the earlier gate's checkpoint, without the answer you gave there.
         from = await graph.updateState(gateStack.pop()!, {});
@@ -178,6 +178,28 @@ function showGate(req: GateRequest, choices: string[], print: (line: string) => 
   for (const line of req.summary.split("\n")) print(`┃ ${line}`);
   if (req.detailPath) print(`┃ full text: ${req.detailPath}`);
   print(`┗━ ${choices.map((c, i) => `${i + 1}) ${c}`).join("  ")}`);
+}
+
+/**
+ * Answers the first gate with `decision` and pauses at the next, as
+ * `flows resume --answer` does for a front end. A choice the gate doesn't
+ * offer pauses instead, and `rejected` says why.
+ */
+export function onceThenPause(decision: GateDecision): { answer: (r: GateRequest) => GateDecision; rejected: () => string | undefined } {
+  let used = false;
+  let rejected: string | undefined;
+  return {
+    answer(r) {
+      if (used) return { decision: PAUSE };
+      used = true;
+      if (!r.options.includes(decision.decision)) {
+        rejected = `${decision.decision} isn't a choice at ${r.gate}; it offers ${r.options.join(", ")}`;
+        return { decision: PAUSE };
+      }
+      return decision;
+    },
+    rejected: () => rejected,
+  };
 }
 
 function scripted(req: GateRequest, answer: (r: GateRequest) => GateDecision, print: (line: string) => void): GateDecision {

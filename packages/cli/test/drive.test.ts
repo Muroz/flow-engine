@@ -36,3 +36,15 @@ test("revise insists on notes", async () => {
   assert.deepEqual(await choose(choices, p, quiet), { decision: "revise", notes: "R-12 later" });
   assert.match(p.asked.at(-1)!, /needs notes/);
 });
+
+test("onceThenPause answers the first gate and pauses at the next; a choice the gate lacks pauses with the reason", async () => {
+  const { onceThenPause } = await import("../src/drive");
+  const req = (gate: string) => ({ gate, title: "", summary: "", options: ["merge", "fix", "reject"] });
+  const ok = onceThenPause({ decision: "fix", notes: "1,3" });
+  assert.deepEqual(ok.answer(req("approve-merge")), { decision: "fix", notes: "1,3" });
+  assert.equal(ok.answer(req("approve-merge")).decision, "pause");
+  assert.equal(ok.rejected(), undefined);
+  const bad = onceThenPause({ decision: "approve" });
+  assert.equal(bad.answer(req("approve-merge")).decision, "pause");
+  assert.match(bad.rejected()!, /approve isn't a choice at approve-merge; it offers merge, fix, reject/);
+});
