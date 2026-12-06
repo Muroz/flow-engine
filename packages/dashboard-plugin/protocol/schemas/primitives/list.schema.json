@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "list.schema.json",
+  "title": "List primitive",
+  "description": "Groups of items, each with a title and optional tone, detail and meta text.",
+  "type": "object",
+  "properties": {
+    "type": { "const": "list" },
+    "title": { "type": "string" },
+    "groups": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "title": { "type": "string" },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "title": { "type": "string" },
+                "tone": { "enum": ["neutral", "accent", "success", "warning", "error"] },
+                "detail": { "type": "string" },
+                "meta": { "type": "string" }
+              },
+              "required": ["title"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["items"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["type", "groups"],
+  "additionalProperties": false
+}

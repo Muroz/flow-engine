@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "diff.schema.json",
+  "title": "Diff primitive",
+  "description": "A unified diff as one string.",
+  "type": "object",
+  "properties": {
+    "type": { "const": "diff" },
+    "title": { "type": "string" },
+    "text": { "type": "string" }
+  },
+  "required": ["type", "text"],
+  "additionalProperties": false
+}

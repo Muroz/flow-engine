@@ -175,6 +175,7 @@ packages/
   delivery/   plan, risk, implement, checks, review subgraph, gates
   planning/   discovery, scope, architecture options, ADRs, tasks, coverage check
   cli/        the flows command, the terminal gate driver and flows report
+  dashboard-plugin/  the repo dashboard's read-only flow-engine plugin
 prompts/      one markdown prompt per generative node
 examples/     sample-project: config, ADR, tasks and a diff that is bad on purpose
 docs/         wiring guide, configuration reference, flow design guide and project skills
@@ -184,7 +185,7 @@ bin/          flows, the wrapper the shell alias points at
 runs/         run output, git-ignored
 ```
 
-Each package has its own README: [core](packages/core/README.md), [review](packages/review/README.md), [delivery](packages/delivery/README.md), [planning](packages/planning/README.md) and [cli](packages/cli/README.md). [prompts](prompts/README.md) and [the sample project](examples/sample-project/README.md) have one too.
+Each package has its own README: [core](packages/core/README.md), [review](packages/review/README.md), [delivery](packages/delivery/README.md), [planning](packages/planning/README.md), [cli](packages/cli/README.md) and [dashboard-plugin](packages/dashboard-plugin/README.md). [prompts](prompts/README.md) and [the sample project](examples/sample-project/README.md) have one too.
 
 To add a flow or change how one works, read [Designing flows](docs/designing-flows.md) first. [Project skills](docs/skills.md) covers the two skills that read the run folders: `flow-retro` finds out why runs looped, and `flow-report` writes a report across a project's runs. [CHANGELOG.md](CHANGELOG.md) records what changed and when.
 

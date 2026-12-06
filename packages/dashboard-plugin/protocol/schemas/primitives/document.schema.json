@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "document.schema.json",
+  "title": "Document primitive",
+  "description": "Markdown that the app parses in a restricted subset (ADR-0049 clause 4).",
+  "type": "object",
+  "properties": {
+    "type": { "const": "document" },
+    "title": { "type": "string" },
+    "markdown": { "type": "string" }
+  },
+  "required": ["type", "markdown"],
+  "additionalProperties": false
+}

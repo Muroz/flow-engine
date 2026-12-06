@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "status.schema.json",
+  "title": "status output",
+  "description": "What a plugin prints for `status --view <id>`. In protocol version 0 an action may only open a page.",
+  "type": "object",
+  "properties": {
+    "protocolVersion": { "const": 0 },
+    "primitives": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          { "$ref": "badge.schema.json" },
+          { "$ref": "stats.schema.json" },
+          { "$ref": "list.schema.json" },
+          { "$ref": "table.schema.json" },
+          { "$ref": "code.schema.json" },
+          { "$ref": "diff.schema.json" },
+          { "$ref": "document.schema.json" }
+        ]
+      }
+    },
+    "actions": {
+      "type": "array",
+      "maxItems": 2,
+      "items": {
+        "type": "object",
+        "properties": {
+          "label": { "type": "string", "minLength": 1 },
+          "target": {
+            "type": "object",
+            "properties": {
+              "page": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$", "maxLength": 64 }
+            },
+            "required": ["page"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["label", "target"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["protocolVersion", "primitives"],
+  "additionalProperties": false
+}

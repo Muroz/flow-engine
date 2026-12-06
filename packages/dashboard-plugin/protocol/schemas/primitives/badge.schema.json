@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "badge.schema.json",
+  "title": "Badge primitive",
+  "description": "A short label in one of the app's status tones.",
+  "type": "object",
+  "properties": {
+    "type": { "const": "badge" },
+    "label": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "tone": { "enum": ["neutral", "accent", "success", "warning", "error"] }
+  },
+  "required": ["type", "label", "tone"],
+  "additionalProperties": false
+}

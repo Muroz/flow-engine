@@ -1,0 +1,13 @@
+{
+  "id": "flow-engine",
+  "name": "Flow engine",
+  "version": "0.1.0",
+  "protocolVersion": 0,
+  "command": "bin/flows-dashboard",
+  "contributions": [
+    { "kind": "repo.card", "id": "flow-card", "title": "Flow", "view": "card", "when": { "files": [".flows.yaml"] } },
+    { "kind": "repo.page", "id": "flow-repo", "title": "Flow", "view": "repo", "statusOnRefresh": false, "when": { "files": [".flows.yaml"] } }
+  ],
+  "settingsFields": [],
+  "capabilities": { "writesFiles": false, "usesNetwork": false, "runsCommandsInRepos": true }
+}

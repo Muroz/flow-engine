@@ -1,0 +1,122 @@
+#!/usr/bin/env node
+// Runs a plugin through every verb of plugin protocol version 0 and checks
+// each output against the schemas in this folder (ADR-0046 clause 7). It
+// validates with ./validate.mjs, the same code the app uses (clause 4), and
+// loads only Node built-ins and files in this folder (clause 5), so you can run
+// it without installing any package.
+//
+// Usage: plugin-check <command> [--repo <dir>]
+//
+// plugin-check starts <command> without a shell, so give a path such as
+// ./plugin.mjs or the name of a program on PATH. It runs `<command> describe`,
+// then `<command> status --view <id>` for each contribution that declares a
+// view, adding `--repo <dir>` for repo.card and repo.page views. <dir>
+// defaults to the real path of the working directory. plugin-check passes it
+// on as given and never reads it. The plugin's stderr goes to plugin-check's
+// stderr.
+//
+// Each failure prints one line to stderr that starts with the verb and the view
+// id, or `-` for describe. A schema error adds the JSON Pointer to the bad
+// value, or `(root)`, and the message. A failed run adds what went wrong. When
+// describe fails, plugin-check stops there, because it can't trust the views
+// that output declares.
+//
+// Exit codes: 0 when every output passes, 1 on any schema error, failed run,
+// non-JSON stdout, run longer than TIMEOUT_MS or error of its own, and 2 on
+// bad usage.
+
+'use strict';
+
+const { spawnSync } = require('node:child_process');
+const { realpathSync } = require('node:fs');
+const path = require('node:path');
+
+const TIMEOUT_MS = 10_000;
+const REPO_KINDS = new Set(['repo.card', 'repo.page']);
+const USAGE = 'usage: plugin-check <command> [--repo <dir>]';
+
+/** Escapes control characters, so a key the plugin chose can't split a line or carry a terminal escape. */
+function oneLine(text) {
+  return String(text).replace(/[\u0000-\u001f\u007f-\u009f]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
+}
+
+/** Returns `{ command, repo }`, or undefined when the arguments don't fit the usage line. */
+function parseArgs(args) {
+  const [command, ...rest] = args;
+  if (command === undefined || command === '' || command.startsWith('-')) return undefined;
+  if (rest.length === 0) return { command, repo: realpathSync(process.cwd()) };
+  if (rest.length === 2 && rest[0] === '--repo') return { command, repo: rest[1] };
+  return undefined;
+}
+
+/** Runs the plugin once. Returns `{ output }` with its parsed stdout, or `{ failure }` saying why not. */
+function run(command, args) {
+  const result = spawnSync(command, args, {
+    shell: false,
+    stdio: ['ignore', 'pipe', 'inherit'],
+    encoding: 'utf8',
+    timeout: TIMEOUT_MS,
+    // SIGTERM would let a plugin that ignores it run on past the timeout.
+    killSignal: 'SIGKILL',
+  });
+  if (result.error && result.error.code === 'ETIMEDOUT') return { failure: `ran longer than ${TIMEOUT_MS} ms` };
+  if (result.error) return { failure: `could not run: ${result.error.message}` };
+  if (result.signal) return { failure: `was killed by ${result.signal}` };
+  if (result.status !== 0) return { failure: `exited with code ${result.status}` };
+  try {
+    return { output: JSON.parse(result.stdout) };
+  } catch {
+    return { failure: 'printed stdout that is not JSON' };
+  }
+}
+
+async function main(args) {
+  const options = parseArgs(args);
+  if (options === undefined) {
+    process.stderr.write(`${USAGE}\n`);
+    return 2;
+  }
+  const { createValidator, loadSchemas } = await import('./validate.mjs');
+  const validate = createValidator(loadSchemas(path.join(__dirname, 'schemas')));
+  let failed = false;
+  const print = (line) => process.stderr.write(`${line}\n`);
+
+  /** Runs one verb and validates its output. Returns the output, or undefined after printing why it failed. */
+  const check = (verb, view, runArgs, schemaName) => {
+    const label = `${verb} ${oneLine(view)}`;
+    const result = run(options.command, runArgs);
+    if (result.failure !== undefined) {
+      print(`${label} ${result.failure}`);
+      failed = true;
+      return undefined;
+    }
+    const errors = validate(schemaName, result.output);
+    for (const error of errors) print(`${label} ${oneLine(error.path || '(root)')} ${oneLine(error.message)}`);
+    if (errors.length > 0) {
+      failed = true;
+      return undefined;
+    }
+    return result.output;
+  };
+
+  const description = check('describe', '-', ['describe'], 'describe.schema.json');
+  if (description === undefined) return 1;
+  const viewContributions = description.contributions.filter((contribution) => contribution.view !== undefined);
+  for (const { kind, view } of viewContributions) {
+    const repoArgs = REPO_KINDS.has(kind) ? ['--repo', options.repo] : [];
+    check('status', view, ['status', '--view', view, ...repoArgs], 'status.schema.json');
+  }
+  if (failed) return 1;
+  process.stdout.write(`plugin-check: describe and ${viewContributions.length} status run(s) pass.\n`);
+  return 0;
+}
+
+main(process.argv.slice(2)).then(
+  (code) => {
+    process.exitCode = code;
+  },
+  (error) => {
+    process.stderr.write(`plugin-check: ${error.stack ?? error}\n`);
+    process.exitCode = 1;
+  },
+);

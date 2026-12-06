@@ -4,6 +4,7 @@ What changed in the engine, newest first. Each entry ends with its commit.
 
 ## 2026-12-06
 
+- `packages/dashboard-plugin` is the repo dashboard's flow-engine plugin: a card badge and a repo page with tasks, open runs and their gates, recent deliveries, the style experiment and doctor findings. Read-only, protocol version 0, checked by a pinned copy of the dashboard's `plugin-check`.
 - `flows runs --json` lists open runs with their task, state and what their gate asks, for the repo dashboard's plugin. A run marked running whose process is gone shows as `stopped`.
 - `flows resume <run> --answer <choice> [--notes <text>]` answers the waiting gate without a prompt and pauses at the next.
 - Each gated run writes `events.jsonl` in its run folder: its progress lines, each gate it waits at, and its outcome, numbered on across resumes.

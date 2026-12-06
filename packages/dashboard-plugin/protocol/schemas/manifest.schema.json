@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "manifest.schema.json",
+  "title": "Folder plugin manifest",
+  "description": "The `dashboard-plugin.json` file of a folder plugin: the describe fields plus the command to run, relative to the folder.",
+  "$ref": "describe.schema.json",
+  "type": "object",
+  "properties": {
+    "command": { "type": "string", "minLength": 1, "pattern": "^[^/]" }
+  },
+  "required": ["command"]
+}

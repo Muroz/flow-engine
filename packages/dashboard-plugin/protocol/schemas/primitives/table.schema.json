@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "table.schema.json",
+  "title": "Table primitive",
+  "description": "Column headings and rows of string or number cells.",
+  "type": "object",
+  "properties": {
+    "type": { "const": "table" },
+    "title": { "type": "string" },
+    "columns": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+    "rows": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "items": { "oneOf": [{ "type": "string" }, { "type": "number" }] }
+      }
+    }
+  },
+  "required": ["type", "columns", "rows"],
+  "additionalProperties": false
+}

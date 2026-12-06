@@ -1,0 +1,6 @@
+#!/bin/sh
+# The repo dashboard's flow-engine plugin. It runs the plugin with the
+# engine's own tsx, so it needs the engine's dependencies installed
+# (pnpm install in the engine root) and node on PATH.
+here=$(cd "$(dirname "$0")/.." && pwd -P)
+exec "$here/../../node_modules/.bin/tsx" "$here/src/plugin.ts" "$@"

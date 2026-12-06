@@ -1,0 +1,11 @@
+{
+  "name": "@flows/dashboard-plugin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@flows/cli": "workspace:*",
+    "@flows/core": "workspace:*",
+    "@flows/delivery": "workspace:*"
+  }
+}
