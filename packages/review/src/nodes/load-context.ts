@@ -1,4 +1,4 @@
-import { adrsAddedBy, changedFiles, docPaths, filterDiff, loadAdrs, loadStandards, logEntry, reviewIgnore, type FlowDeps } from "@flows/core";
+import { adrsAddedBy, changedFiles, docPaths, filterDiff, loadAdrs, loadStandards, logEntry, relevantAdrs, reviewIgnore, type FlowDeps } from "@flows/core";
 import { REVIEWERS, roundDiff, roundScope } from "../reviewers";
 import type { ReviewContext, ReviewState, ReviewUpdate } from "../state";
 
@@ -22,9 +22,12 @@ export const loadContext =
       : filtered.diff;
     const { task, prior = [] } = state.input;
     const delta = state.input.delta === undefined ? undefined : filterDiff(state.input.delta, reviewIgnore(deps.config)).diff;
-    const adrs = loadAdrs(deps.config, task?.adrRefs);
     const allAdrs = loadAdrs(deps.config);
     const files = changedFiles(diff);
+    // A task's review gets in full only the ADRs it cites, its criteria name or
+    // whose "Applies to" globs match a changed file; the rest go by title. A
+    // task citing none used to get every ADR. A bare diff has nothing to scope by.
+    const adrs = task ? relevantAdrs(allAdrs, { cited: task.adrRefs, text: task.acceptanceCriteria.join("\n"), files }) : allAdrs;
     const standards = loadStandards(deps.config);
     const newAdrs = adrsAddedBy(state.input.diff, docPaths(deps.config).adrs);
     const whole: ReviewContext = { diff, files, skipped, task, adrs, allAdrs, newAdrs, conventions: deps.config.conventions, standards, prior, delta };

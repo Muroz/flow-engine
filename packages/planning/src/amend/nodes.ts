@@ -312,6 +312,7 @@ export const amendAdrs =
       context: String(a?.context ?? "").trim(),
       clauses: asClauses(a?.clauses),
       consequences: String(a?.consequences ?? "").trim(),
+      ...(globs(a?.appliesTo).length ? { appliesTo: globs(a?.appliesTo) } : {}),
       relations: (Array.isArray(a?.relations) ? a.relations : []).map((x: any) => ({
         kind: String(x?.kind ?? "Related to") as RelationKind,
         id: String(x?.id ?? ""),
@@ -768,14 +769,19 @@ export function applyResolution(
   return { drafts: { reqs, adrs, tasks }, tasks: editedTasks, changed };
 }
 
+/** "Applies to" globs from a model reply: strings only. */
+const globs = (v: unknown): string[] => (Array.isArray(v) ? v.map((g) => String(g).trim()).filter(Boolean) : []);
+
 /**
  * Where the feedback map goes: named after the feedback file, so two amends
  * on one day each keep their own. Named by date, the second repo-dashboard
  * amend of a day replaced the first one's map.
  */
-export const mapPath = (feedbackPath: string) => {
+export const mapPath = (feedbackPath: string, folder = LEGACY_PATHS.feedback) => {
   const name = basename(feedbackPath).replace(/\.md$/i, "");
-  return `plan/${/^feedback\b/.test(name) ? name : `feedback-${name}`}.md`;
+  const stem = /^feedback\b/.test(name) ? name : `feedback-${name}`;
+  // Under docs/flow/feedback the map sits beside its feedback file, so it needs a name of its own.
+  return folder === LEGACY_PATHS.feedback ? `${folder}/${stem}.md` : `${folder}/${stem}.map.md`;
 };
 
 /** Deterministic. Writes the PRD, tasks, changed ADRs and the feedback map to `outDir`. */
@@ -792,7 +798,7 @@ export const emitAmend =
       writeRunFile(outDir, paths.prd, built.prd),
       writeRunFile(outDir, paths.tasks, carried.text),
       ...[...built.adrFiles].map(([file, text]) => writeRunFile(outDir, join(paths.adrs, file), text)),
-      writeRunFile(outDir, mapPath(s.feedbackPath), `# Feedback, ${date}\n\nFrom ${basename(s.feedbackPath)}: each item and what answers it.\n\n${feedbackMapText(s.items, x.tasks.feedbackMap)}\n`),
+      writeRunFile(outDir, mapPath(s.feedbackPath, paths.feedback), `# Feedback, ${date}\n\nFrom ${basename(s.feedbackPath)}: each item and what answers it.\n\n${feedbackMapText(s.items, x.tasks.feedbackMap)}\n`),
     ];
     // The same file the gate showed, so the conflicts you approved over stay on record.
     writeRunFile(detailDir, "changes.md", changesText(x, built, s.items, s.problems) + conflictSections(s));

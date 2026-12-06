@@ -79,10 +79,12 @@ conventions:
 |---|---|---|
 | `project` | The repo folder's name | Names the run folder, `runs/<project>/`, and the worktree folder. Keep it unique across projects. |
 | `artifacts` | The folder holding `.flows.yaml` | The folder the document paths below are relative to. A relative path resolves against the folder holding `.flows.yaml`. |
-| `paths.adrs` | `docs/adr` when it exists, else another tool's ADR folder such as `docs/decisions`, else `.flows/adr` | Where ADRs live. The engine reads other tools' formats too, such as adr-tools and MADR; `flows doctor` says which files aren't in its template. |
-| `paths.prd` | `docs/prd.md` when it exists, else `.flows/prd.md` | The PRD. Optional: planning works from the code and your requests without one. |
-| `paths.tasks` | `plan/tasks.yaml` when it exists, else `.flows/tasks.yaml` | The task list. Delivery creates it when it first records an ad hoc task. |
+| `paths.adrs` | `docs/flow/adr`; a repo not moved yet keeps `docs/adr`, `.flows/adr` or another tool's ADR folder such as `docs/decisions` | Where ADRs live. The engine reads other tools' formats too, such as adr-tools and MADR; `flows doctor` says which files aren't in its template. An ADR's optional `Applies to:` line, under its date, lists globs for the files it governs; see [ADR disclosure](#adr-disclosure). |
+| `paths.prd` | `docs/flow/prd.md`, or `docs/prd.md` or `.flows/prd.md` in a repo not moved yet | The PRD. Optional: planning works from the code and your requests without one. |
+| `paths.tasks` | `docs/flow/tasks.yaml`, or `plan/tasks.yaml` or `.flows/tasks.yaml` in a repo not moved yet | The task list, with `tasks.store: file`. Delivery creates it when it first records an ad hoc task. |
+| `paths.feedback` | `feedback/` beside the task list, or `plan/` beside `plan/tasks.yaml` | Feedback files and the amend's feedback maps. A map is named after its feedback file with `.map.md`. |
 | `tasks.idPattern` | `^A-\d{3}$` | A regular expression for ad hoc task ids, kept apart from the planner's `T-` ids by default, since the planner numbers new tasks on from the highest id in the list. `flows deliver --describe` or `--issue` without `--id` generates a random id that matches it and that no task or run already has. It understands literals, `\d`, `\w`, character classes, groups with `\|` and the quantifiers `{n}`, `{n,m}`, `?`, `+` and `*`. |
+| `tasks.store` | `file` | Where tasks live. `file` is the task list in the repo. `github` makes each task one issue in the repo's GitHub remote, labelled `flows:task`, so no task list sits in the repo; see [Tasks as GitHub issues](#tasks-as-github-issues). |
 
 ### Models
 
@@ -151,6 +153,7 @@ The review report names the files it skipped.
 | `delivery.base` | `main` | The branch delivery starts from and merges into when `--base` doesn't name one. `flows doctor --fix config` sets it when the repo has no `main`. |
 | `delivery.checksLock` | on | With `false`, runs of the same project may run their checks at the same time. Otherwise they take turns, through a lock file in `runs/<project>/checks.lock`, so one suite's load can't fail another's timing test. A run waiting for the lock says whose checks it waits for. Planning and the agent's work still run side by side. |
 | `delivery.rerunChecks` | on | With `false`, a failing check counts at once. Otherwise it runs once more, and a pass on the rerun goes on and is listed as a flaky check in the journal. |
+| `delivery.finish` | `merge` | How the merge gate ends a task. `merge` fast-forwards the base to the task's branch. `pr` pushes `flows/<task>` to `origin` and opens a pull request with the walkthrough as its body; the task is done once the pull request merges and `flows tasks --sync` sees it. `flows deliver --finish merge\|pr` and `flows resume <run> --finish` override it for one run. |
 | `delivery.issueComments` | on | With `false`, delivery doesn't comment on a task's GitHub issue. Otherwise it comments when work starts, with the task as it will be built, and when the work merges, naming the pull request when one exists for the task's branch. It uses your own `gh` login, and a failed comment never stops a run. |
 | `delivery.checks` | `[]` | Shell commands run after each attempt, in the agent's worktree when there is one and in the repo when there isn't. Each has ten minutes. With none, checks count as passed. |
 | `delivery.agentTools` | `[Read, Edit, Write, Glob, Grep]` plus one `Bash(<check>:*)` prefix rule per check, so the agent can add arguments such as one test file | The Claude Code tool allow-list, in Claude Code's `--allowedTools` syntax. The agent and the planner both see it. A criterion that needs a command outside it opens the plan gate, and a round where the agent reports `Blocked:` sends a fix verdict to the escalate gate. Allow a script runner such as `Bash(pnpm exec:*)` to let the agent run scripts that use git or node. |
@@ -173,6 +176,44 @@ The review report names the files it skipped.
 |---|---|---|
 | `conventions` | `[]` | Free-text team rules. The architecture reviewer and the verifier check against them, and the Claude Code agent gets them in its prompt. |
 | `standards` | `[]` | Project rules files, relative to the artifacts folder. Each entry has a `path` and the `reviewers` that check against it. A plain path is shorthand for `reviewers: [architecture]`. The Claude Code agent reads every file before it starts, the verifier gets them all, and each reviewer gets the text of its own. Commit the files to the base branch, because the agent reads them in its worktree. A missing file prints a warning and is skipped. A `##` section with a `Status: Proposed` line, as `flows doctor --fix standards` writes each drafted convention, reaches no reviewer until you change it to Accepted. |
+
+## Document layout
+
+The engine keeps every document it writes under `docs/flow/`, so none litters the repo's root:
+
+```text
+docs/flow/
+  prd.md
+  adr/0001-*.md
+  tasks.yaml          (with tasks.store: file)
+  brief.md
+  feedback/           feedback files, and each amend's <name>.map.md
+  standards/          standards flows doctor --fix standards drafts
+```
+
+A repo planned before `docs/flow/` keeps working from its old paths. `flows doctor` lists them, and `flows doctor --fix layout` moves them: it runs `git mv` on each, rewrites every reference to a moved path in the repo's tracked text files, including relative Markdown links, and drops the `paths` keys `.flows.yaml` no longer needs. Add `--dry-run` to see the moves first. It commits nothing.
+
+## ADR disclosure
+
+A step gets in full only the ADRs it needs, and the rest by title, with each one's path:
+
+- **The coding agent and the planner:** the ADRs the task cites or its text names, and the ones whose `Applies to:` globs match a path the task names.
+- **Reviewers and the verifier:** the same, matched against the files the change touches, plus any ADR a finding cites.
+- **Planning and the amend:** every ADR in force, since they check new work against all of them.
+
+An ADR without an `Applies to:` line reaches a review only when the task cites it or its criteria or a finding name it. `flows doctor` counts those ADRs. Planning drafts the line for new ADRs.
+
+## Tasks as GitHub issues
+
+With `tasks.store: github`, each task is an issue in the repo's GitHub remote, through `gh` and your own login:
+
+- **Title:** `<id>: <title>`.
+- **Body:** the description, criteria and scope for people to read, then the whole task in a fenced `flows-task` YAML block. The engine reads only that block, so edit it to change a task.
+- **Status:** an open issue is todo and a closed one done; `flows:dropped` on a closed issue means dropped, and `flows:in-review` marks a task whose pull request is open.
+- **Reading:** each `deliver`, `tasks`, `plan`, `review` and `explain` command first rewrites a cache in `runs/<project>/issue-tasks.yaml` from the issues.
+- **Writing:** `flows plan --write` and `flows plan --amend … --write` create and edit the issues and leave no task list in the repo. Without `--write`, `flows tasks --publish <proposed tasks.yaml>` does the same. A merge closes the task's issue, creating it first for an ad hoc task; a pull request closes it when it merges.
+
+`flows doctor` blocks when the repo has no `origin` remote.
 
 ## Environment variables
 

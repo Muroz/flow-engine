@@ -9,8 +9,9 @@
  * catches files its text never named.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { mentionedPaths, type PlannedTask } from "@flows/core";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ENGINE_ROOT, mentionedPaths, type PlannedTask } from "@flows/core";
 import { diffBase, generatedPaths, untrackedPaths, worktreePath } from "./agents/claude-code";
 
 export type TaskFiles = { id: string; files: string[] };
@@ -67,4 +68,29 @@ export function describeOverlap(o: Overlap, max = 3): string {
   const shown = o.files.slice(0, max).join(", ");
   const more = o.files.length > max ? ` and ${o.files.length - max} more` : "";
   return `${o.id} and ${o.other} both change ${shown}${more}`;
+}
+
+/**
+ * The pull requests the merge gate opened for tasks still to do, from each
+ * finished run's `state.json`: the task waits there until its pull request
+ * merges and `flows tasks --sync` marks it done.
+ */
+export function openReviews(project: string, tasks: PlannedTask[], root = join(ENGINE_ROOT, "runs", project)): { taskId: string; url: string; runId: string }[] {
+  const todo = new Set(tasks.filter((t) => (t.status ?? "todo") === "todo").map((t) => t.id));
+  const found = new Map<string, { taskId: string; url: string; runId: string }>();
+  let dirs: string[] = [];
+  try {
+    dirs = readdirSync(root).filter((d) => d.includes("-deliver-")).sort();
+  } catch {
+    return [];
+  }
+  for (const runId of dirs) {
+    try {
+      const s = JSON.parse(readFileSync(join(root, runId, "state.json"), "utf8")) as { outcome?: string; pullRequest?: string; task?: { id: string } };
+      if (s.outcome === "pr-opened" && s.pullRequest && s.task && todo.has(s.task.id)) found.set(s.task.id, { taskId: s.task.id, url: s.pullRequest, runId });
+    } catch {
+      // A paused run has no state.json yet.
+    }
+  }
+  return [...found.values()];
 }

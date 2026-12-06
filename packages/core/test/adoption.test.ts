@@ -7,17 +7,20 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { adrNumber, adrsAddedBy, allAdrs, ADOPTED_PATHS, docPaths, LEGACY_PATHS, loadConfig, parseAdrText, resolvePaths } from "../src";
+import { adrNumber, adrsAddedBy, allAdrs, ADOPTED_PATHS, docPaths, FLOW_PATHS, LEGACY_PATHS, loadConfig, parseAdrText, resolvePaths } from "../src";
 
-test("resolvePaths keeps a planned repo's layout, finds another tool's ADR folder, and defaults to .flows/", () => {
+test("resolvePaths prefers docs/flow, keeps an older layout until it moves, and defaults to docs/flow", () => {
   const has = (...paths: string[]) => (p: string) => paths.some((x) => p.endsWith(`/${x}`));
   assert.deepEqual(resolvePaths("/r", {}, has("docs/adr", "docs/prd.md", "plan/tasks.yaml")), LEGACY_PATHS);
-  assert.deepEqual(resolvePaths("/r", {}, has("docs/decisions")), { ...ADOPTED_PATHS, adrs: "docs/decisions" });
-  assert.deepEqual(resolvePaths("/r", {}, has()), ADOPTED_PATHS);
+  assert.deepEqual(resolvePaths("/r", {}, has(".flows/adr", ".flows/prd.md", ".flows/tasks.yaml")), ADOPTED_PATHS);
+  assert.deepEqual(resolvePaths("/r", {}, has("docs/decisions")), { ...FLOW_PATHS, adrs: "docs/decisions" });
+  assert.deepEqual(resolvePaths("/r", {}, has()), FLOW_PATHS);
+  assert.deepEqual(resolvePaths("/r", {}, has("docs/flow/adr", "docs/adr", "docs/flow/tasks.yaml", "plan/tasks.yaml")).tasks, FLOW_PATHS.tasks, "docs/flow wins once it exists");
   assert.deepEqual(resolvePaths("/r", { adrs: "architecture/adr/", tasks: "work.yaml" }, has("docs/adr")), {
     adrs: "architecture/adr",
-    prd: ADOPTED_PATHS.prd,
+    prd: FLOW_PATHS.prd,
     tasks: "work.yaml",
+    feedback: "./feedback",
   });
   assert.deepEqual(docPaths({} as never), LEGACY_PATHS, "a hand-built config without paths reads the planned layout");
 });
@@ -28,7 +31,7 @@ test("loadConfig reads paths and the ad hoc id pattern from .flows.yaml", (t) =>
   writeFileSync(join(repo, ".flows.yaml"), "paths:\n  adrs: docs/decisions\ntasks:\n  idPattern: '^WEB-\\d{4}$'\n");
   const config = loadConfig(repo);
   assert.equal(config.paths.adrs, "docs/decisions");
-  assert.equal(config.paths.tasks, ".flows/tasks.yaml");
+  assert.equal(config.paths.tasks, "docs/flow/tasks.yaml");
   assert.equal(config.tasks.idPattern, "^WEB-\\d{4}$");
   assert.equal(loadConfig(mkdtempSync(join(tmpdir(), "flows-adopt-"))).tasks.idPattern, "^A-\\d{3}$", "ad hoc ids stay apart from planned T- ids");
 });
@@ -82,4 +85,23 @@ test("allAdrs reads the configured folder in number order, and adrsAddedBy watch
   assert.deepEqual(adrsAddedBy(added("docs/decisions/0011-x.md"), "docs/decisions"), ["ADR-0011"]);
   assert.deepEqual(adrsAddedBy(added("docs/adr/0011-x.md"), "docs/decisions"), [], "a file outside the ADR folder isn't an ADR");
   assert.deepEqual(adrsAddedBy(added("docs/adr/0011-x.md")), ["ADR-0011"], "the planned layout by default");
+});
+
+test("an ADR's Applies to globs decide whether a step gets it in full or by title", async () => {
+  const { globMatch, relevantAdrs, adrIndex, renderAdr } = await import("../src");
+  assert.equal(globMatch("src/main/scan/**", "src/main/scan/pool.ts"), true);
+  assert.equal(globMatch("src/main/scan/**", "src/main/scanner.ts"), false);
+  assert.equal(globMatch("scripts/check-*.mts", "scripts/check-git-boundaries.mts"), true);
+  assert.equal(globMatch("**/*.test.ts", "test/a.test.ts"), true);
+  const text = renderAdr({ id: "ADR-0053", title: "Fewer git calls", date: "2026-12-06", context: "c", clauses: ["Every detail is read fresh."], consequences: "x", appliesTo: ["src/main/scan/**", "src/main/git/**"] });
+  assert.match(text, /^Date: 2026-12-06\nApplies to: src\/main\/scan\/\*\*, src\/main\/git\/\*\*$/m);
+  const scan = parseAdrText(text, "/r/docs/flow/adr/0053-fewer.md");
+  assert.deepEqual(scan.appliesTo, ["src/main/scan/**", "src/main/git/**"]);
+  const ui = parseAdrText(renderAdr({ id: "ADR-0019", title: "Skeletons", date: "2026-12-01", context: "c", clauses: ["Reserve size."], consequences: "x", appliesTo: ["src/renderer/**"] }), "/r/docs/flow/adr/0019-sk.md");
+  const plain = parseAdrText(renderAdr({ id: "ADR-0001", title: "Read-only git", date: "2026-11-30", context: "c", clauses: ["Never write."], consequences: "x" }), "/r/docs/flow/adr/0001-ro.md");
+  assert.equal(plain.appliesTo, undefined, "no line, no globs");
+  const all = [plain, ui, scan];
+  assert.deepEqual(relevantAdrs(all, { files: ["src/main/scan/pool.ts"] }).map((a) => a.id), ["ADR-0053"]);
+  assert.deepEqual(relevantAdrs(all, { cited: ["ADR-0001"], text: "breaks ADR-0019 clause 1" }).map((a) => a.id), ["ADR-0001", "ADR-0019"]);
+  assert.deepEqual(adrIndex(all, [scan], "/r"), ["- ADR-0001: Read-only git (docs/flow/adr/0001-ro.md)", "- ADR-0019: Skeletons (docs/flow/adr/0019-sk.md)"]);
 });

@@ -4,6 +4,10 @@ What changed in the engine, newest first. Each entry ends with its commit.
 
 ## 2026-12-06
 
+- The engine keeps its documents under `docs/flow/`: the PRD, ADRs, task list, brief, feedback and drafted standards. `flows doctor --fix layout` moves an existing repo's documents there with `git mv` and rewrites references to them. Feedback maps are named `<feedback>.map.md`.
+- Steps get in full only the ADRs they need: the ones a task cites or names, and the ones whose new `Applies to:` globs match the files in play. The rest go by title. The verifier no longer gets every ADR on each call, and a task citing none no longer gets them all.
+- `delivery.finish: pr`, or `--finish pr`, ends a task with a pushed branch and a pull request instead of a merge. The task is done once the pull request merges and `flows tasks --sync` sees it.
+- `tasks.store: github` keeps each task as a GitHub issue instead of in a task list in the repo. `flows tasks --publish` sends a proposed task list to the issues.
 - Failing checks go to the escalate gate when the agent reported a blocked note or declined the failure, instead of running more rounds.
 - A failing check runs once more; a pass on the rerun goes on and is listed as a flaky check in the journal. `delivery.rerunChecks: false` turns it off.
 - The plan and amend cross-check also reports a store, channel, API or component no task connects to the running app.

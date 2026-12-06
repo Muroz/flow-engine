@@ -17,22 +17,22 @@ Each flow is a LangGraph graph of small nodes. Code makes every decision it can,
 
 | Flow | What it does | Input | Output | Status |
 |---|---|---|---|---|
-| [planning](packages/planning/README.md#how-a-plan-comes-together) | Asks about gaps in the brief, writes requirements, proposes three architectures and splits the work into tasks | A client brief | A PRD, ADRs and `plan/tasks.yaml` | Runs end to end; the prompts are first drafts |
-| [delivery](packages/delivery/README.md#how-a-task-moves-through-it) | Plans one task, has an agent write the code, runs your checks and the review, and loops until it passes or needs you | One task from `plan/tasks.yaml` | Code on branch `flows/<task>`, approved by you, with a walkthrough of the change | Ready to try with Claude Code as the agent |
+| [planning](packages/planning/README.md#how-a-plan-comes-together) | Asks about gaps in the brief, writes requirements, proposes three architectures and splits the work into tasks | A client brief | A PRD, ADRs and `docs/flow/tasks.yaml` | Runs end to end; the prompts are first drafts |
+| [delivery](packages/delivery/README.md#how-a-task-moves-through-it) | Plans one task, has an agent write the code, runs your checks and the review, and loops until it passes or needs you | One task from `docs/flow/tasks.yaml` | Code on branch `flows/<task>`, approved by you, with a walkthrough of the change | Ready to try with Claude Code as the agent |
 | [review](packages/review/README.md#how-a-review-works) | Has specialist reviewers read a change, verifies each finding and decides whether the change passes | A diff, and optionally a task | A verdict and a one-screen report | Ready for real use |
 
 Get started by pointing `flows review` at a branch you already have; [Use it on your own project](#use-it-on-your-own-project) covers the setup. To build a project from a brief, run `flows plan` once, then `flows deliver` for each task. Delivery reviews every attempt itself.
 
 ## Lexicon
 
-- **ADR:** architecture decision record. One file under `docs/adr/`, in Nygard's structure, that states a technical decision as numbered clauses, with its reasons and its costs. A later ADR can amend a single clause, such as `ADR-0001 clause 2`. Delivery and review check code against the ADRs.
+- **ADR:** architecture decision record. One file under `docs/flow/adr/`, in Nygard's structure, that states a technical decision as numbered clauses, with its reasons and its costs. A later ADR can amend a single clause, such as `ADR-0001 clause 2`. Delivery and review check code against the ADRs.
 - **Finding:** a problem a reviewer reports, with a location, a severity and a rationale. Verification can rule a finding out. For the rest, the judge names the kind of problem, and the project's triage table sets the severity before the verdict.
 - **Gate:** a node that pauses the graph for a human decision, such as `approve`, `revise` or `merge`. It fits on one screen and links to the full text.
 - **Judge:** a model limited to typed answers (a probability, one option from a fixed set or a level on a scale) so code can branch on the result. [Jev](https://console.typesafe.ai) serves as judge when you have a TypeSafe key and the project doesn't restrict its providers; otherwise an ordinary LLM does.
 - **Node:** one step in a flow's graph: either plain code or a single model call.
-- **PRD:** product requirements document, `docs/prd.md`.
+- **PRD:** product requirements document, `docs/flow/prd.md`.
 - **Run:** one execution of a flow. Its log, report and other output go to `runs/<project>/<run id>/` in this repo.
-- **Task:** an entry in `plan/tasks.yaml` with a description, acceptance criteria, what is out of scope, dependencies and a risk level.
+- **Task:** an entry in `docs/flow/tasks.yaml` with a description, acceptance criteria, what is out of scope, dependencies and a risk level.
 - **Verdict:** the result of a review: `pass`, `fix` (return the change to the coding agent) or `escalate` (hand the decision to you).
 - **Worktree:** the git worktree delivery creates for each task on branch `flows/<task>`, so the agent never touches your checkout.
 
@@ -138,7 +138,7 @@ Every command takes `--repo` except `runs` and `resume`. These options apply whe
 - `--claude-code` runs every model role on your local Claude Code, so the run needs no OpenRouter key. Setting `FLOWS_CLAUDE_CODE=1` does the same.
 - `--yes` accepts the first option at every gate. Without it, you can also pipe the answers in; see [Answering gates](packages/cli/README.md#answering-gates).
 
-> **Warning:** `flows plan --write` writes `docs/prd.md`, `docs/adr/*.md` and `plan/tasks.yaml` straight into the artifacts folder and replaces files with the same names. Run without `--write` first and read the proposal.
+> **Warning:** `flows plan --write` writes `docs/flow/prd.md`, `docs/flow/adr/*.md` and `docs/flow/tasks.yaml` straight into the artifacts folder and replaces files with the same names. Run without `--write` first and read the proposal.
 
 ## Model backends
 
@@ -195,9 +195,9 @@ This repo is the engine. A project keeps only its artifacts:
 ```
 some-project/
   .flows.yaml          models, reviewers, thresholds, checks, conventions
-  docs/prd.md
-  docs/adr/0001-*.md
-  plan/tasks.yaml
+  docs/flow/prd.md
+  docs/flow/adr/0001-*.md
+  docs/flow/tasks.yaml
 ```
 
 For a client repo that shouldn't carry these files, keep them in a workspace folder you own and pass `--artifacts <dir>`. Check the client's AI policy before you send their code to any model, and write it into `openrouter.provider.only`. That list also keeps Jev off the project unless you turn it on; see [Client repos](docs/wiring.md#client-repos).

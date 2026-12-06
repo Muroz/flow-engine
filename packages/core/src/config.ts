@@ -20,7 +20,12 @@ export type ProjectConfig = {
   /** Where each planning document lives, relative to `artifactsDir`. See `resolvePaths`. */
   paths: DocPaths;
   /** How ad hoc tasks are named. */
-  tasks: { idPattern: string };
+  /**
+   * `idPattern` for ad hoc ids. `store` says where tasks live: `file`, the
+   * task list in the repo, or `github`, one issue per task in the repo's
+   * GitHub remote, labelled `flows:task`.
+   */
+  tasks: { idPattern: string; store?: "file" | "github" };
 
   models: {
     default: string;
@@ -95,6 +100,12 @@ export type ProjectConfig = {
     checksLock?: boolean;
     /** With false, a failing check counts at once instead of running a second time. */
     rerunChecks?: boolean;
+    /**
+     * How the merge gate finishes a task: `merge` fast-forwards the base, `pr`
+     * pushes the branch and opens a pull request. `flows deliver --finish`
+     * overrides it for one run.
+     */
+    finish?: "merge" | "pr";
     /** Comment on a task's issue when work starts and when it merges. On unless set to false. */
     issueComments?: boolean;
     /**
@@ -132,13 +143,15 @@ export type ProjectConfig = {
   standards: StandardRef[];
 };
 
-/** Where the planning documents live, each relative to `artifactsDir`. */
-export type DocPaths = { adrs: string; prd: string; tasks: string };
+/** Where the planning documents live, each relative to `artifactsDir`. `feedback` holds feedback files and the amend's feedback maps. */
+export type DocPaths = { adrs: string; prd: string; tasks: string; feedback: string };
 
-/** Where an engine-planned repo keeps its documents. */
-export const LEGACY_PATHS: DocPaths = { adrs: "docs/adr", prd: "docs/prd.md", tasks: "plan/tasks.yaml" };
-/** Where an adopted repo keeps them when it has none of its own: one folder, out of the way. */
-export const ADOPTED_PATHS: DocPaths = { adrs: ".flows/adr", prd: ".flows/prd.md", tasks: ".flows/tasks.yaml" };
+/** Where the engine keeps its documents: one folder, so they don't litter the repo's root. */
+export const FLOW_PATHS: DocPaths = { adrs: "docs/flow/adr", prd: "docs/flow/prd.md", tasks: "docs/flow/tasks.yaml", feedback: "docs/flow/feedback" };
+/** Where an engine-planned repo kept its documents before `docs/flow/`. `flows doctor --fix layout` moves them. */
+export const LEGACY_PATHS: DocPaths = { adrs: "docs/adr", prd: "docs/prd.md", tasks: "plan/tasks.yaml", feedback: "plan" };
+/** Where an adopted repo kept them before `docs/flow/`. `flows doctor --fix layout` moves them. */
+export const ADOPTED_PATHS: DocPaths = { adrs: ".flows/adr", prd: ".flows/prd.md", tasks: ".flows/tasks.yaml", feedback: ".flows/feedback" };
 /** ADR folders other tools use, checked in this order when `.flows.yaml` names none. */
 export const KNOWN_ADR_DIRS = ["docs/adr", "docs/adrs", "docs/decisions", "doc/adr", "docs/architecture/decisions", "adr", "decisions"];
 
@@ -150,22 +163,26 @@ export const KNOWN_ADR_DIRS = ["docs/adr", "docs/adrs", "docs/decisions", "doc/a
 export const DEFAULT_TASK_ID_PATTERN = "^A-\\d{3}$";
 
 /**
- * Each document's path. A path `.flows.yaml` names wins. Otherwise the path
- * an engine-planned repo uses, when that file or folder exists; for ADRs,
- * any folder another tool uses; and else the adopted default under `.flows/`.
- * So a repo the engine planned keeps its layout, and a new one gets a single
- * folder.
+ * Each document's path. A path `.flows.yaml` names wins. Otherwise the first
+ * that exists of `docs/flow/`, the older engine layouts and, for ADRs, any
+ * folder another tool uses; and else `docs/flow/`. So a repo not moved yet
+ * keeps working, and a new one gets a single folder. Feedback sits next to
+ * the task list: `plan/` beside the old `plan/tasks.yaml`, else `feedback/`
+ * in the task list's folder.
  */
 export function resolvePaths(artifactsDir: string, declared: Partial<Record<keyof DocPaths, unknown>> = {}, exists: (path: string) => boolean = existsSync): DocPaths {
   const pick = (key: keyof DocPaths, candidates: string[]): string => {
     const named = declared[key];
     if (typeof named === "string" && named.trim()) return named.trim().replace(/\/+$/, "");
-    return candidates.find((c) => exists(join(artifactsDir, c))) ?? ADOPTED_PATHS[key];
+    return candidates.find((c) => exists(join(artifactsDir, c))) ?? FLOW_PATHS[key];
   };
+  const tasks = pick("tasks", [FLOW_PATHS.tasks, LEGACY_PATHS.tasks, ADOPTED_PATHS.tasks]);
+  const folder = tasks.includes("/") ? tasks.slice(0, tasks.lastIndexOf("/")) : ".";
   return {
-    adrs: pick("adrs", KNOWN_ADR_DIRS),
-    prd: pick("prd", [LEGACY_PATHS.prd]),
-    tasks: pick("tasks", [LEGACY_PATHS.tasks]),
+    adrs: pick("adrs", [FLOW_PATHS.adrs, ...KNOWN_ADR_DIRS, ADOPTED_PATHS.adrs]),
+    prd: pick("prd", [FLOW_PATHS.prd, LEGACY_PATHS.prd, ADOPTED_PATHS.prd]),
+    tasks,
+    feedback: typeof declared.feedback === "string" && declared.feedback.trim() ? declared.feedback.trim().replace(/\/+$/, "") : folder === "plan" ? "plan" : `${folder}/feedback`,
   };
 }
 
@@ -261,7 +278,10 @@ export function loadConfig(repoDir: string, artifactsDir?: string): ProjectConfi
     conventions: raw.conventions ?? DEFAULTS.conventions,
     standards: parseStandards(raw.standards),
     paths: resolvePaths(declaredArtifacts, raw.paths ?? {}),
-    tasks: { idPattern: typeof raw.tasks?.idPattern === "string" ? raw.tasks.idPattern : DEFAULT_TASK_ID_PATTERN },
+    tasks: {
+      idPattern: typeof raw.tasks?.idPattern === "string" ? raw.tasks.idPattern : DEFAULT_TASK_ID_PATTERN,
+      store: raw.tasks?.store === "github" ? "github" : "file",
+    },
     claudeCodeModel: raw.claudeCode?.model ?? DEFAULTS.claudeCodeModel,
   };
 }

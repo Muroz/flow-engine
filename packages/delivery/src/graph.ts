@@ -97,6 +97,8 @@ export const DeliveryAnnotation = Annotation.Root({
   walkthrough: Annotation<DeliveryState["walkthrough"]>,
   mergeProblem: Annotation<string | undefined>({ reducer: (_a, b) => b, default: () => undefined }),
   outcome: Annotation<DeliveryState["outcome"]>,
+  finish: Annotation<DeliveryState["finish"]>,
+  pullRequest: Annotation<string | undefined>,
   log: Annotation<LogEntry[]>({ reducer: concat, default: () => [] }),
 });
 

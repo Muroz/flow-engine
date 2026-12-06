@@ -431,6 +431,7 @@ test("a conflict goes back to the task draft once, a revise starts from the last
 
 test("the feedback map is named after the feedback file, so two amends on one day keep both", () => {
   assert.equal(mapPath("/x/qa/feedback-2026-12-02-design.md"), "plan/feedback-2026-12-02-design.md");
+  assert.equal(mapPath("/x/notes.md", "docs/flow/feedback"), "docs/flow/feedback/feedback-notes.map.md");
   assert.equal(mapPath("/x/notes.md"), "plan/feedback-notes.md");
 });
 

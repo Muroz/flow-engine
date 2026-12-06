@@ -229,7 +229,7 @@ With `delivery.agent: diff-file`, or offline, the node replays a fixed diff inst
 3. **Out of scope:** what not to build, even when a note asks for it; the agent declines that note instead.
 4. **Plan:** the plan's steps.
 5. **Standards:** the paths of the project's `standards` files, to read before it starts.
-6. **ADRs:** each linked ADR by clause. The agent never edits an existing ADR's Context, Decision or Consequences. When the task can't be built within a clause, it writes a new ADR in the artifacts folder's `docs/adr/` that amends the clause, from the template, adds the matching "Amended by" line to the old ADR's Relations and says so in its reply. You approve it at the merge gate.
+6. **ADRs:** each ADR the task cites or its text names, and each whose `Applies to:` globs match a path the task names, by clause, from `taskAdrs`. The rest follow as an index of titles and paths, for the agent to read when its change touches one. The agent never edits an existing ADR's Context, Decision or Consequences. When the task can't be built within a clause, it writes a new ADR in the artifacts folder's `docs/flow/adr/` that amends the clause, from the template, adds the matching "Amended by" line to the old ADR's Relations and says so in its reply. You approve it at the merge gate.
 7. **Conventions:** the project's `conventions`.
 8. **Inherited follow-ups:** the follow-ups the journal lists for each task in `dependsOn`, each prefixed with that task's id. The agent fixes one when its change touches that code and the fix is small, and leaves the rest. See [The journal](#the-journal).
 9. **Commands:** the tools and shell commands from `delivery.agentTools`, and the first allowed package runner that can run a script file, such as `pnpm exec`. Claude Code denies every other command, and nobody can approve one during a headless run. The agent runs one command per call, since the allow-list matches the start of the command line, and uses Read, Glob and Grep to look at files. It deletes any scratch file before it finishes. When no listed command can do what a note or criterion needs, it doesn't fake the result: it ends its reply with a line `Blocked: <note title or criterion> — <the command that was denied and what it was for>`.
@@ -399,6 +399,18 @@ After a merge that didn't land, or when the base has moved on since the task sta
 
 Merging a moved base before a comment fix means one round settles the comments and any conflict together, where it used to take a second round after the next merge failed. `fix` also sets `reviewedTree` to the worktree right after the merge, so the next review reads the agent's resolution and edits, not the base's changes.
 
+#### Finish: merge or pull request
+
+`delivery.finish` in `.flows.yaml`, or `--finish` for one run, decides what the gate's first choice does. With `merge`, the default, it is `merge`, as below. With `pr`, it is `pr`, and `openForReview` takes these steps:
+
+1. When the artifacts folder is inside the repo, it marks the task done in the worktree's copy of the task list, so the status lands when the pull request merges.
+2. `pushForReview` commits the worktree on `flows/<task>`. When the base moved on, it merges the base in and runs `delivery.checks` on the result, as a merge does. Then it pushes the branch to `origin`. The base doesn't move.
+3. `openPullRequest` opens a pull request into the base, titled `<task>: <title>`, with the walkthrough and what the review left open as its body. A task from an issue gets `Closes #<n>`. When the branch already has an open pull request, it reuses that one.
+4. It comments on the task's issue, labels it `flows:in-review` with `tasks.store: github`, adds the journal entry with the pull request's link and removes the worktree, keeping the branch.
+5. The run ends with `outcome: pr-opened` and `pullRequest` set. `flows tasks` shows the task as `◐`, and `flows tasks --sync` marks it done once the pull request merged.
+
+A push or pull request that fails opens the gate again with the reason, as a merge that doesn't land does.
+
 #### Merge
 
 Online, `merge` takes these steps. Offline runs set the outcome and skip them.
@@ -409,7 +421,7 @@ Online, `merge` takes these steps. Offline runs set the outcome and skip them.
 4. When the base moved on during the run, it merges the base into the branch. On a conflict, it aborts that merge and stops, naming the files. Otherwise it runs `delivery.checks` on the merged worktree, and stops at the first failure.
 5. It fast-forwards the base to the branch: `git merge --ff-only` when the base is checked out, otherwise `git fetch . flows/<task>:<base>`. The base only ever moves to code the checks passed.
 6. `removeWorktree` removes the worktree and deletes the branch. See [Worktrees](#worktrees).
-7. When the artifacts folder is outside the repo, it sets the task's `status` to `done` in that folder's task list, the same way.
+7. When the artifacts folder is outside the repo, it sets the task's `status` to `done` in that folder's task list, the same way. With `tasks.store: github`, `closeTaskIssue` closes the task's issue instead, creating it first for an ad hoc task.
 8. `runAfterMerge` runs `delivery.afterMerge` in the repo, in order, such as `pnpm install`, so your checkout matches the merged code. It stops at the first failure and reports the command and its last output line. The merge stands.
 9. It appends an entry to the journal.
 

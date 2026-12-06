@@ -21,4 +21,6 @@ Each ADR follows Nygard's structure: a title that states the decision, the conte
 
 The ADRs are numbered in the order you list them: ADR-0001, ADR-0002 and so on. Under "related", list the other ADRs in this set that a reader should read together with this one. When a clause depends on another ADR's clause, cite it as "ADR-0002 clause 3".
 
-Reply with a single JSON object: {"adrs": [{"title": "...", "context": "...", "clauses": ["one checkable rule", "the next rule"], "consequences": "...", "related": ["ADR-0002"]}]}
+`appliesTo` lists globs for the files the decision governs, such as `src/main/scan/**` or `scripts/check-*.mts`, so a review loads the ADR in full only when a change touches them. Leave it out when the decision governs the whole repo.
+
+Reply with a single JSON object: {"adrs": [{"title": "...", "context": "...", "clauses": ["one checkable rule", "the next rule"], "consequences": "...", "appliesTo": ["src/main/scan/**"], "related": ["ADR-0002"]}]}

@@ -32,7 +32,7 @@ test("repoMap is empty for a repo with no files yet, so a plan from a brief carr
   const dir = mkdtempSync(join(tmpdir(), "flows-map-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   assert.equal(repoMap(loadConfig(dir), []), "");
-  assert.match(repoMap(loadConfig(dir), ["src/a.ts", "test/a.test.ts"]), /Files \(2 tracked\):[\s\S]*Test folders: test[\s\S]*No decision records in \.flows\/adr\./);
+  assert.match(repoMap(loadConfig(dir), ["src/a.ts", "test/a.test.ts"]), /Files \(2 tracked\):[\s\S]*Test folders: test[\s\S]*No decision records in docs\/flow\/adr\./);
 });
 
 test("withRepoMap appends the map to every call and gives repo tools only to the named tags", async (t) => {

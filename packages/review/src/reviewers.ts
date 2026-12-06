@@ -10,7 +10,7 @@
  * To add a reviewer: add an entry here, add prompts/review/<id>.md, and list
  * the id under `review.reviewers` in .flows.yaml.
  */
-import { adrBrief, render, splitDiff, writingRules, type AdrRef, type PlannedTask, type PriorFinding } from "@flows/core";
+import { adrBrief, adrIndex, render, splitDiff, writingRules, type AdrRef, type PlannedTask, type PriorFinding } from "@flows/core";
 import type { ReviewContext } from "./state";
 
 export type ReviewerSpec = {
@@ -49,7 +49,7 @@ export const REVIEWERS: Record<string, ReviewerSpec> = {
   security: {
     id: "security",
     prompt: "review/security",
-    view: (ctx) => ({ task_scope: taskScope(ctx.task), decisions: decisionsText(ctx.adrs), diff: ctx.diff }),
+    view: (ctx) => ({ task_scope: taskScope(ctx.task), decisions: decisionsText(ctx.adrs, ctx.allAdrs), diff: ctx.diff }),
   },
 
   tests: {
@@ -67,7 +67,7 @@ export const REVIEWERS: Record<string, ReviewerSpec> = {
     prompt: "review/architecture",
     appliesTo: (ctx) => ctx.adrs.length > 0 || ctx.conventions.length > 0 || ctx.standards.some((s) => s.reviewers.includes("architecture")),
     view: (ctx) => ({
-      decisions: decisionsText(ctx.adrs),
+      decisions: decisionsText(ctx.adrs, ctx.allAdrs),
       conventions: bullets(ctx.conventions),
       diff: ctx.diff,
     }),
@@ -86,8 +86,18 @@ export const REVIEWERS: Record<string, ReviewerSpec> = {
   },
 };
 
-/** Each ADR by clause, so a finding can cite "ADR-0001 clause 3". */
-export const decisionsText = (adrs: AdrRef[]) => (adrs.length ? adrs.map((a) => `### ${adrBrief(a)}`).join("\n\n") : "(none)");
+/**
+ * Each ADR by clause, so a finding can cite "ADR-0001 clause 3". With `all`,
+ * the other ADRs follow by title only: a reviewer knows they exist without
+ * reading every decision the repo has.
+ */
+export function decisionsText(adrs: AdrRef[], all?: AdrRef[]): string {
+  const full = adrs.length ? adrs.map((a) => `### ${adrBrief(a)}`).join("\n\n") : "(none)";
+  const rest = all ? adrIndex(all, adrs) : [];
+  return rest.length
+    ? `${full}\n\nOther decisions, by title only. They don't govern the files this change touches; cite one only after reading its clauses in the repo:\n${rest.join("\n")}`
+    : full;
+}
 
 /** The task's description and what it leaves out, or "(no task)" for a bare diff. */
 export function taskScope(task: PlannedTask | undefined): string {

@@ -46,6 +46,12 @@ export type AdrRef = {
   status: AdrStatus;
   relations: AdrRelation[];
   clauses: AdrClause[];
+  /**
+   * Globs for the files the decision governs, from an "Applies to:" line,
+   * such as `src/main/scan/**`. Reviewers and the verifier get an ADR in full
+   * when the change touches a matching file, and by title otherwise.
+   */
+  appliesTo?: string[];
   /** Where the file departs from the template. `checkAdrs` reports them. */
   formatProblems?: string[];
 };
@@ -175,6 +181,7 @@ export function parseAdrText(text: string, path: string): AdrRef {
   const num = adrNumber(path) ?? "0000";
   const front = frontMatter(text);
   const date = text.match(/^Date:\s*(\S.*)$/m)?.[1]?.trim() ?? front.date;
+  const applies = (text.match(/^Applies to:\s*(\S.*)$/m)?.[1] ?? front.appliesTo ?? "").split(/[,\s]+/).map((g) => g.replace(/^`|`$/g, "")).filter(Boolean);
   const decision = section(text, "Decision") || section(text, "Decision Outcome");
   const clauses = parseClauses(decision);
   const adr: AdrRef = {
@@ -184,6 +191,7 @@ export function parseAdrText(text: string, path: string): AdrRef {
     date,
     status: parseStatus(section(text, "Status") || statusLine(text) || front.status || (foreign(text) ? "accepted" : "")),
     relations: parseRelations(section(text, "Relations")),
+    ...(applies.length ? { appliesTo: applies } : {}),
     clauses: clauses.length ? clauses : decision ? [{ n: 1, text: decision }] : foreign(text) ? [{ n: 1, text: body(text) }] : [],
   };
   const problems = formatProblems(text, adr, num, decision, clauses);
@@ -238,10 +246,10 @@ function foreignTitle(text: string): string | undefined {
 const statusLine = (text: string) => text.match(/^[*-]?\s*Status:\s*(\S.*)$/im)?.[1]?.trim() ?? "";
 
 /** `status` and `date` from YAML front matter, as MADR writes them. */
-function frontMatter(text: string): { status?: string; date?: string } {
+function frontMatter(text: string): { status?: string; date?: string; appliesTo?: string } {
   const block = text.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? "";
   const field = (name: string) => block.match(new RegExp(`^${name}:\\s*["']?([^"'\\n]+)`, "m"))?.[1]?.trim();
-  return { status: field("status"), date: field("date") };
+  return { status: field("status"), date: field("date"), appliesTo: field("applies_to")?.replace(/^\[|\]$/g, "") };
 }
 
 /** The text after the title, without front matter, for an ADR with no Decision section. */
@@ -278,6 +286,39 @@ export function adrHeading(a: AdrRef): string {
  * An ADR as a model reads it: the heading, then each clause by number. A
  * clause another ADR amends says so, so the reader looks there first.
  */
+/** Whether `file` matches `glob`: `**` crosses folders, `*` and `?` don't. */
+export function globMatch(glob: string, file: string): boolean {
+  const re = glob
+    .replace(/\/+$/, "/**")
+    .split(/(\*\*\/?|\*|\?)/)
+    .map((part) => (part === "**/" ? "(?:.*/)?" : part === "**" ? ".*" : part === "*" ? "[^/]*" : part === "?" ? "[^/]" : part.replace(/[.+^${}()|[\]\\]/g, "\\$&")))
+    .join("");
+  return new RegExp(`^${re}$`).test(file);
+}
+
+const inForce = (a: AdrRef) => a.status !== "superseded" && a.status !== "deprecated";
+
+/**
+ * The ADRs a step needs in full: the ones the task cites, with what they
+ * amend, the ones `text` names, such as a criterion or a finding citing
+ * "ADR-0053 clause 9", and the ones whose "Applies to" globs match a file in
+ * `files`. Everything else goes by title through `adrIndex`, so a verifier
+ * call no longer carries every decision the repo has: in repo-dashboard that
+ * was 54 ADRs on every call.
+ */
+export function relevantAdrs(all: AdrRef[], x: { cited?: string[]; text?: string; files?: string[] }): AdrRef[] {
+  const named = [...new Set((x.text ?? "").match(/\bADR-\d{4}\b/g) ?? [])];
+  const ids = new Set([...(x.cited?.length ? resolveAdrs(all, x.cited) : []), ...(named.length ? resolveAdrs(all, named) : [])].map((a) => a.id));
+  for (const a of all) if (inForce(a) && a.appliesTo?.some((g) => (x.files ?? []).some((f) => globMatch(g, f)))) ids.add(a.id);
+  return all.filter((a) => ids.has(a.id));
+}
+
+/** One line per in-force ADR not in `shown`: id, title and path, for a step to open one only when the change touches its subject. */
+export function adrIndex(all: AdrRef[], shown: AdrRef[], root?: string): string[] {
+  const seen = new Set(shown.map((a) => a.id));
+  return all.filter((a) => inForce(a) && !seen.has(a.id)).map((a) => `- ${a.id}: ${a.title}${root ? ` (${a.path.startsWith(root) ? a.path.slice(root.length + 1) : a.path})` : ""}`);
+}
+
 export function adrBrief(a: AdrRef): string {
   const amendedBy = (n: number) => a.relations.filter((r) => r.kind === "Amended by" && r.clauses?.includes(n)).map((r) => r.id);
   return [
@@ -301,6 +342,8 @@ export type NewAdr = {
   context: string;
   clauses: string[];
   consequences: string;
+  /** Globs for the files the decision governs. */
+  appliesTo?: string[];
 };
 
 /** The ADR template, `templates/adr.md`. */
@@ -317,6 +360,7 @@ export function renderAdr(a: NewAdr): string {
     id: a.id,
     title: a.title,
     date: a.date,
+    applies: a.appliesTo?.length ? `\nApplies to: ${a.appliesTo.join(", ")}` : "",
     status: a.status ?? "Proposed",
     relations: relations.length ? relations.join("\n") : "None.",
     context: a.context.trim(),
@@ -331,6 +375,7 @@ export function adrTemplateGuide(): string {
     id: "ADR-NNNN (the next free number)",
     title: "<the decision, as a short statement>",
     date: "YYYY-MM-DD",
+    applies: "\nApplies to: <globs for the files this decision governs, such as src/main/scan/**; leave the line out when it governs the whole repo>",
     status: "Proposed",
     relations:
       "- Amends [ADR-NNNN](NNNN-file.md) clause N: <what changes>\n" +

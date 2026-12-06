@@ -33,6 +33,8 @@ export type DraftAdr = {
   /** The Decision as numbered clauses, each one rule a reviewer can check. */
   clauses: string[];
   consequences: string;
+  /** Globs for the files the decision governs. */
+  appliesTo?: string[];
   /** Other ADRs in the same set to read with this one. */
   related?: string[];
 };

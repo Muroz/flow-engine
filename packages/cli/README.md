@@ -17,19 +17,20 @@ The CLI resolves `--repo`, `--artifacts`, `--diff-file`, `--brief` and `--amend`
 | Command | Calls models | What it does |
 |---|---|---|
 | `review` | Yes | Reviews a diff and prints the report. With `--task`, the spec reviewer checks the diff against that task's acceptance criteria. |
-| `deliver --task <id>` | Yes | Takes one task from plan to merge gate. `delivery.agent` in `.flows.yaml` picks who writes the code. It refuses a task that `plan/tasks.yaml` marks `done` or `dropped`, and, on a live run, a task whose dependencies aren't in `--base` yet. |
+| `deliver --task <id>` | Yes | Takes one task from plan to merge gate. `--finish merge\|pr` picks how the merge gate ends it for this run, over `delivery.finish`. `delivery.agent` in `.flows.yaml` picks who writes the code. It refuses a task that `docs/flow/tasks.yaml` marks `done` or `dropped`, and, on a live run, a task whose dependencies aren't in `--base` yet. |
 | `plan --brief <file>` | Yes | Turns a brief into a PRD, ADRs and tasks. |
 | `plan --amend <file>` | Yes | Turns feedback on a delivered plan into new requirements, ADRs and tasks, written into the existing plan. `--include-follow-ups` adds the follow-ups the reviews left open, from the delivery journal, to the feedback. `plan` takes `--brief` or `--amend`, not both. |
-| `tasks` | No | Prints the task list. `✔` marks a done task, `✗` a dropped one, `▶` one ready to start and `·` one still waiting on a dependency. `--done T-001,T-002` counts those tasks as done for this listing only. `--sync` first marks done, in `plan/tasks.yaml`, every task the delivery journal shows as merged. It then lists paths in open tasks that don't fit the repo, and exits 1 when there are any. |
+| `tasks` | No | Prints the task list. `✔` marks a done task, `✗` a dropped one, `▶` one ready to start and `·` one still waiting on a dependency. `◐` marks a task whose pull request is open, with its link. `--done T-001,T-002` counts those tasks as done for this listing only. `--sync` first marks done, in `docs/flow/tasks.yaml`, every task the delivery journal shows as merged. It then lists paths in open tasks that don't fit the repo, and exits 1 when there are any. It also marks done each task whose pull request merged, and says which closed without merging. |
+| `tasks --publish <file>` | No | With `tasks.store: github`, makes the task issues match a task list, such as a plan's proposal: creates, edits, closes and reopens issues. |
 | `adrs` | No | Lists the ADRs with their status, date, clause count and relations. Exits 1 if an ADR departs from the template or a link is broken. |
 | `explain --task <id>` | Yes | Writes a plain-language walkthrough of a task's changes. It reads the diff from the task's worktree when there is one, and otherwise from `--diff-file` or `--base...--head`. It reuses the plan, review and checks from the task's latest delivery run that wasn't offline. |
 | `report` | No | Shows how a project's delivery runs went. See [Reading `flows report`](#reading-flows-report). |
 | `runs` | No | Lists runs that haven't finished: paused, or stopped between gates. Add `--repo <dir>` to list only that project's runs. |
-| `resume <run id>` | Yes | Picks a run up where it stopped. It needs no other option: `run.json` holds the command, the options and the folder you ran it from. |
+| `resume <run id>` | Yes | Picks a run up where it stopped. `--finish merge\|pr` changes how its merge gate ends. It needs no other option: `run.json` holds the command, the options and the folder you ran it from. |
 
-`plan` writes its proposal under `proposed/` in the run folder unless you pass `--write`.
+`plan` writes its proposal under `proposed/` in the run folder unless you pass `--write`. With `tasks.store: github`, `--write` sends the tasks to the issues instead of the repo.
 
-> **Warning:** `flows plan --write` writes `docs/prd.md`, `docs/adr/*.md` and `plan/tasks.yaml` straight into the artifacts folder and replaces files with the same names. Run without `--write` first and read the proposal.
+> **Warning:** `flows plan --write` writes `docs/flow/prd.md`, `docs/flow/adr/*.md` and `docs/flow/tasks.yaml` straight into the artifacts folder and replaces files with the same names. Run without `--write` first and read the proposal.
 
 Every command except `runs` and `resume` needs `--repo <dir>`. These options apply wherever they make sense:
 

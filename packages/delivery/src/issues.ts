@@ -48,6 +48,36 @@ export function pullRequestFor(branch: string, repoDir: string, run: Gh = gh): s
   }
 }
 
+/**
+ * Opens a pull request from `flows/<task>` into `base`, or returns the open
+ * one the branch already has. The title is the task's; the body is yours to
+ * pass, such as the walkthrough. A task from an issue closes it on merge.
+ */
+export function openPullRequest(task: PlannedTask, base: string, body: string, repoDir: string, run: Gh = gh): { url?: string; why?: string } {
+  const branch = `flows/${task.id}`;
+  try {
+    const open = JSON.parse(run(["pr", "list", "--head", branch, "--state", "open", "--json", "url", "--limit", "1"], repoDir)) as { url: string }[];
+    if (open[0]) return { url: open[0].url };
+    const full = task.issue ? `${body}\n\nCloses #${task.issue.number}` : body;
+    const url = run(["pr", "create", "--base", base, "--head", branch, "--title", `${task.id}: ${task.title}`, "--body-file", "-"], repoDir, full);
+    return { url: url.split("\n").pop()!.trim() };
+  } catch (e: any) {
+    return { why: String(e?.stderr ?? e?.message ?? e).trim().split("\n")[0] };
+  }
+}
+
+/** A pull request's state: OPEN, MERGED or CLOSED, or undefined when gh can't read it. */
+export function pullRequestState(url: string, repoDir: string, run: Gh = gh): "OPEN" | "MERGED" | "CLOSED" | undefined {
+  try {
+    return (JSON.parse(run(["pr", "view", url, "--json", "state"], repoDir)) as { state: "OPEN" | "MERGED" | "CLOSED" }).state;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The comment when a pull request opens for the task. */
+export const reviewComment = (task: PlannedTask, url: string) => `${task.id} is ready for review: ${url}`;
+
 /** The comment when work starts: the task as delivery will build it, which may sharpen what the issue said. */
 export function startComment(task: PlannedTask): string {
   return [

@@ -22,7 +22,12 @@ import { TASK_STATUSES, type PlannedTask, type TaskStatus } from "./types";
 export function loadTasks(config: ProjectConfig): PlannedTask[] {
   const file = tasksPath(config);
   if (!existsSync(file)) return [];
-  const raw = YAML.parse(readFileSync(file, "utf8")) ?? {};
+  return parseTasksText(readFileSync(file, "utf8"));
+}
+
+/** The tasks in a task list's text. */
+export function parseTasksText(text: string): PlannedTask[] {
+  const raw = YAML.parse(text) ?? {};
   const list: any[] = Array.isArray(raw) ? raw : (raw.tasks ?? []);
   return list.map((t) => ({
     id: String(t.id),
@@ -40,8 +45,13 @@ export function loadTasks(config: ProjectConfig): PlannedTask[] {
   }));
 }
 
-/** The task list's absolute path, from `paths.tasks`. */
-export const tasksPath = (config: ProjectConfig) => join(config.artifactsDir, docPaths(config).tasks);
+/**
+ * The task list's absolute path, from `paths.tasks`. With `tasks.store:
+ * github` it is the engine's cache of the repo's task issues instead, in
+ * `runs/<project>/`, which `refreshTasks` rewrites from GitHub.
+ */
+export const tasksPath = (config: ProjectConfig) =>
+  config.tasks?.store === "github" ? join(ENGINE_ROOT, "runs", config.project, "issue-tasks.yaml") : join(config.artifactsDir, docPaths(config).tasks);
 /** The ADR folder's absolute path, from `paths.adrs`. */
 export const adrDir = (config: ProjectConfig) => join(config.artifactsDir, docPaths(config).adrs);
 /** The PRD's absolute path, from `paths.prd`. */

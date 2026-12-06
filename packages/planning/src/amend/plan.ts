@@ -146,6 +146,7 @@ export type AdrDraft = {
   clauses: string[];
   consequences: string;
   relations: AdrRelation[];
+  appliesTo?: string[];
 };
 
 export type TaskDraft = {
@@ -298,6 +299,7 @@ export function buildFiles(x: AmendInput): AmendFiles {
         context: a.context,
         clauses: a.clauses,
         consequences: a.consequences,
+        appliesTo: a.appliesTo,
       }),
     );
     changed.add(a.id);

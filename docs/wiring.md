@@ -60,7 +60,7 @@ Every step above has a Claude Code alternative. It needs the `claude` CLI signed
 
 `--claude-code` runs every role on Claude Code for that run. To keep some roles on OpenRouter, set the others to `claude-code/<model>` in `.flows.yaml` instead, as [Model backends](../README.md#model-backends) shows. With every role on Claude Code, one vendor both writes and checks the work. That's fine for trying the engine and weaker for real reviews, so move `reviewer` back to another vendor once you have an OpenRouter key.
 
-A project without `.flows.yaml` gets the defaults: no ADRs, no conventions and no spec reviewer, which only runs when you pass `--task`. For more useful reviews, add a `.flows.yaml`, a few ADRs under `docs/adr/` and your conventions. The architecture reviewer then has something to check against. [configuration.md](configuration.md) lists every setting.
+A project without `.flows.yaml` gets the defaults: no ADRs, no conventions and no spec reviewer, which only runs when you pass `--task`. For more useful reviews, add a `.flows.yaml`, a few ADRs under `docs/flow/adr/` and your conventions. The architecture reviewer then has something to check against. [configuration.md](configuration.md) lists every setting.
 
 ### Client repos
 
@@ -69,8 +69,8 @@ A client repo keeps its code in its own checkout. Everything the flows need live
 ```
 /path/to/workspaces/<client>/
   .flows.yaml        models, and openrouter.provider set to the client's AI policy
-  docs/adr/
-  plan/tasks.yaml
+  docs/flow/adr/
+  docs/flow/tasks.yaml
 ```
 
 Point the review at both:

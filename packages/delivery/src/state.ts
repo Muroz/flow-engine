@@ -112,7 +112,11 @@ export type DeliveryState = {
   mergeProblem?: string;
 
   // ── result ──
-  outcome?: "merged" | "rejected" | "escalated";
+  outcome?: "merged" | "rejected" | "escalated" | "pr-opened";
+  /** `merge` or `pr`, from `--finish`; unset, `delivery.finish` decides at the merge gate. */
+  finish?: "merge" | "pr";
+  /** The pull request the merge gate opened, with `finish: pr`. */
+  pullRequest?: string;
   log: LogEntry[];
 };
 

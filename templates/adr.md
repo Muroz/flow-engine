@@ -1,6 +1,6 @@
 # {{id}}: {{title}}
 
-Date: {{date}}
+Date: {{date}}{{applies}}
 
 ## Status
 {{status}}

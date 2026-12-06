@@ -13,7 +13,7 @@ Core holds everything the flows share. It has no LangGraph code, so every flow c
 | `usage.ts` | `RecordingModelClient` and `setUsageLog`, which write one line per model call to the run's `usage.jsonl`. See [Usage log](#usage-log). |
 | `judge.ts` | The judge interface and its three engines: `JevJudge`, `LlmJudge` and `MockJudge`. |
 | `artifacts.ts` | Reads tasks, standards, the PRD and diffs, drops ignored files from a diff with `filterDiff`, and writes run output under `runs/` with `runDir` and `writeRunFile`. |
-| `plan-files.ts` | Text edits to `plan/tasks.yaml` that leave every other line as it was, such as `setTaskStatusText`, and `loadJournal`, which reads `runs/<project>/journal.md`. |
+| `plan-files.ts` | Text edits to `docs/flow/tasks.yaml` that leave every other line as it was, such as `setTaskStatusText`, and `loadJournal`, which reads `runs/<project>/journal.md`. |
 | `paths.ts` | `repoFiles` lists the files git tracks, and `planPathGaps` finds paths in open tasks that don't fit the repo, for `flows tasks` and delivery's plan gate. `layoutText` lists the repo's files for a planner's prompt. |
 | `adrs.ts` | Reads ADRs with their status, relations and numbered clauses, resolves the ADRs a task needs, writes new ADRs from `templates/adr.md`, and checks each file against the template and each link on both sides. See [ADR format](#adr-format). |
 | `prompts.ts` | `loadPrompt` reads `prompts/<name>.md`, and `render` fills in `{{placeholders}}`. `writingRules(audience)` returns the shared writing rules for the project owner or for developers. Walkthroughs, the Claude Code agent, the `docs` reviewer and the verifier use it. |
@@ -130,7 +130,7 @@ The model gets at most `MAX_TOOL_TURNS`, 12, rounds of tool calls. After the las
 
 ## ADR format
 
-`adrs.ts` reads `docs/adr/NNNN-*.md` in the artifacts folder and skips other files, such as a README. Every ADR follows Nygard's structure, filled from `templates/adr.md`:
+`adrs.ts` reads `docs/flow/adr/NNNN-*.md` in the artifacts folder and skips other files, such as a README. Every ADR follows Nygard's structure, filled from `templates/adr.md`:
 
 ```markdown
 # ADR-0006: Scanned repos are untrusted

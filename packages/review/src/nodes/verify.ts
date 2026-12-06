@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
-import { ANCHORS, loadPrompt, writingRules, logEntry, modelFor, parseJsonReply, render, SEVERITIES, type Anchor, type FlowDeps, type Severity, type Verification } from "@flows/core";
+import { ANCHORS, loadPrompt, writingRules, logEntry, modelFor, parseJsonReply, relevantAdrs, render, SEVERITIES, type Anchor, type FlowDeps, type Severity, type Verification } from "@flows/core";
 import { decisionsText, priorText, TEST_FILE } from "../reviewers";
 import type { MergedFinding, ReviewState, ReviewUpdate, VerifiedFinding } from "../state";
 import { fileDiff, rank, UNCHECKED } from "./shared";
@@ -53,7 +53,6 @@ export const verify =
 
     const newAdrs = ctx.newAdrs ?? [];
     const shared = {
-      decisions: decisionsText(ctx.allAdrs),
       standards: ctx.standards.length ? ctx.standards.map((s) => `### ${s.path}\n${s.text.trim()}`).join("\n\n") : "(none)",
       conventions: ctx.conventions.length ? ctx.conventions.map((c) => `- ${c}`).join("\n") : "(none)",
       acceptance_criteria: ctx.task?.acceptanceCriteria.length ? ctx.task.acceptanceCriteria.map((c) => `- ${c}`).join("\n") : "(none)",
@@ -86,8 +85,14 @@ export const verify =
       const tier = tierOf(group[0]!);
       const use = shadow ? model : modelOf(tier);
       const related = [...new Set([...asked, ...group.flatMap((f) => relatedFiles(f, ctx.files, exists)).slice(0, MAX_RELATED)])];
+      // The ADRs this group's findings and files call for, in full; the rest by title.
+      const findingsText = group.map(findingText).join("\n");
+      const decisions = ctx.task
+        ? decisionsText(relevantAdrs(ctx.allAdrs, { cited: ctx.task.adrRefs, text: `${ctx.task.acceptanceCriteria.join("\n")}\n${findingsText}`, files: [...(file ? [file] : []), ...related] }), ctx.allAdrs)
+        : decisionsText(ctx.allAdrs);
       const user = render(template, {
         ...shared,
+        decisions,
         findings: group.map((f, i) => `### Finding ${i + 1}, from the ${f.reviewer} reviewer, rated ${f.severity}\n${findingText(f)}`).join("\n\n"),
         changed_files: ctx.files.length ? ctx.files.map((x) => `- ${x}`).join("\n") : "(none)",
         file_diff: fileDiff(diff, file, 8000),

@@ -1,6 +1,6 @@
 # @flows/planning
 
-The planning package holds two LangGraph graphs that write the files delivery and review read: the PRD, the ADRs and the task list. They sit at `docs/prd.md`, `docs/adr/` and `plan/tasks.yaml` unless `paths` in `.flows.yaml` puts them elsewhere; see [Configuration](../../docs/configuration.md#project-and-paths).
+The planning package holds two LangGraph graphs that write the files delivery and review read: the PRD, the ADRs and the task list. They sit at `docs/flow/prd.md`, `docs/flow/adr/` and `docs/flow/tasks.yaml` unless `paths` in `.flows.yaml` puts them elsewhere; see [Configuration](../../docs/configuration.md#project-and-paths).
 
 - **First plan.** `flows plan --brief <file>` turns a client brief into a PRD, ADRs and a task list. It has four gates.
 - **Amend mode.** `flows plan --amend <file>` turns feedback on a delivered app into new requirements, ADRs and tasks, and writes them into the existing plan. It has two gates.
@@ -47,7 +47,7 @@ Each run gets a folder, `runs/<project>/<run id>/`, where the run id is a timest
 
 Without `--write`, `emit` and `emitAmend` write to `proposed/` under the run folder. Read the proposal, then copy what you want into the project, or run again with `--write`.
 
-> **Warning:** `--write` writes straight into the artifacts folder. A first plan replaces `docs/prd.md`, `plan/tasks.yaml` and any ADR file with the same name. An amendment rewrites `docs/prd.md` and `plan/tasks.yaml`, rewrites each ADR it changes and adds the feedback map. Run without `--write` first and read the proposal.
+> **Warning:** `--write` writes straight into the artifacts folder. A first plan replaces `docs/flow/prd.md`, `docs/flow/tasks.yaml` and any ADR file with the same name. An amendment rewrites `docs/flow/prd.md` and `docs/flow/tasks.yaml`, rewrites each ADR it changes and adds the feedback map. Run without `--write` first and read the proposal.
 
 ## The first plan
 
@@ -180,9 +180,9 @@ Unless a node says otherwise, generative nodes use the `planner` model role and 
 
 - **Reads:** `brief`, `requirements`, `chosen`, `adrs` and `tasks`.
 - **Does:** writes three kinds of file to the output folder.
-  - `docs/prd.md`, with the sections `Brief` (including your discovery answers), `Requirements` (the MVP ones), `Later` and `Architecture` (the chosen option's summary).
+  - `docs/flow/prd.md`, with the sections `Brief` (including your discovery answers), `Requirements` (the MVP ones), `Later` and `Architecture` (the chosen option's summary).
   - One file per ADR, named `<number>-<slug of the title>.md`, in the [ADR format](../core/README.md#adr-format). Each is dated the local day `emit` runs, with status `Proposed`. `renderAdr` writes each `Related to` link on both ADRs, whichever one the model listed it under.
-  - `plan/tasks.yaml`.
+  - `docs/flow/tasks.yaml`.
 - **Writes:** `emitted`, the paths it wrote. Log entry `planning.emit`.
 
 ### Routing
@@ -321,7 +321,7 @@ A first plan shows these as task warnings. Amend mode sends each one back to the
 
 ### Edits to an existing ADR
 
-Delivery never edits an existing ADR's Context, Decision or Consequences, so a criterion that asks for such an edit can never pass review. `adrBodyEdits(criteria, existing)` returns each criterion that names an existing ADR's file, such as `docs/adr/0014-a-fetch-is-refused.md`, and doesn't mention Status, Relations, Amended by, Superseded by, Supersedes or Amends. These words match only with that capitalisation. `existing` holds the ids of the ADRs already on disk.
+Delivery never edits an existing ADR's Context, Decision or Consequences, so a criterion that asks for such an edit can never pass review. `adrBodyEdits(criteria, existing)` returns each criterion that names an existing ADR's file, such as `docs/flow/adr/0014-a-fetch-is-refused.md`, and doesn't mention Status, Relations, Amended by, Superseded by, Supersedes or Amends. These words match only with that capitalisation. `existing` holds the ids of the ADRs already on disk.
 
 `checkAmend` sends each one back to the task draft, telling it to put the change in a new ADR that amends the clause and to limit the old ADR to an `Amended by` line in its Relations. The `Existing ADRs` rule in `amend-tasks.md` asks for the same thing up front.
 
@@ -355,9 +355,9 @@ START → loadPlan → triageFeedback → settle (gate) ─(discard)─► END
 #### `loadPlan`
 
 - **Reads:** `feedbackPath` and `includeFollowUps`, and through `loadCurrentPlan`:
-  - `docs/prd.md` in the artifacts folder. `parseRequirements` reads every `- R-12: text` line and every superseded `- R-33 (now R-44, note): text` line.
-  - `plan/tasks.yaml`, as text and as tasks.
-  - Every ADR under `docs/adr/`.
+  - `docs/flow/prd.md` in the artifacts folder. `parseRequirements` reads every `- R-12: text` line and every superseded `- R-33 (now R-44, note): text` line.
+  - `docs/flow/tasks.yaml`, as text and as tasks.
+  - Every ADR under `docs/flow/adr/`.
   - The delivery journal, `runs/<project>/journal.md`.
   - The delivery run folders under `runs/<project>/`.
   - The repo's tracked files, from `git ls-files`, and its `package.json` scripts.
@@ -544,8 +544,8 @@ Options:
 
 `emitAmend` changes the plan in place:
 
-- **`docs/prd.md`:** a reworded requirement gets its new text on its existing line. A superseded one becomes `- R-33 (now R-44, <note>): <text>`. New MVP requirements go in a new section, `## From <feedback file name>, <date>`. It goes before `## Later`; with no `## Later`, before `## Architecture`; with neither, at the end. New later requirements go at the end of `## Later`.
-- **`plan/tasks.yaml`:** the code edits the text, so every untouched task stays byte for byte. Tasks in `unmarkedDone` gain `status: done`. An updated task's whole entry is replaced, with `status: todo`. A dropped task gets `status: dropped`. New tasks go at the end, with `status: todo`.
+- **`docs/flow/prd.md`:** a reworded requirement gets its new text on its existing line. A superseded one becomes `- R-33 (now R-44, <note>): <text>`. New MVP requirements go in a new section, `## From <feedback file name>, <date>`. It goes before `## Later`; with no `## Later`, before `## Architecture`; with neither, at the end. New later requirements go at the end of `## Later`.
+- **`docs/flow/tasks.yaml`:** the code edits the text, so every untouched task stays byte for byte. Tasks in `unmarkedDone` gain `status: done`. An updated task's whole entry is replaced, with `status: todo`. A dropped task gets `status: dropped`. New tasks go at the end, with `status: todo`.
 - **Existing ADRs:** only their Status and Relations change. Statuses follow the verdicts above. Each relation a new ADR records gets its other side on the old ADR, such as `Amended by` for `Amends`. A link only one side records, such as one a delivery wrote, gets its other side too, and `changes.md` lists it.
 - **New ADRs:** written from the template, dated the local day, with status Proposed. A link between two new ADRs is written on both.
 - **The feedback map:** a table of each feedback item and what answers it, at `mapPath(feedbackPath)`. The name comes from the feedback file, so two amends on one day keep their own map: `qa/feedback-2026-12-02-design.md` gives `plan/feedback-2026-12-02-design.md`, and `notes.md` gives `plan/feedback-notes.md`.

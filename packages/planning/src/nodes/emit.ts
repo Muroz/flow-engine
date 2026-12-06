@@ -61,5 +61,6 @@ export function renderAdr(a: DraftAdr, all: DraftAdr[], date: string): string {
     context: a.context,
     clauses: a.clauses,
     consequences: a.consequences,
+    appliesTo: a.appliesTo,
   });
 }

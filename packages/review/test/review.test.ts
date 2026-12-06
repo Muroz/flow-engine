@@ -786,3 +786,15 @@ test("fileText reads a cited file, and says so for a folder instead of throwing"
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("reviewers see their ADRs in full and the rest by title", async () => {
+  const { decisionsText } = await import("../src/reviewers");
+  const { parseAdrText } = await import("@flows/core");
+  const mk = (id: string, title: string) => parseAdrText(`# ${id}: ${title}\n\nDate: 2026-12-01\n\n## Status\nAccepted\n\n## Decision\n1. A rule.\n`, `/r/docs/flow/adr/${id.slice(4)}-x.md`);
+  const [a, b] = [mk("ADR-0001", "Read-only git"), mk("ADR-0002", "No network")];
+  const text = decisionsText([a], [a, b]);
+  assert.match(text, /### ADR-0001: Read-only git[\s\S]*1\. A rule\./);
+  assert.match(text, /Other decisions, by title only[\s\S]*- ADR-0002: No network$/);
+  assert.doesNotMatch(text, /ADR-0002[\s\S]*A rule/, "the other ADR's clauses stay out");
+  assert.equal(decisionsText([], []), "(none)");
+});

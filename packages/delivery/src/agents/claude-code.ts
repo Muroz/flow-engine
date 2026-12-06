@@ -317,6 +317,69 @@ export async function mergeWorktree(
   }
 }
 
+export type PushResult = { commit?: string; pushed: boolean; why?: string; caughtUp?: boolean };
+
+/**
+ * Commits the task's worktree on `flows/<task>` and pushes the branch to
+ * `remote` for a pull request. When the base moved on, the branch merges it
+ * in first and `verify` runs on the result, as for a merge, so the pull
+ * request opens on code the checks passed and without conflicts. The base
+ * itself doesn't move.
+ */
+export async function pushForReview(
+  repo: string,
+  workdir: string,
+  taskId: string,
+  base: string,
+  message: string,
+  verify?: (workdir: string) => Promise<string | undefined>,
+  remote = "origin",
+): Promise<PushResult> {
+  const branch = `flows/${taskId}`;
+  const run = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: "pipe" }).trim();
+  const succeeds = (cwd: string, ...args: string[]) => {
+    try {
+      run(cwd, ...args);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  let commit: string | undefined;
+  let caughtUp = false;
+  try {
+    stageWork(workdir);
+    if (run(workdir, "diff", "--cached", "--name-only")) run(workdir, "commit", "-q", "-m", message);
+    commit = run(workdir, "rev-parse", "HEAD");
+    if (!succeeds(workdir, "merge-base", "--is-ancestor", base, "HEAD")) {
+      if (!succeeds(workdir, "merge", "-q", "--no-ff", "-m", `Merge ${base} into ${branch}`, base)) {
+        const conflicts = run(workdir, "diff", "--name-only", "--diff-filter=U").split("\n").filter(Boolean);
+        succeeds(workdir, "merge", "--abort");
+        return { commit, pushed: false, why: `${base} moved on and conflicts with ${branch} in ${conflicts.join(", ") || "the merge"}` };
+      }
+      caughtUp = true;
+      commit = run(workdir, "rev-parse", "HEAD");
+      const failed = await verify?.(workdir);
+      if (failed) return { commit, pushed: false, caughtUp, why: `${base} moved on, and after merging it in, ${failed}` };
+    }
+    run(repo, "push", "-q", "-u", remote, `${branch}:${branch}`);
+    return { commit, pushed: true, ...(caughtUp ? { caughtUp } : {}) };
+  } catch (e: any) {
+    const why = String(e.stderr || e.message).trim().split("\n")[0];
+    return { commit, pushed: false, ...(caughtUp ? { caughtUp } : {}), why };
+  }
+}
+
+/** Removes the task's worktree and keeps its branch, which a pull request still needs. */
+export function removeWorktreeKeepBranch(repo: string, workdir: string): { removed: boolean; why?: string } {
+  try {
+    execFileSync("git", ["-C", repo, "worktree", "remove", workdir], { stdio: "pipe" });
+    return { removed: true };
+  } catch (e: any) {
+    return { removed: false, why: String(e.stderr || e.message).trim().split("\n")[0] };
+  }
+}
+
 /**
  * Starts merging `base` into the worktree's branch without committing, so a
  * fix round can resolve what stopped the merge gate. Conflicted files keep

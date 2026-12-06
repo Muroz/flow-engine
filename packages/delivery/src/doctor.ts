@@ -15,6 +15,7 @@ import { adrDir, allAdrs, docPaths, prdPath, tasksPath, type ProjectConfig } fro
 import { agentTools, shellCommands } from "./agents/claude-code";
 import { conventionDocs } from "./doctor-fixes";
 import { withChecksLock } from "./checks-lock";
+import { oldLayout } from "./layout";
 import { runCommand } from "./nodes/run-checks";
 
 export type FindingCost = "blocks" | "weakens" | "info";
@@ -289,6 +290,14 @@ export function diagnose(config: ProjectConfig, base = "main", onPathCheck: (bin
         fix: "flows doctor --fix adrs",
       });
     } else add({ id: "adrs.ok", cost: "info", message: `${adrs.length} ADRs in ${paths.adrs}, all in the engine's format` });
+    const unscoped = adrs.filter((a) => !a.appliesTo?.length && a.status !== "superseded" && a.status !== "deprecated");
+    if (unscoped.length && adrs.length) {
+      add({
+        id: "adrs.scope",
+        cost: "info",
+        message: `${unscoped.length} of ${adrs.length} ADRs have no "Applies to:" line, so a review gets them in full only when the task cites them or its criteria name them; add globs, such as "Applies to: src/main/scan/**", to the ones that govern part of the repo`,
+      });
+    }
   }
 
   if (!config.standards.length) {
@@ -303,6 +312,22 @@ export function diagnose(config: ProjectConfig, base = "main", onPathCheck: (bin
   for (const s of config.standards) {
     if (!existsSync(join(config.artifactsDir, s.path))) add({ id: "standards.missing", cost: "weakens", message: `standard ${s.path} is listed but missing` });
   }
+
+  // Task issues and pull requests both need a GitHub remote.
+  if (config.tasks?.store === "github" || config.delivery.finish === "pr") {
+    const uses = [config.tasks?.store === "github" ? "tasks.store: github" : "", config.delivery.finish === "pr" ? "delivery.finish: pr" : ""].filter(Boolean).join(" and ");
+    let remote = "";
+    try {
+      remote = execFileSync("git", ["-C", repo, "remote", "get-url", "origin"], { encoding: "utf8", stdio: "pipe" }).trim();
+    } catch {
+      // No origin.
+    }
+    if (!remote) add({ id: "github.remote", cost: "blocks", message: `${uses} needs a GitHub remote named origin, and the repo has none`, fix: "git remote add origin <url>" });
+    else if (!/github\.com/.test(remote)) add({ id: "github.remote", cost: "weakens", message: `${uses} needs GitHub, and origin is ${remote}` });
+  }
+
+  const old = oldLayout(repo, paths);
+  if (old.length) add({ id: "layout.old", cost: "info", message: `engine documents outside docs/flow/: ${old.join(", ")}`, fix: "flows doctor --fix layout" });
 
   if (!existsSync(prdPath(config))) add({ id: "prd.none", cost: "info", message: "no PRD; planning works from the code and your requests" });
   if (!existsSync(tasksPath(config))) add({ id: "tasks.none", cost: "info", message: `no task list; delivery creates ${paths.tasks} when it first needs it` });

@@ -35,4 +35,6 @@ CHECKS:
 
 {{problems}}
 
-Reply with a single JSON object: {"adrs": [{"id": "ADR-new-1", "title": "...", "context": "...", "clauses": ["one checkable rule"], "consequences": "...", "relations": [{"kind": "Amends|Supersedes|Related to", "id": "ADR-0006", "clauses": [10]}]}]}
+`appliesTo` lists globs for the files the decision governs, such as `src/main/scan/**` or `scripts/check-*.mts`, so a review loads the ADR in full only when a change touches them. Leave it out when the decision governs the whole repo.
+
+Reply with a single JSON object: {"adrs": [{"id": "ADR-new-1", "title": "...", "context": "...", "clauses": ["one checkable rule"], "consequences": "...", "appliesTo": ["src/main/scan/**"], "relations": [{"kind": "Amends|Supersedes|Related to", "id": "ADR-0006", "clauses": [10]}]}]}

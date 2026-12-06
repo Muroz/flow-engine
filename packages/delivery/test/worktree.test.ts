@@ -517,3 +517,42 @@ test("a check that fails and then passes on a rerun goes on, and is kept as flak
   assert.equal(always.checks?.passed, false, "a check that fails twice still fails");
   assert.equal(always.flaky, undefined);
 });
+
+test("finish: pr pushes the branch without moving the base, and the run lists the task as in review", async (t) => {
+  const { pushForReview, removeWorktreeKeepBranch } = await import("../src/agents/claude-code");
+  const { openReviews } = await import("../src/overlap");
+  const { prBody } = await import("../src/nodes/approve-merge");
+  const { openPullRequest } = await import("../src/issues");
+  const { repo, dir } = movedBase(t, "pr", "c.txt", "elsewhere\n");
+  const remote = mkdtempSync(join(tmpdir(), "flows-remote-"));
+  t.after(() => rmSync(remote, { recursive: true, force: true }));
+  git(remote, "init", "-q", "--bare");
+  git(repo, "remote", "add", "origin", remote);
+  const mainBefore = git(repo, "rev-parse", "main").trim();
+  const r = await pushForReview(repo, dir, "T-001", "main", "T-001: Add b", async () => undefined);
+  assert.equal(r.pushed, true, r.why);
+  assert.equal(r.caughtUp, true, "main moved on, so the branch merged it in first");
+  assert.equal(git(repo, "rev-parse", "main").trim(), mainBefore, "the base doesn't move");
+  assert.equal(git(remote, "rev-parse", "flows/T-001").trim(), git(dir, "rev-parse", "HEAD").trim());
+  assert.equal(removeWorktreeKeepBranch(repo, dir).removed, true);
+  assert.ok(git(repo, "branch", "--list", "flows/T-001").includes("flows/T-001"), "the branch stays for the pull request");
+
+  // gh, faked: no open pull request, so one is created with the task's title and the issue it closes.
+  const calls: string[][] = [];
+  const fake = (args: string[], _cwd: string, input?: string) => {
+    calls.push([...args, input ?? ""]);
+    return args[1] === "list" ? "[]" : "https://github.com/o/r/pull/7";
+  };
+  const task = { id: "T-001", title: "Add b", issue: { number: 12, url: "u" } } as any;
+  assert.deepEqual(openPullRequest(task, "main", "body", repo, fake), { url: "https://github.com/o/r/pull/7" });
+  assert.deepEqual(calls[1]!.slice(0, 9), ["pr", "create", "--base", "main", "--head", "flows/T-001", "--title", "T-001: Add b", "--body-file"]);
+  assert.match(calls[1]!.at(-1)!, /^body\n\nCloses #12$/);
+  assert.match(prBody({ task, walkthrough: { path: "/nope", gist: "Adds b." } }, ["[minor] Name it"]), /^Adds b\.\n\n## Left open by the review\n\n- \[minor\] Name it$/);
+
+  const runs = mkdtempSync(join(tmpdir(), "flows-runs-"));
+  t.after(() => rmSync(runs, { recursive: true, force: true }));
+  mkdirSync(join(runs, "2026-12-06T10-00-00-000Z-deliver-T-001"));
+  writeFileSync(join(runs, "2026-12-06T10-00-00-000Z-deliver-T-001", "state.json"), JSON.stringify({ outcome: "pr-opened", pullRequest: "https://github.com/o/r/pull/7", task: { id: "T-001" } }));
+  assert.deepEqual(openReviews("p", [{ id: "T-001", status: "todo" } as any], runs).map((x) => x.url), ["https://github.com/o/r/pull/7"]);
+  assert.deepEqual(openReviews("p", [{ id: "T-001", status: "done" } as any], runs), [], "a done task is no longer in review");
+});

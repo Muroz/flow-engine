@@ -33,6 +33,7 @@ export const writeAdrs =
         id: `ADR-${String(i + 1).padStart(4, "0")}`,
         clauses: asClauses(a.clauses ?? decision),
         related: Array.isArray(a.related) ? a.related.map(String).filter((r) => /^ADR-\d{4}$/.test(r)) : [],
+        appliesTo: Array.isArray(a.appliesTo) ? a.appliesTo.map(String).filter(Boolean) : undefined,
       })),
       log: [logEntry("planning.adrs", { model: res.model, costUsd: res.costUsd, note: `${adrs.length} ADRs` })],
     };

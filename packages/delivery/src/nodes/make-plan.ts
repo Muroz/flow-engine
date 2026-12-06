@@ -1,4 +1,5 @@
-import { adrBrief, loadAdrs, loadPrompt, logEntry, modelFor, parseJsonReply, pathGaps, render, repoFiles, type FlowDeps } from "@flows/core";
+import { adrBrief, loadPrompt, logEntry, modelFor, parseJsonReply, pathGaps, render, repoFiles, type FlowDeps } from "@flows/core";
+import { taskAdrs } from "./implement";
 import { agentTools, commandsBrief } from "../agents/claude-code";
 import type { DeliveryState, DeliveryUpdate } from "../state";
 import { bullets } from "./shared";
@@ -26,7 +27,7 @@ export const makePlan =
         task: `${s.task.id}: ${s.task.title}${s.task.description ? `\n${s.task.description}` : ""}`,
         acceptance_criteria: bullets(s.task.acceptanceCriteria),
         out_of_scope: s.task.outOfScope?.length ? bullets(s.task.outOfScope) : "(none listed)",
-        adrs: loadAdrs(deps.config, s.task.adrRefs).map(adrBrief).join("\n\n") || "(none)",
+        adrs: taskAdrs(s.task, deps).adrs.map(adrBrief).join("\n\n") || "(none)",
         feedback: s.planFeedback && s.plan ? `${s.plan.summary}\n${bullets(s.plan.steps)}\n\nNotes: ${s.planFeedback}` : "(none)",
         agent_commands: checksTools ? commandsBrief(agentTools(deps.config.delivery)) : "(no coding agent runs commands for this task; leave toolGaps empty)",
       }),

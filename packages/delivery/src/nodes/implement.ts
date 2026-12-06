@@ -1,13 +1,16 @@
 import {
   adrBrief,
+  adrIndex,
   adrTemplateGuide,
-  loadAdrs,
+  allAdrs,
+  relevantAdrs,
   loadDiff,
   loadJournal,
   logEntry,
   runDir,
   writeRunFile,
   writingRules,
+  type AdrRef,
   type FlowDeps,
   type PriorFinding,
   docPaths,
@@ -17,6 +20,7 @@ import type { LangGraphRunnableConfig } from "@langchain/langgraph";
 import { agentModel, agentTools, commandsBrief, ensureWorktree, runClaudeCode, snapshotTree, worktreeDiff } from "../agents/claude-code";
 import { replayDiff } from "../agents/diff-file";
 import { commentOnIssue, startComment } from "../issues";
+import { plannedFiles } from "../overlap";
 import type { DeliveryState, DeliveryUpdate } from "../state";
 import { attemptLimit, bullets, roundOf, say } from "./shared";
 
@@ -292,9 +296,22 @@ function inherited(s: DeliveryState, deps: FlowDeps): string[] {
     .flatMap((e) => e.followUps.map((f) => `${e.taskId}: ${f}`));
 }
 
+/**
+ * The ADRs a task's planner and agent get in full: the ones it cites or its
+ * text names, and the ones whose "Applies to" globs match a file it names.
+ * The rest come as an index of titles and paths. A task citing none used to
+ * get every ADR in full.
+ */
+export function taskAdrs(task: DeliveryState["task"], deps: FlowDeps): { adrs: AdrRef[]; others: string[] } {
+  const all = allAdrs(deps.config);
+  const text = [task.description ?? "", ...task.acceptanceCriteria].join("\n");
+  const adrs = relevantAdrs(all, { cited: task.adrRefs, text, files: plannedFiles(task) });
+  return { adrs, others: adrIndex(all, adrs, deps.config.artifactsDir) };
+}
+
 /** What the coding agent is told for one attempt. */
 export function agentPrompt(s: DeliveryState, deps: FlowDeps): string {
-  const adrs = loadAdrs(deps.config, s.task.adrRefs);
+  const { adrs, others } = taskAdrs(s.task, deps);
   const standards = deps.config.standards.map((ref) => ref.path);
   const openUpstream = inherited(s, deps);
   return [
@@ -310,6 +327,9 @@ export function agentPrompt(s: DeliveryState, deps: FlowDeps): string {
             "Say so in your reply; a person approves it at the merge gate. Use this template:\n\n" +
             adrTemplateGuide(),
         ].join("\n\n")
+      : "",
+    others.length
+      ? `Other decisions, by title. Read one only when your change touches its subject; reviewers hold you to the clauses of any decision whose "Applies to" files you change:\n${others.join("\n")}`
       : "",
     deps.config.conventions.length ? `Conventions:\n${bullets(deps.config.conventions)}` : "",
     openUpstream.length

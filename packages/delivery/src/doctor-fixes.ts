@@ -11,7 +11,7 @@ import { join, relative } from "node:path";
 import { adrTemplate, allAdrs, loadPrompt, modelFor, parseJsonReply, render, withRepoMap, type FlowDeps } from "@flows/core";
 
 /** Where drafted conventions go when `.flows.yaml` lists no standards yet. */
-export const CONVENTIONS_PATH = ".flows/standards/conventions.md";
+export const CONVENTIONS_PATH = "docs/flow/standards/conventions.md";
 /** The reviewers a drafted convention file goes to. */
 export const CONVENTION_REVIEWERS = ["architecture", "correctness"];
 
@@ -96,6 +96,7 @@ export async function convertAdrs(deps: FlowDeps, today: string): Promise<{ conv
         id: a.id,
         title: r.title?.trim() || a.title,
         date: r.date?.trim() || a.date || today,
+        applies: a.appliesTo?.length ? `\nApplies to: ${a.appliesTo.join(", ")}` : "",
         status: r.status?.trim() || "Accepted",
         relations: r.relations?.trim() || "None.",
         context: r.context?.trim() || "None recorded.",

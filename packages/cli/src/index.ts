@@ -3,16 +3,16 @@
  * flows — run a flow against a project.
  *
  *   flows review  --repo <dir> [--diff-file f | --base main --head HEAD] [--task T-002]
- *   flows deliver --repo <dir> --task T-002 [--diff-file f] [--base main] [--shape]
- *   flows deliver --repo <dir> --describe "text" | --issue 123 [--id WEB-12] [--shape]   ad hoc work, shaped first
+ *   flows deliver --repo <dir> --task T-002 [--diff-file f] [--base main] [--shape] [--finish merge|pr]
+ *   flows deliver --repo <dir> --describe "text" | --issue 123 [--id WEB-12] [--shape] [--finish merge|pr]   ad hoc work, shaped first
  *   flows plan    --repo <dir> --brief brief.md [--write]
  *   flows plan    --repo <dir> --amend feedback.md [--include-follow-ups] [--write]
- *   flows doctor  --repo <dir> [--quiet] [--json] [--run-checks] [--fix config|standards|adrs] [--dry-run]   what the repo needs, read-only unless --fix
- *   flows tasks   --repo <dir> [--done T-001,T-002] [--sync]     task DAG, with paths that don't fit the repo
+ *   flows doctor  --repo <dir> [--quiet] [--json] [--run-checks] [--fix config|standards|adrs|layout] [--dry-run]   what the repo needs, read-only unless --fix
+ *   flows tasks   --repo <dir> [--done T-001,T-002] [--sync] [--publish tasks.yaml]     task DAG, with paths that don't fit the repo
  *   flows explain --repo <dir> --task T-002 [--diff-file f | --base main --head HEAD]
  *   flows adrs    --repo <dir>            ADR statuses and links, with broken links
  *   flows runs    [--repo <dir>]          paused runs
- *   flows resume  <run id>                pick a paused run up at its gate
+ *   flows resume  <run id> [--finish merge|pr]   pick a paused run up at its gate
  *
  * Common: [--artifacts <dir>] (shadow workspace) [--offline] [--claude-code] (every model on local Claude Code)
  *         [--yes] (auto-approve gates)
@@ -20,7 +20,7 @@
  * Relative paths resolve against the directory you ran the command from, even
  * through `pnpm --dir <engine> flows …` (pnpm sets INIT_CWD to that directory).
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import YAML from "yaml";
 import { loadPlanningRows, loadRows, reportText, taskText } from "./report";
@@ -39,6 +39,8 @@ import {
   loadTasks,
   newRunId,
   planPathGaps,
+  refreshTasks,
+  saveTasks,
   setTaskStatusText,
   tasksPath,
   readyTasks,
@@ -62,6 +64,9 @@ import {
   readIssue,
   buildDeliveryGraph,
   diagnose,
+  moveLayout,
+  openReviews,
+  pullRequestState,
   draftConfig,
   runBaseChecks,
   formatReport,
@@ -114,8 +119,16 @@ const { positionals, values: args } = parseArgs({
     issue: { type: "string" },
     id: { type: "string" },
     shape: { type: "boolean", default: false },
+    finish: { type: "string" },
+    publish: { type: "string" },
   },
 });
+
+if (args.finish && args.finish !== "merge" && args.finish !== "pr") {
+  console.error(`--finish takes merge or pr, not ${args.finish}.`);
+  process.exit(1);
+}
+const finish = args.finish as "merge" | "pr" | undefined;
 
 let command = positionals[0];
 let here = process.env.INIT_CWD ?? process.cwd();
@@ -149,6 +162,26 @@ const abs = (p: string | undefined) => (p === undefined ? undefined : resolve(he
 const config = loadConfig(abs(args.repo)!, abs(args.artifacts));
 // --base wins; then the repo's delivery.base; then main.
 args.base ??= config.delivery.base ?? "main";
+
+// With task issues, each command starts from what GitHub holds now.
+if (config.tasks.store === "github" && !args.offline && ["deliver", "tasks", "plan", "review", "explain"].includes(command)) {
+  try {
+    refreshTasks(config);
+  } catch (e: any) {
+    console.error(`Can't read the task issues with gh: ${String(e?.stderr ?? e?.message).trim().split("\n")[0]}. Log in with gh auth login, or set tasks.store: file.`);
+    process.exit(1);
+  }
+}
+
+/** With task issues, a plan or amend written with --write goes to the issues, and its task list leaves the repo. */
+function publishWritten(): void {
+  if (config.tasks.store !== "github") return;
+  const file = join(config.artifactsDir, docPaths(config).tasks);
+  if (!existsSync(file)) return;
+  const changes = saveTasks(config, readFileSync(file, "utf8"));
+  rmSync(file);
+  console.log(changes.length ? `Task issues:\n${changes.map((c) => `  ${c}`).join("\n")}` : "Task issues already match the plan.");
+}
 
 if (command === "report") {
   // No models needed: one row per delivery run, from the run folders.
@@ -190,6 +223,18 @@ if (command === "doctor") {
   if (args["run-checks"] && !report.findings.some((f) => f.id === "git.empty" || f.id === "git.base" || f.id === "git.none")) {
     console.log(`Running ${config.delivery.checks.length} check(s) on ${args.base} in a scratch worktree...`);
     report.findings.push(...(await runBaseChecks(config, args.base!)).findings);
+  }
+  if (args.fix === "layout") {
+    const r = moveLayout(config.artifactsDir, config, !!args["dry-run"]);
+    if (!r.moves.length) console.log("Every engine document is already under docs/flow/.");
+    else {
+      const verb = args["dry-run"] ? "Would move" : "Moved";
+      console.log(`${verb} ${r.moves.length} path(s):\n${r.moves.map((m) => `  ${m.from} -> ${m.to}`).join("\n")}`);
+      if (r.rewritten.length) console.log(`${args["dry-run"] ? "Would rewrite" : "Rewrote"} references in ${r.rewritten.length} file(s):\n${r.rewritten.map((f) => `  ${f}`).join("\n")}`);
+      if (r.config.length) console.log(`.flows.yaml:\n${r.config.map((c) => `  ${c}`).join("\n")}`);
+      if (!args["dry-run"]) console.log("Nothing is committed. Run the repo's checks, review with git status and git diff, then commit.");
+    }
+    process.exit(0);
   }
   if (args.fix === "standards" || args.fix === "adrs") {
     const fixDeps = createDeps(config, { offline: args.offline, claudeCode: args["claude-code"] });
@@ -238,7 +283,7 @@ if (command === "doctor") {
   }
   if (args.fix) {
     if (args.fix !== "config") {
-      console.error(`flows doctor --fix takes config, standards or adrs, not ${args.fix}.`);
+      console.error(`flows doctor --fix takes config, standards, adrs or layout, not ${args.fix}.`);
       process.exit(1);
     }
     const file = resolve(config.artifactsDir, ".flows.yaml");
@@ -255,6 +300,17 @@ if (command === "doctor") {
   process.exit(report.findings.some((f) => f.cost === "blocks") ? 1 : 0);
 }
 
+if (command === "tasks" && args.publish) {
+  // A proposed task list, such as one from plan or amend without --write, goes to the issues.
+  if (config.tasks.store !== "github") {
+    console.error("--publish needs tasks.store: github in .flows.yaml.");
+    process.exit(1);
+  }
+  const changes = saveTasks(config, readFileSync(abs(args.publish)!, "utf8"));
+  console.log(changes.length ? changes.join("\n") : "Task issues already match the list.");
+  process.exit(0);
+}
+
 if (command === "tasks") {
   // No models needed: just show the task DAG and what's ready to pick up.
   if (args.sync) {
@@ -262,16 +318,32 @@ if (command === "tasks") {
     const file = tasksPath(config);
     const marked = new Set(loadTasks(config).filter((t) => t.status === "done").map((t) => t.id));
     const missing = loadJournal(config).map((j) => j.taskId).filter((id, i, all) => all.indexOf(id) === i && !marked.has(id));
-    let text = readFileSync(file, "utf8");
+    let text = existsSync(file) ? readFileSync(file, "utf8") : "tasks:\n";
     for (const id of missing) text = setTaskStatusText(text, id, "done");
-    writeFileSync(file, text);
+    if (missing.length) saveTasks(config, text);
     console.log(missing.length ? `Marked done from the journal: ${missing.join(", ")}\n` : "Every merged task is already marked done.\n");
+  }
+  // Pull requests the merge gate opened: a merged one marks its task done.
+  const reviews = openReviews(config.project, loadTasks(config));
+  if (args.sync && reviews.length) {
+    const file = tasksPath(config);
+    for (const r of reviews) {
+      const state = pullRequestState(r.url, config.repoDir);
+      if (state === "MERGED") {
+        if (existsSync(file)) saveTasks(config, setTaskStatusText(readFileSync(file, "utf8"), r.taskId, "done"));
+        console.log(`${r.taskId}: ${r.url} merged, so marked done`);
+      } else if (state === "CLOSED") console.log(`${r.taskId}: ${r.url} closed without merging; the task stays todo`);
+      else if (!state) console.log(`${r.taskId}: couldn't read ${r.url} with gh`);
+    }
+    console.log("");
   }
   const done = new Set((args.done ?? "").split(",").filter(Boolean));
   const all = loadTasks(config);
-  const ready = new Set(readyTasks(all, done).map((t) => t.id));
-  const mark = (t: (typeof all)[number]) => (t.status === "done" || done.has(t.id) ? "✔" : t.status === "dropped" ? "✗" : ready.has(t.id) ? "▶" : "·");
-  for (const t of all) console.log(`${mark(t)} ${t.id} [${t.risk}] ${t.title}  ← ${t.dependsOn.join(", ") || "—"}`);
+  const inReview = new Map(openReviews(config.project, all).map((r) => [r.taskId, r.url]));
+  const ready = new Set(readyTasks(all, done).filter((t) => !inReview.has(t.id)).map((t) => t.id));
+  const mark = (t: (typeof all)[number]) =>
+    t.status === "done" || done.has(t.id) ? "✔" : t.status === "dropped" ? "✗" : inReview.has(t.id) ? "◐" : ready.has(t.id) ? "▶" : "·";
+  for (const t of all) console.log(`${mark(t)} ${t.id} [${t.risk}] ${t.title}  ← ${t.dependsOn.join(", ") || "—"}${inReview.has(t.id) ? `  🔀 ${inReview.get(t.id)}` : ""}`);
   // Tasks in flight or ready that change the same files conflict at the second merge.
   const running = inFlight(config.project, all, args.base!);
   const runningIds = new Set(running.map((r) => r.id));
@@ -386,11 +458,14 @@ switch (command) {
     const runId = resumed?.runId ?? newRunId(`deliver-${task.id}`);
     setUsageLog(join(runDir(config, runId), "usage.jsonl"));
     const graph = buildDeliveryGraph(deps, { checkpointer: checkpointer() });
-    const final = await runGated<DeliveryState>(graph, { task, diffSource, base: args.base!, runId, ...(args.shape ? { forceShape: true } : {}) }, runId);
+    // On a resumed run, --finish changes how its merge gate ends.
+    if (resumed && finish) await graph.updateState({ configurable: { thread_id: runId } }, { finish });
+    const final = await runGated<DeliveryState>(graph, { task, diffSource, base: args.base!, runId, ...(args.shape ? { forceShape: true } : {}), ...(finish ? { finish } : {}) }, runId);
     if (!final) break;
     writeRunFile(runDir(config, runId), "state.json", JSON.stringify(final, null, 2));
     if (final.review?.report) writeRunFile(runDir(config, runId), "review.md", final.review.report);
     console.log(`\n■ outcome: ${final.outcome} after ${final.attempts} attempt(s) · cost $${totalCost(final.log).toFixed(4)}`);
+    if (final.pullRequest) console.log(`🔀 ${final.pullRequest}`);
     if (final.workdir && existsSync(final.workdir)) console.log(`🌿 branch flows/${task.id} in ${final.workdir}`);
     console.log(`📁 ${runDir(config, runId)}`);
     break;
@@ -412,6 +487,8 @@ switch (command) {
       writeRunFile(runDir(config, runId), "state.json", JSON.stringify(kept, null, 2));
       console.log(`\n■ amend ${final.emitted?.length ? "emitted" : "stopped"} · cost $${totalCost(final.log).toFixed(4)}`);
       for (const p of final.emitted ?? []) console.log(`  📄 ${p}`);
+      if (final.emitted?.length && args.write) publishWritten();
+      else if (final.emitted?.length && config.tasks.store === "github") console.log(`Publish the task list to the issues with: flows tasks --repo ${args.repo} --publish ${join(runDir(config, runId), "proposed", docPaths(config).tasks)}`);
       break;
     }
     if (!args.brief) throw new Error("plan needs --brief <file> or --amend <file>");
@@ -427,6 +504,8 @@ switch (command) {
     writeRunFile(runDir(config, runId), "state.json", JSON.stringify(final, null, 2));
     console.log(`\n■ planning ${final.emitted?.length ? "emitted" : "stopped"} · cost $${totalCost(final.log).toFixed(4)}`);
     for (const p of final.emitted ?? []) console.log(`  📄 ${p}`);
+    if (final.emitted?.length && args.write) publishWritten();
+    else if (final.emitted?.length && config.tasks.store === "github") console.log(`Publish the task list to the issues with: flows tasks --repo ${args.repo} --publish ${join(runDir(config, runId), "proposed", docPaths(config).tasks)}`);
     break;
   }
 
