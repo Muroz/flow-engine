@@ -1,6 +1,7 @@
 import { logEntry, totalCost, type FlowDeps, type TriagedFinding } from "@flows/core";
 import { rank } from "@flows/review";
 import type { DeliveryState, DeliveryUpdate } from "../state";
+import { mergeBaseForFix } from "./approve-merge";
 import { decisionNote, findingNote, openItems } from "./review";
 import { attemptLimit, attemptsLeft, gate, overBudget, raisedLimit, runCostLimit, spentSince, stuckFindings } from "./shared";
 
@@ -18,10 +19,13 @@ const blocking = (f: TriagedFinding) => rank(f.judgedSeverity) >= rank("major");
  * raised again a finding the agent declined, the attempts are used up, or the
  * reviewer asked for a person. retry gives `delivery.retryAttempts` more attempts, resets the
  * cost limit and passes your notes to the agent; accept goes on to the
- * walkthrough; abort ends the run.
+ * walkthrough; abort ends the run. A retry merges in a base that moved on
+ * first, as a fix at the merge gate does, so a task stuck on work that has
+ * since merged picks it up: the agent can't run git to take it in itself.
  *
  * Reads `diff`, `review`, `checks`, `blocked`, `ledger`, `attempts` and `log`. Writes
- * `escalation`, `attemptLimit`, `budgetFrom` and `fixNotes`, or `outcome`.
+ * `escalation`, `attemptLimit`, `budgetFrom` and `fixNotes`, or `outcome`, and
+ * `reviewedTree` when the retry merged the base in.
  */
 export const escalate =
   (deps: FlowDeps) =>
@@ -83,15 +87,30 @@ export const escalate =
       // An empty diff has nothing to accept.
       options: empty ? ["abort", "retry"] : ["abort", "retry", "accept"],
     });
-    if (d.decision === "retry") {
-      return {
-        escalation: "retry",
-        attemptLimit: raisedLimit(deps, s),
-        budgetFrom: totalCost(s.log),
-        fixNotes: [...s.fixNotes, ...(d.notes?.trim() ? [decisionNote(s.ledger ?? [], d.notes.trim())] : [])],
-        log: [logEntry("delivery.escalate", { note: "retry" })],
-      };
-    }
+    if (d.decision === "retry") return retryUpdate(deps, s, d.notes);
     if (d.decision === "accept") return { escalation: "accept", log: [logEntry("delivery.escalate", { note: "accepted as-is" })] };
     return { outcome: "escalated", log: [logEntry("delivery.escalate", { note: "aborted" })] };
   };
+
+/**
+ * What a retry at the escalate gate writes: more attempts, a reset cost limit
+ * and your notes, after merging in a base that moved on. repo-dashboard T-112
+ * escalated waiting on wiring another task added; its retry ran two rounds on
+ * a branch without that work, because the agent can't run git to take it in.
+ */
+export function retryUpdate(
+  deps: FlowDeps,
+  s: DeliveryState,
+  notes: string | undefined,
+  mergeBase: (s: DeliveryState) => { note: string; tree: string } | undefined = mergeBaseForFix,
+): DeliveryUpdate {
+  const baseMerge = mergeBase(s);
+  return {
+    escalation: "retry",
+    attemptLimit: raisedLimit(deps, s),
+    budgetFrom: totalCost(s.log),
+    fixNotes: [...s.fixNotes, ...(baseMerge ? [baseMerge.note] : []), ...(notes?.trim() ? [decisionNote(s.ledger ?? [], notes.trim())] : [])],
+    ...(baseMerge ? { reviewedTree: baseMerge.tree } : {}),
+    log: [logEntry("delivery.escalate", { note: baseMerge ? `retry, after merging in the newer ${s.base}` : "retry" })],
+  };
+}

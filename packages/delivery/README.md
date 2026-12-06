@@ -315,7 +315,7 @@ The node calls the [review flow](../review/README.md) with an explicit input: th
 Gate. `src/nodes/escalate.ts`.
 
 - **Reads:** `diff`, `agentNote`, `review`, `checks`, `blocked`, `ledger`, `fixNotes`, `attempts`, `attemptLimit`, `budgetFrom`, `plan` and `log`. Config: `delivery.retryAttempts`, `delivery.maxAttempts`, `delivery.maxCostUsd`.
-- **Writes:** on `retry`, `escalation: "retry"`, a raised `attemptLimit`, `budgetFrom` set to the spend so far and `fixNotes` with your note added; on `accept`, `escalation: "accept"`; on `abort`, `outcome: "escalated"`. Log entry `delivery.escalate`.
+- **Writes:** on `retry`, `escalation: "retry"`, a raised `attemptLimit`, `budgetFrom` set to the spend so far and `fixNotes` with your note added, plus `reviewedTree` and a merge note when the base moved on; on `accept`, `escalation: "accept"`; on `abort`, `outcome: "escalated"`. Log entry `delivery.escalate`.
 
 The gate opens from `implement`, `runChecks` or `runReview`. Its first line says why, taking the first reason that holds:
 
@@ -338,7 +338,7 @@ Then it shows:
 
 Options:
 
-- **`retry`** grants `delivery.retryAttempts` more attempts and starts the cost count again. The last notes go back to the agent, and so does your note. While items are open, `decisionNote` wraps your note with them and the reviewer's reason for each, so the agent knows what your note decides. After a stuck round, a retry without a note that settles the finding runs one round and comes back.
+- **`retry`** grants `delivery.retryAttempts` more attempts and starts the cost count again. When the base moved on since the task started, `retryUpdate` merges it in first, as a fix at the merge gate does, so a task stuck on work that has since merged gets it: the agent can't run git to take it in. The last notes go back to the agent, and so does your note. While items are open, `decisionNote` wraps your note with them and the reviewer's reason for each, so the agent knows what your note decides. After a stuck round, a retry without a note that settles the finding runs one round and comes back.
 - **`accept`** takes the work as it is and moves on to the walkthrough and the merge gate. The gate leaves it out when the diff is empty.
 - **`abort`** ends the run, after you confirm.
 

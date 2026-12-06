@@ -467,3 +467,24 @@ test("the agent is denied git, on its own and through any package runner", async
   const { DENIED_TOOLS } = await import("../src/agents/claude-code");
   for (const c of ["git", "pnpm exec git", "npx git", "yarn dlx git", "bunx git"]) assert.ok(DENIED_TOOLS.includes(`Bash(${c}:*)`), c);
 });
+
+test("a retry at the escalate gate merges in a base that moved on", async (t) => {
+  // repo-dashboard T-112: it escalated waiting on wiring A-813 then added to
+  // main, and its retry ran two rounds on a branch without it.
+  const { dir } = movedBase(t, "retrymerge", "b.txt", "theirs\n");
+  const { retryUpdate } = await import("../src/nodes/escalate");
+  const deps = { config: { delivery: { retryAttempts: 2 } } } as any;
+  const s = { workdir: dir, base: "main", task: { id: "T-001", title: "Add b" }, fixNotes: ["earlier"], attempts: 3, log: [], ledger: [] } as any;
+  const u = retryUpdate(deps, s, "go on");
+  assert.equal(u.escalation, "retry");
+  assert.equal(u.attemptLimit, 5);
+  assert.equal(u.fixNotes!.length, 3);
+  assert.equal(u.fixNotes![0], "earlier");
+  assert.match(u.fixNotes![1]!, /^main moved on since this task started/);
+  assert.ok(u.reviewedTree, "the next review measures from right after the merge");
+  assert.match(u.log![0]!.note!, /retry, after merging in the newer main/);
+
+  const fresh = retryUpdate(deps, { ...s, workdir: undefined }, undefined, () => undefined);
+  assert.deepEqual(fresh.fixNotes, ["earlier"]);
+  assert.equal(fresh.reviewedTree, undefined);
+});

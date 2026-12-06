@@ -2,6 +2,10 @@
 
 What changed in the engine, newest first. Each entry ends with its commit.
 
+## 2026-12-06
+
+- A retry at the escalate gate merges in a base that moved on, as a fix at the merge gate does.
+
 ## 2026-12-05
 
 - An amend keeps task statuses set and tasks added while it ran, instead of writing back the task list it read at the start.
