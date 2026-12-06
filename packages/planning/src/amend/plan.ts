@@ -185,7 +185,8 @@ export function numbering(plan: CurrentPlan, reqs: RequirementDraft, adrs: AdrDr
   let r = highest(plan.requirements.flatMap((x) => [x.id, ...(x.supersededBy ? [x.supersededBy] : [])]), "R");
   let a = highest(plan.adrs.map((x) => x.ref.id), "ADR");
   let t = highest(plan.tasks.map((x) => x.id), "T");
-  const width = Math.max(3, ...plan.tasks.map((x) => x.id.replace(/^T-/, "").length));
+  // Only planned ids set the width: an ad hoc id such as A-384 counted as five digits and made T-00116.
+  const width = Math.max(3, ...plan.tasks.flatMap((x) => /^T-(\d+)$/.exec(x.id)?.[1]?.length ?? []));
   for (const x of reqs.added) if (/^R-new-\d+$/.test(x.id) && !ids.has(x.id)) ids.set(x.id, `R-${++r}`);
   for (const x of adrs) if (/^ADR-new-\d+$/.test(x.id) && !ids.has(x.id)) ids.set(x.id, `ADR-${String(++a).padStart(4, "0")}`);
   for (const x of tasks.added) if (/^T-new-\d+$/.test(x.id) && !ids.has(x.id)) ids.set(x.id, `T-${String(++t).padStart(width, "0")}`);

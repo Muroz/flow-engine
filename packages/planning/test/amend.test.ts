@@ -663,3 +663,12 @@ test("resolve at the approve gate goes to resolveConflicts, which feeds the chec
   assert.equal(afterApprove({ decision: "resolve" } as AmendState), "resolveConflicts");
   assert.equal(afterApprove({ decision: "revise" } as AmendState), "refreshFeedback");
 });
+
+test("new task ids keep the plan's width, whatever ad hoc ids the list holds", () => {
+  const { config, runsDir } = fixture();
+  const plan = loadCurrentPlan(config, runsDir);
+  const withAdHoc = { ...plan, tasks: [...plan.tasks, { ...plan.tasks[0]!, id: "A-384" }] };
+  const tasks = { added: [task({ id: "T-new-1" })], updated: [], dropped: [], feedbackMap: [] };
+  const id = numbering(withAdHoc, { added: [], reworded: [], superseded: [] }, [], tasks).get("T-new-1")!;
+  assert.match(id, /^T-\d{3}$/, `${id}: the plugin amend made T-00116 next to A-384`);
+});
