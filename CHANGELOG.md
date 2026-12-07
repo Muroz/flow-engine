@@ -10,6 +10,7 @@ What changed in the engine, newest first. Each entry ends with its commit.
 - The amend no longer drafts tasks that only add relation lines to ADRs, which it writes itself on approval, and its checks flag one that does. T-120 found its four "Amended by" lines already there.
 - The verifier treats a finding against a change an acceptance criterion asks for as invalid, not as a conflict for you to decide.
 - A style experiment whose quality judge fails, such as on a usage limit, still writes the delivery's metrics, marked invalid when the agent hit the limit.
+- A shadow delivery skips the context check and never shapes its task, and a shadow whose task was reshaped counts as invalid. T-140's Given/When/Then shadow was shaped into another task and failed it.
 
 ## 2026-12-06
 

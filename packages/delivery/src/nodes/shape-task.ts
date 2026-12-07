@@ -20,6 +20,9 @@ const RISKS: readonly Risk[] = ["low", "medium", "high"];
 export const assessContext =
   (deps: FlowDeps) =>
   async (s: DeliveryState): Promise<DeliveryUpdate> => {
+    // Shaping redrafts the task, and a shadow delivery exists to deliver its text as written. In repo-dashboard,
+    // T-140's Given/When/Then shadow was shaped into an 8-criterion draft and failed a task nobody had written.
+    if (s.shadow) return { shape: { ...emptyShape(), needed: false }, log: [logEntry("delivery.assessContext", { note: "shadow delivery: no shaping, so the task stays as written" })] };
     if (s.forceShape) return { shape: { ...emptyShape(), needed: true }, log: [logEntry("delivery.assessContext", { note: "shaping, as --shape asked" })] };
     if (!s.task.acceptanceCriteria.length) {
       return { shape: { ...emptyShape(), needed: true }, log: [logEntry("delivery.assessContext", { note: "shaping: the task has no acceptance criteria" })] };

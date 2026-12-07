@@ -192,3 +192,12 @@ test("a quality judge that throws leaves the delivery measured without a score",
   const t = { id: "T-1", title: "t", requirementIds: [], adrRefs: [], dependsOn: [], acceptanceCriteria: ["a"], risk: "low" } as any;
   assert.deepEqual(await judgeQuality(deps, t, "diff --git a/x b/x\n+a\n", 2), { runs: [], costUsd: 0 });
 });
+
+test("a shadow delivery whose task was reshaped is invalid, since it didn't deliver the style's text", () => {
+  const state = { outcome: "escalated" as const, log: [log("delivery.applyShape"), log("delivery.implement", 1)] };
+  const m = measure({ task: "T-140", style: "gwt", live: false, runId: "r", dir: "/nonexistent", state, judge: [], overheadUsd: 0, criteriaTotal: 1 });
+  assert.equal(m.outcome, "invalid");
+  assert.match(m.reason!, /reshaped/);
+  // The live delivery may be shaped: that's the task as you ran it.
+  assert.equal(measure({ task: "T-140", style: "live", live: true, runId: "r", dir: "/nonexistent", state: { ...state, outcome: "merged" as const }, judge: [], overheadUsd: 0, criteriaTotal: 1 }).outcome, "passed");
+});

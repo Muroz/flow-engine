@@ -156,3 +156,12 @@ test("research sees the checks and the agent's commands, so a criterion names on
 
 const t2cleanup: string[] = [];
 test.after(() => t2cleanup.forEach((d) => rmSync(d, { recursive: true, force: true })));
+
+test("a shadow delivery is never shaped, even with no criteria or a judge that says it lacks context", async () => {
+  const j = judging(0.1);
+  for (const s of [state({ shadow: true }), state({ shadow: true, task: task({ acceptanceCriteria: [] }) })]) {
+    const r = await assessContext(j.deps)(s);
+    assert.equal(afterContext({ ...s, ...r } as DeliveryState), "makePlan");
+  }
+  assert.equal(j.calls.length, 0, "the judge isn't asked");
+});

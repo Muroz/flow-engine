@@ -153,7 +153,7 @@ export type ExperimentMetrics = {
   runId: string;
   baseCommit?: string;
   at: string;
-  /** passed: reached the merge gate. escalated: stopped for a person. skipped: the rewrite wasn't faithful. invalid: a usage limit or crash, not the style. */
+  /** passed: reached the merge gate. escalated: stopped for a person. skipped: the rewrite wasn't faithful. invalid: a usage limit, a crash or a reshaped task, not the style. */
   outcome: "passed" | "escalated" | "skipped" | "invalid";
   reason?: string;
   loops: { rounds: number; fixRounds: number; escalations: number; repeatedFindings: number };
@@ -286,6 +286,8 @@ export function measure(
   const log = state.log ?? [];
   const row = summarize(input.runId, { outcome: state.outcome, log, ledger: state.ledger, task: state.task });
   const limited = log.some((e) => e.node === "delivery.implement" && /usage limit|agent failed/.test(e.note ?? ""));
+  // A shadow whose task was reshaped delivered other text than the style's rewrite, so it says nothing about the style.
+  const shaped = !input.live && log.some((e) => e.node === "delivery.applyShape");
   const passed = state.outcome === "shadow" || state.outcome === "merged" || state.outcome === "pr-opened";
   const lastEscalation = [...log].reverse().find((e) => e.node === "delivery.escalate" || e.node === "delivery.afterReview");
   const severity = { blocker: 0, major: 0, minor: 0, nit: 0 };
@@ -299,8 +301,8 @@ export function measure(
     runId: input.runId,
     ...(state.baseCommit ? { baseCommit: state.baseCommit } : {}),
     at: new Date().toISOString(),
-    outcome: passed ? "passed" : limited ? "invalid" : "escalated",
-    ...(passed ? {} : { reason: limited ? "the agent hit a usage limit or crashed" : (state.review?.reason ?? lastEscalation?.note ?? state.outcome ?? "unknown") }),
+    outcome: shaped || limited ? "invalid" : passed ? "passed" : "escalated",
+    ...(shaped ? { reason: "the task was reshaped, so the style's text wasn't what got delivered" } : passed ? {} : { reason: limited ? "the agent hit a usage limit or crashed" : (state.review?.reason ?? lastEscalation?.note ?? state.outcome ?? "unknown") }),
     loops: { rounds: row.rounds, fixRounds: Math.max(0, row.rounds - 1), escalations: row.escalations, repeatedFindings: row.repeated.length },
     cost: { totalUsd: round2(row.costUsd), afterRound1Usd: round2(row.extraUsd), stages: row.stages },
     time: { ...(input.wallSeconds !== undefined ? { wallSeconds: round1(input.wallSeconds) } : {}), ...workTime(input.dir, log) },
