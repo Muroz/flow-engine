@@ -185,3 +185,10 @@ test("drive answers every gate with a scripted answer when one is given", async 
   assert.equal(result.status, "done");
   assert.deepEqual(result.status === "done" && result.values.picked, ["second", "first"]);
 });
+
+test("a quality judge that throws leaves the delivery measured without a score", async () => {
+  const { judgeQuality } = await import("../src/experiment");
+  const deps = { model: { complete: async () => { throw new Error("You've hit your 5-hour limit"); } }, config: { models: { default: "m" } } } as any;
+  const t = { id: "T-1", title: "t", requirementIds: [], adrRefs: [], dependsOn: [], acceptanceCriteria: ["a"], risk: "low" } as any;
+  assert.deepEqual(await judgeQuality(deps, t, "diff --git a/x b/x\n+a\n", 2), { runs: [], costUsd: 0 });
+});

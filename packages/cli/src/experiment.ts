@@ -211,6 +211,16 @@ export function parseJudge(text: string): JudgeRun | undefined {
 /** Scores a final diff against the task as written, `runs` times. Every style is judged against the same text, blind to which wrote it. */
 export async function judgeQuality(deps: FlowDeps, task: PlannedTask, diff: string, runs: number): Promise<{ runs: JudgeRun[]; costUsd: number }> {
   if (!diff.trim()) return { runs: [], costUsd: 0 };
+  try {
+    return await judgeRuns(deps, task, diff, runs);
+  } catch {
+    // A judge that fails, such as on a usage limit, leaves the delivery measured without a score, not unmeasured.
+    // T-121's Given/When/Then shadow hit the limit and wrote no metrics at all.
+    return { runs: [], costUsd: 0 };
+  }
+}
+
+async function judgeRuns(deps: FlowDeps, task: PlannedTask, diff: string, runs: number): Promise<{ runs: JudgeRun[]; costUsd: number }> {
   const text = [`${task.title}`, task.description ?? "", "", "Acceptance criteria:", ...task.acceptanceCriteria.map((c, i) => `${i + 1}. ${c}`), "", "Out of scope:", ...(task.outOfScope ?? ["(none listed)"]).map((c) => `- ${c}`)].join("\n");
   const out: JudgeRun[] = [];
   let costUsd = 0;

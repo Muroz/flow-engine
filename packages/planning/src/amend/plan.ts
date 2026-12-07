@@ -359,6 +359,20 @@ export type Problem = { node: "requirements" | "adrs" | "tasks"; text: string };
  * an out-of-scope list, every feedback item answered, and ADRs that pass
  * `checkAdrs`.
  */
+const RELATION_LINE = /\b(Amended by|Amends|Superseded by|Supersedes|Relations)\b/;
+
+/**
+ * True for a task whose work is only relation lines in ADRs: its title or
+ * description names a relation line, and every file it names is an ADR. The
+ * amendment writes those lines into the ADRs it amends or supersedes on
+ * approval.
+ */
+export function relationsOnly(t: Pick<PlannedTask, "title" | "description" | "acceptanceCriteria">): boolean {
+  if (!RELATION_LINE.test(`${t.title}\n${t.description ?? ""}`)) return false;
+  const paths = mentionedPaths([t.title, t.description ?? "", ...(t.acceptanceCriteria ?? [])].join("\n"));
+  return paths.length > 0 && paths.every((p) => /(^|\/)(adr|adrs|decisions)\/[^/]+\.md$/.test(p));
+}
+
 export function checkAmend(x: AmendInput, built: AmendFiles, itemCount: number): Problem[] {
   const problems: Problem[] = [];
   const reqIds = new Set(built.requirements.map((r) => r.id));
@@ -382,7 +396,10 @@ export function checkAmend(x: AmendInput, built: AmendFiles, itemCount: number):
     if (!t.outOfScope?.length) problems.push({ node: "tasks", text: `${where} has no out-of-scope list` });
     if (t.estimate === "L") problems.push({ node: "tasks", text: `${where} is size L; split it into S or M tasks that depend on each other, with any new test harness in its own task first` });
     for (const c of adrBodyEdits(t.acceptanceCriteria ?? [], x.plan.adrs.map((a) => a.ref.id))) {
-      problems.push({ node: "tasks", text: `${where}: "${c}" changes an existing ADR's text, which delivery never edits. Put the change in a new ADR that amends the clause, and limit the old ADR to an "Amended by" line in its Relations` });
+      problems.push({ node: "tasks", text: `${where}: "${c}" changes an existing ADR's text, which delivery never edits. Put the change in a new ADR that amends the clause. The amendment adds the old ADR's "Amended by" line itself when you approve it, so no task needs to` });
+    }
+    if (relationsOnly(t)) {
+      problems.push({ node: "tasks", text: `${where} only adds relation lines, such as "Amended by", to ADRs. The amendment writes those itself when you approve it, so drop the task. In repo-dashboard, T-120 found all four lines already there and escalated` });
     }
     for (const rule of unenforcedRules(t.acceptanceCriteria ?? [])) {
       problems.push({ node: "tasks", text: `${where}: "${rule}" is a rule over many files that names no check; name the lint rule, script or test that enforces it, and add that check if it doesn't exist` });

@@ -564,7 +564,8 @@ export const crossCheck =
     const toCheck = built.tasks.filter((t) => (s.recheck?.length ? s.recheck.includes(t.id) : changed.has(t.id)));
     const live = built.adrRefs.filter((a) => !/superseded|deprecated|rejected/i.test(a.status ?? ""));
     const requirements = built.requirements.filter((q) => !q.supersededBy).map((q) => `- ${q.id}: ${q.text}`).join("\n");
-    const adrs = live.map((a) => adrBrief(a)).join("\n\n");
+    // Each batch gets in full only the decisions its tasks reach, plus the ones this amendment writes.
+    const written = x.adrs.map((a) => a.id);
     const batches: (typeof toCheck)[] = [];
     for (let i = 0; i < toCheck.length; i += CROSS_BATCH) batches.push(toCheck.slice(i, i + CROSS_BATCH));
     const results = await Promise.all(
@@ -572,7 +573,9 @@ export const crossCheck =
         findConflicts(deps, {
           tag: "amend.conflicts",
           requirements,
-          adrs,
+          adrs: "",
+          allAdrs: live,
+          alwaysAdrs: written,
           tasks: batch,
           others: built.tasks.filter((t) => (t.status === "todo" || changed.has(t.id)) && !batch.includes(t)),
         }),
@@ -640,7 +643,7 @@ export const approveAmend =
         ...x.adrs.map((a) => `+ ${a.id} ${a.title}`),
         "",
         ...(conflicts.length
-          ? ["resolve applies your notes to just the requirements, decision clauses and tasks the conflicts name, then checks those tasks again. It costs one call, where revise redrafts the whole amendment."]
+          ? ["resolve applies your notes to just the requirements, decision clauses and tasks the conflicts and your notes name, and the tasks that cite them, then checks the tasks it changed again. It costs one call, where revise redrafts the whole amendment."]
           : []),
         "revise sends your notes to each draft, which changes only what they name. Items you add to the feedback file first join the plan and its feedback map.",
       ].join("\n"),
@@ -659,7 +662,8 @@ export const approveAmend =
 /**
  * Generative. Settles the conflicts left at the approve gate the way you
  * chose, by editing only the requirements, new decision clauses and tasks
- * they name, in one call. Then only the edited tasks are checked again. In
+ * they or your notes name, and the tasks that cite them (`resolveScope`), in
+ * one call. Then only the edited tasks are checked again. In
  * the plugin amend, two settlements by revise cost about $5.40 each,
  * because a revise redrafts requirements, ADRs and every task batch.
  *
@@ -671,8 +675,8 @@ export const resolveConflicts =
   async (s: AmendState): Promise<AmendUpdate> => {
     const x = amendInput(s, today());
     const conflicts = s.conflicts ?? [];
-    // By number, so T-00118 in a conflict found before a renumbering still names T-118.
-    const named = new Set(conflicts.flatMap((c) => [...c.matchAll(/\b(?:T|R|ADR)-\d+\b/g)].map((m) => idKey(m[0]))));
+    const pool = [...x.tasks.added, ...x.tasks.updated, ...s.plan!.tasks.filter((t) => t.status === "todo")];
+    const named = resolveScope(conflicts, s.resolveNotes ?? "", pool);
     const res = await deps.model.complete({
       tag: "amend.resolve",
       model: modelFor(deps.config, "planner"),
@@ -683,7 +687,7 @@ export const resolveConflicts =
         choice: s.resolveNotes?.trim() || "(none)",
         requirements: draftReqs(x.reqs),
         adrs: x.adrs.length ? x.adrs.map((a) => [`${a.id}: ${a.title}`, ...a.clauses.map((c, i) => `  ${i + 1}. ${c}`)].join("\n")).join("\n") : "(none)",
-        tasks: YAML.stringify([...x.tasks.added, ...x.tasks.updated, ...s.plan!.tasks.filter((t) => t.status === "todo")].filter((t) => named.has(idKey(t.id)))) || "(none)",
+        tasks: YAML.stringify(pool.filter((t) => named.has(idKey(t.id)))) || "(none)",
       }),
     });
     const r = parseJsonReply<{ requirements?: any[]; adrClauses?: any[]; tasks?: any[]; notes?: string }>(res.text, {});
@@ -706,6 +710,22 @@ export const resolveConflicts =
       ],
     };
   };
+
+/**
+ * The ids a resolve may edit: every task, requirement and decision the
+ * conflicts or your choice name, plus each task that cites a named
+ * requirement or decision. In repo-dashboard's plugin amend, the choice
+ * changed R-126 and ADR-0056 and named T-125, but resolve saw only the
+ * tasks the conflicts named, so T-125's key-set test and pruning rule
+ * contradicted the new plan and took two more resolve rounds, $1.81.
+ * Ids are matched by number, so T-00118 in a conflict found before a
+ * renumbering still names T-118.
+ */
+export function resolveScope(conflicts: string[], choice: string, tasks: Pick<PlannedTask, "id" | "requirementIds" | "adrRefs">[]): Set<string> {
+  const named = new Set([...conflicts, choice].flatMap((c) => [...c.matchAll(/\b(?:T|R|ADR)-\d+\b/g)].map((m) => idKey(m[0]))));
+  for (const t of tasks) if ([...t.requirementIds, ...t.adrRefs].some((id) => named.has(idKey(id)))) named.add(idKey(t.id));
+  return named;
+}
 
 /** An id as prefix and number, so T-00118 and T-118 match. */
 export const idKey = (id: string) => id.replace(/^([A-Z]+)-0*(\d)/, "$1-$2");

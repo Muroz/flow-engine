@@ -483,3 +483,20 @@ test("a shadow delivery ends at the merge gate without a gate, a merge or a walk
   assert.equal(explained.walkthrough, undefined);
   assert.match(explained.log![0]!.note!, /shadow delivery/);
 });
+
+test("passing checks go to you, not to review, when the agent declined every blocking note the last review sent", async () => {
+  const { declinedAllBlocking } = await import("../src/nodes/shared");
+  const major = { reviewer: "spec", title: "Reference the v0 settings field definition", severity: "major", judgedSeverity: "major", rationale: "", confidence: 1, kept: true } as any;
+  const minor = { ...major, title: "Give openDecisions its own heading", severity: "minor", judgedSeverity: "minor" };
+  const implemented = [{ node: "delivery.implement", at: "" }, { node: "delivery.implement", at: "" }];
+  const declined = (title: string, round = 2) => ({ round, reviewer: "spec", severity: "major" as const, title, rationale: "", status: "declined" as const, note: "kept the copy" });
+  const base = { checks: { passed: true, output: "", results: [] }, log: implemented, review: { verdict: "fix" as const, reason: "", report: "", findings: [major, minor] } };
+  const stuck = s({ ...base, ledger: [declined(major.title)] });
+  assert.equal(declinedAllBlocking(stuck), true);
+  assert.equal(afterChecks(deps)(stuck), "escalate");
+  // Declined in an earlier round only, or not declined: the review runs.
+  assert.equal(afterChecks(deps)(s({ ...base, ledger: [declined(major.title, 1)] })), "runReview");
+  assert.equal(afterChecks(deps)(s({ ...base, ledger: [] })), "runReview");
+  // No blocking note: nothing to decline.
+  assert.equal(afterChecks(deps)(s({ ...base, review: { ...base.review, findings: [minor] }, ledger: [declined(minor.title)] })), "runReview");
+});

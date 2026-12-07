@@ -3,7 +3,7 @@ import { rank } from "@flows/review";
 import type { DeliveryState, DeliveryUpdate } from "../state";
 import { mergeBaseForFix } from "./approve-merge";
 import { decisionNote, findingNote, openItems } from "./review";
-import { attemptLimit, attemptsLeft, gate, overBudget, raisedLimit, runCostLimit, spentSince, stuckFindings } from "./shared";
+import { attemptLimit, attemptsLeft, declinedAllBlocking, gate, overBudget, raisedLimit, runCostLimit, spentSince, stuckFindings } from "./shared";
 
 /** One line per review round so far, such as "round 2: fix, 2 major/blocker finding(s)". */
 export function roundHistory(s: DeliveryState): string[] {
@@ -45,6 +45,8 @@ export const escalate =
       ? "The agent couldn't finish this work, because a command it needed was denied:"
       : blocked.length
       ? "The agent says it can't finish this work, and another round would answer the same:"
+      : stuck.length && s.checks?.passed && declinedAllBlocking(s)
+      ? "The agent declined every blocking note from the last review, so this comes to you before another review raises them again. Its reasons are under \"For you to decide\":"
       : stuck.length
       ? "The reviewer and the agent disagree, and another round won't change that. The agent declined these and the reviewer raised them again:"
       : s.review?.verdict === "fix" && s.review.recurring?.length

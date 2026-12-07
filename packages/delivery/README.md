@@ -125,7 +125,8 @@ Plain code in `src/nodes/routing.ts` picks every branch, and `test/routing.test.
 | `approvePlan` | `approve` | `implement` | `afterPlanGate` |
 | `implement` | The agent hit its usage limit, or the diff is empty in an online run | `escalate` | `afterImplement` |
 | `implement` | Otherwise | `runChecks` | `afterImplement` |
-| `runChecks` | Every check passed | `runReview` | `afterChecks` |
+| `runChecks` | Every check passed, and the agent declined every blocking note the last review sent | `escalate` | `afterChecks` |
+| `runChecks` | Every check passed, otherwise | `runReview` | `afterChecks` |
 | `runChecks` | A check failed, and the agent reported a blocked note or declined the failure | `escalate` | `afterChecks` |
 | `runChecks` | A check failed, with attempts and budget left | `implement` | `afterChecks` |
 | `runChecks` | A check failed, otherwise | `escalate` | `afterChecks` |
@@ -150,6 +151,7 @@ Rows for the same node apply in order, so the first that holds wins. The risk sc
 - **Unchanged:** `review.unchanged` is set. The agent changed nothing since the last review.
 - **Recurring:** `review.recurring` is not empty. `recurringFindings` in `src/nodes/shared.ts` lists each blocking finding, that is, one the judge rated `major` or `blocker`, that came back with nothing it rests on changed. A finding recurs when the review sent it last round and the files it cites, from last round's entry and this finding, are all absent from `touchedFiles` of the delta since the last review. It also recurs when the review sent it in each of the two rounds before, whatever changed. This test doesn't depend on what the agent wrote.
 - **Stuck:** `stuckFindings` finds a blocking finding that matches one the agent declined in an earlier round. The agent gave its reason and the reviewer raised it again, so only you can settle it.
+- **Declined:** the checks passed, but the agent declined every blocking note the last review sent (`declinedAllBlocking`), so another review would raise them again. The agent's prompt says that keeping its own approach is a decline, not a fix. In repo-dashboard, T-128's agent kept a copied schema against a valid major finding and called it fixed, and the next review, about $2, raised it again.
 
 Findings match by title through `similarTitle`: the words the two titles share make up at least half of all the distinct words in both. Reviewers reword titles between rounds, so an exact match would miss them.
 

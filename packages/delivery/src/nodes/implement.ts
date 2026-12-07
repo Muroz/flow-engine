@@ -363,7 +363,9 @@ export function agentPrompt(s: DeliveryState, deps: FlowDeps): string {
             "If a note asks for something the code already has, change nothing for it, and cite the file and line that shows it.",
           "End your reply with a JSON code block that answers every note, in this form:\n" +
             "```json\n{\"notes\": [{\"title\": \"<the note's title>\", \"status\": \"fixed|declined|already-done|blocked\", \"evidence\": \"<file:line for fixed or already-done; the reason for declined or blocked>\"}]}\n```\n" +
-            "`declined` is a note you didn't apply because it contradicts a rule or an earlier round; `already-done` one the code already met; `blocked` one a denied command stopped. A person decides every note you don't fix.",
+            "`fixed` means you made the change the note asks for, or another change that removes the problem the note names. " +
+            "When you keep your own approach instead, even with a test or a comment that defends it, answer `declined` and give your reason: a person then decides at once, instead of the reviewer raising the note again next round. " +
+            "`declined` is a note you didn't apply, because it contradicts a rule or an earlier round or because you keep your approach; `already-done` one the code already met; `blocked` one a denied command stopped. A person decides every note you don't fix.",
         ].join("\n\n")
       : "",
     "Build only what the acceptance criteria, the ADRs and the standards ask for. Add or update tests. Do not commit. " +

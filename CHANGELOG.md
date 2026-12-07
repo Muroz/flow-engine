@@ -2,6 +2,15 @@
 
 What changed in the engine, newest first. Each entry ends with its commit.
 
+## 2026-12-07
+
+- The amend's cross-check gives each call in full only the ADRs its tasks reach, plus the ones the amendment writes, and the rest by title. In repo-dashboard's plugin amend, twelve calls carried all 58 ADRs each and cost $8.62.
+- A resolve at the amend gate also edits the tasks your notes name and the tasks that cite a requirement or ADR the conflicts or your notes name. In the plugin amend, T-125 needed two more resolve rounds because resolve couldn't see it.
+- The agent answers `declined`, not `fixed`, when it keeps its own approach against a note. When it declines every blocking note of a round, the run goes to the escalate gate once the checks pass, without another review.
+- The amend no longer drafts tasks that only add relation lines to ADRs, which it writes itself on approval, and its checks flag one that does. T-120 found its four "Amended by" lines already there.
+- The verifier treats a finding against a change an acceptance criterion asks for as invalid, not as a conflict for you to decide.
+- A style experiment whose quality judge fails, such as on a usage limit, still writes the delivery's metrics, marked invalid when the agent hit the limit.
+
 ## 2026-12-06
 
 - `packages/dashboard-plugin` is the repo dashboard's flow-engine plugin: a card badge and a repo page with tasks, open runs and their gates, recent deliveries, the style experiment and doctor findings. Read-only, protocol version 0, checked by a pinned copy of the dashboard's `plugin-check`.

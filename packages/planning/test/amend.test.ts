@@ -695,3 +695,34 @@ test("resolve finds a task a conflict named before the drafts were renumbered", 
   assert.match(prompts[0]!, /Scan id tags/, "the named task reaches the prompt");
   assert.deepEqual(res.recheck, [t1], "and is checked again under its current id");
 });
+
+test("resolve's scope takes the ids the conflicts and your notes name, and the tasks that cite a named requirement or decision", async () => {
+  const { resolveScope } = await import("../src/amend/nodes");
+  const tasks = [
+    { id: "T-125", requirementIds: ["R-126"], adrRefs: ["ADR-0056"] },
+    { id: "T-131", requirementIds: ["R-129"], adrRefs: ["ADR-0057"] },
+    { id: "T-200", requirementIds: ["R-1"], adrRefs: [] },
+  ];
+  // The plugin amend's case: the conflict named T-131 and R-129; the choice changed R-126.
+  const scope = resolveScope(['T-131: "resume" contradicts R-129'], "Add cancelling to R-126 and ADR-0056 clause 3.", tasks);
+  assert.ok(scope.has("T-131"));
+  assert.ok(scope.has("T-125"), "cites R-126, which the choice names");
+  assert.ok(!scope.has("T-200"));
+  assert.ok(resolveScope(["T-00118: x"], "", []).has("T-118"));
+});
+
+test("a task that only adds relation lines to ADRs is flagged, since the amendment writes them", async () => {
+  const { relationsOnly } = await import("../src/amend/plan");
+  // T-120 from repo-dashboard's plugin amend.
+  const t120 = {
+    title: "Add 'Amended by' lines to ADR-0004, ADR-0046, ADR-0047 and ADR-0049 for the version 1 decisions",
+    description: "Adds one line to each of four old ADRs, naming the new decision that amends it.",
+    acceptanceCriteria: [
+      "The Relations list of docs/flow/adr/0004-settings-and-notes-live-in-two-atomically-written-.md gains exactly one new line, '- Amended by [ADR-NNNN](<file>)'.",
+      "Each link's target file exists under docs/flow/adr/.",
+    ],
+  };
+  assert.equal(relationsOnly(t120), true);
+  assert.equal(relationsOnly({ ...t120, acceptanceCriteria: [...t120.acceptanceCriteria, "src/main/plugins/runner.ts kills only its child."] }), false);
+  assert.equal(relationsOnly({ ...t120, title: "Write ADR-0060", description: "A new decision." }), false);
+});

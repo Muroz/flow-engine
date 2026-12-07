@@ -67,6 +67,21 @@ export function stuckFindings(s: DeliveryState): TriagedFinding[] {
   );
 }
 
+/**
+ * True when the agent declined every blocking note the last review sent, in
+ * the round that just ran. Another review would raise them again, so the
+ * run goes to you before paying for it. In repo-dashboard T-128, the agent
+ * kept a copied schema against a valid major finding; the review of that
+ * round cost about $2 and found the same finding.
+ */
+export function declinedAllBlocking(s: DeliveryState): boolean {
+  const blocking = (s.review?.findings ?? []).filter((f) => f.kept && rank(f.judgedSeverity) >= rank("major"));
+  if (!blocking.length) return false;
+  const round = roundOf(s);
+  const declined = (s.ledger ?? []).filter((p) => p.status === "declined" && p.round === round);
+  return blocking.every((f) => declined.some((p) => similarTitle(p.title, f.title)));
+}
+
 /** The files a diff touches, from its `diff --git a/<path> b/<path>` headers. */
 export function touchedFiles(diff: string): string[] {
   return [...new Set([...diff.matchAll(/^diff --git a\/(.+?) b\/(.+)$/gm)].flatMap((m) => [m[1]!, m[2]!]))];

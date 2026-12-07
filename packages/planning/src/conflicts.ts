@@ -10,7 +10,7 @@
  * and T-099 drew them, but nothing fed the store, and T-112's e2e check found
  * that after three rounds.
  */
-import { loadPrompt, modelFor, parseJsonReply, render, type FlowDeps, type PlannedTask } from "@flows/core";
+import { adrBrief, adrIndex, loadPrompt, mentionedPaths, modelFor, parseJsonReply, relevantAdrs, render, type AdrRef, type FlowDeps, type PlannedTask } from "@flows/core";
 import YAML from "yaml";
 
 export type Conflict = { taskId: string; text: string; conflictsWith: string; why: string; settle: string; kind?: "unwired" };
@@ -18,8 +18,18 @@ export type Conflict = { taskId: string; text: string; conflictsWith: string; wh
 export type ConflictInput = {
   /** `- R-1: text` lines. */
   requirements: string;
-  /** Each decision with its numbered clauses. */
+  /** Each decision with its numbered clauses. Ignored when `allAdrs` is given. */
   adrs: string;
+  /**
+   * Every decision in force. Given, each call gets in full only the ones its
+   * tasks cite, name or touch by an `Applies to:` glob, plus `alwaysAdrs`,
+   * and the rest by title. In repo-dashboard's plugin amend, every
+   * cross-check call carried all 58 ADRs, about 50k tokens: a call that
+   * checked one task cost $0.69, and the twelve calls $8.62.
+   */
+  allAdrs?: AdrRef[];
+  /** Decisions every call gets in full, such as the ones the amendment writes. */
+  alwaysAdrs?: string[];
   tasks: PlannedTask[];
   /** Tasks to check against but not report on, such as todo tasks an amendment leaves alone. */
   others?: PlannedTask[];
@@ -28,6 +38,19 @@ export type ConflictInput = {
 
 const brief = (ts: PlannedTask[]) =>
   ts.length ? YAML.stringify(ts.map(({ id, title, description, acceptanceCriteria }) => ({ id, title, description, acceptanceCriteria }))) : "(none)";
+
+/** The decisions one call checks against: in full the ones these tasks reach, plus `always`, and the rest as a title index. */
+export function batchAdrs(all: AdrRef[], tasks: PlannedTask[], always: string[] = []): string {
+  const text = tasks.map((t) => [t.title, t.description ?? "", ...t.acceptanceCriteria, ...(t.outOfScope ?? [])].join("\n")).join("\n");
+  const reached = relevantAdrs(all, { cited: tasks.flatMap((t) => t.adrRefs), text, files: mentionedPaths(text) });
+  const ids = new Set([...reached.map((a) => a.id), ...always]);
+  const full = all.filter((a) => ids.has(a.id));
+  const rest = adrIndex(all, full);
+  return [
+    full.map(adrBrief).join("\n\n") || "(none)",
+    ...(rest.length ? ["", "OTHER DECISIONS, BY TITLE ONLY. These tasks don't cite them or touch the paths they cover; report a conflict with one only when its title alone shows it:", ...rest] : []),
+  ].join("\n");
+}
 
 export async function findConflicts(deps: FlowDeps, x: ConflictInput): Promise<{ conflicts: Conflict[]; model?: string; costUsd?: number }> {
   if (!x.tasks.length) return { conflicts: [] };
@@ -38,7 +61,7 @@ export async function findConflicts(deps: FlowDeps, x: ConflictInput): Promise<{
     system: "You check a software plan for contradictions a reviewer would hit. You report only real ones.",
     user: render(loadPrompt("planning/conflicts"), {
       requirements: x.requirements || "(none)",
-      adrs: x.adrs || "(none)",
+      adrs: x.allAdrs ? batchAdrs(x.allAdrs, x.tasks, x.alwaysAdrs) : x.adrs || "(none)",
       tasks: brief(x.tasks),
       others: brief(x.others ?? []),
     }),

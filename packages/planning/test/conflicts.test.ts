@@ -75,3 +75,36 @@ test("findConflicts asks for pieces no task connects, and shows one as unwired",
   assert.equal(r.conflicts[0]!.kind, "unwired");
   assert.match(conflictText(r.conflicts[0]!), /^T-098: "a renderer store holds card results" never reaches the running app: no task connects it\. T-096 sends/);
 });
+
+const adr = (id: string, title: string, clause: string, appliesTo?: string[]) => ({
+  id,
+  title,
+  path: `docs/flow/adr/${id}.md`,
+  status: "Accepted" as const,
+  relations: [],
+  clauses: [{ n: 1, text: clause }],
+  ...(appliesTo ? { appliesTo } : {}),
+});
+
+test("a cross-check call gets in full only the decisions its tasks reach, plus the ones the amendment writes, and the rest by title", async () => {
+  const { batchAdrs } = await import("../src/conflicts");
+  const all = [
+    adr("ADR-0001", "Cited", "cited clause"),
+    adr("ADR-0002", "Scan files", "scan clause", ["src/main/scan/**"]),
+    adr("ADR-0003", "Unrelated", "unrelated clause"),
+    adr("ADR-0004", "New in this amendment", "new clause"),
+  ];
+  const t = { ...task("T-1", "src/main/scan/orchestrator.ts counts calls"), adrRefs: ["ADR-0001"] };
+  const text = batchAdrs(all as any, [t], ["ADR-0004"]);
+  for (const c of ["cited clause", "scan clause", "new clause"]) assert.ok(text.includes(c), c);
+  assert.ok(!text.includes("unrelated clause"));
+  assert.match(text, /BY TITLE ONLY[\s\S]*- ADR-0003: Unrelated/);
+});
+
+test("findConflicts with allAdrs sends the batch's decisions, not every decision", async () => {
+  const { deps: d, prompts } = deps({ conflicts: [] });
+  await findConflicts(d, { tag: "test.conflicts", requirements: R22, adrs: "IGNORED", allAdrs: [adr("ADR-0009", "Far away", "far clause")] as any, tasks: [T033] });
+  assert.ok(!prompts[0]!.includes("IGNORED"));
+  assert.ok(!prompts[0]!.includes("far clause"));
+  assert.match(prompts[0]!, /- ADR-0009: Far away/);
+});
