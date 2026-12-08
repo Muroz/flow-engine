@@ -83,6 +83,43 @@ export const runChecks =
     };
   };
 
+/**
+ * The merge gate's checks on the merged result, once a base that moved on
+ * was merged into the task's branch. They take the project's checks lock, as
+ * a round's checks do, and a failed command runs once more, so another run's
+ * suite can't fail the merge. In repo-dashboard, T-126, T-133 and T-134 each
+ * failed here while other runs' checks ran, and passed when run again alone.
+ * A failure names the command and its last lines.
+ */
+export async function recheckMerged(
+  deps: Pick<FlowDeps, "config">,
+  owner: string,
+  base: string,
+  dir: string,
+  log: (line: string) => void,
+  run: (command: string, cwd: string) => Promise<{ code: number; output: string }> = runCommand,
+): Promise<string | undefined> {
+  const { project, delivery } = deps.config;
+  let failed: string | undefined;
+  const suite = async () => {
+    for (const command of delivery.checks) {
+      log(`${base} moved on; running ${command} on the merged result`);
+      let { code, output } = await run(command, dir);
+      if (code !== 0 && delivery.rerunChecks !== false) {
+        log(`${command} failed; running it once more`);
+        ({ code, output } = await run(command, dir));
+      }
+      if (code !== 0) {
+        failed = `${command} failed: ${lastLines(output) || "no output"}`;
+        return;
+      }
+    }
+  };
+  if (delivery.checksLock === false || !project) await suite();
+  else await withChecksLock(project, owner, suite, (holder) => log(`waiting for ${holder}'s checks to finish`));
+  return failed;
+}
+
 /** One check as a line, such as "✓ pnpm test (4.2s)". */
 export const describeCheck = (r: CheckResult) =>
   `${{ passed: "✓", failed: "✗", "not run": "·" }[r.status]} ${r.command}${r.status === "not run" ? " (not run)" : ` (${r.seconds.toFixed(1)}s${r.rerun ? ", after a rerun" : ""})`}`;

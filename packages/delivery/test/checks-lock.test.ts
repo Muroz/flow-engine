@@ -41,3 +41,34 @@ test("a lock left by a dead run, a stale one or a garbled one is taken over; a l
   writeFileSync(path, "not json");
   assert.equal(tryLock(path, "T-005", now, () => true), undefined);
 });
+
+test("the merge gate's recheck waits for another run's checks, runs a failure once more and names the last lines", async (t) => {
+  const { recheckMerged } = await import("../src/nodes/run-checks");
+  const project = `test-recheck-${process.pid}`;
+  t.after(() => rmSync(join(checksLockPath(project), ".."), { recursive: true, force: true }));
+  const deps = (checks: string[], extra = {}) => ({ config: { project, delivery: { checks, ...extra } } }) as any;
+  const events: string[] = [];
+  const lines: string[] = [];
+  const other = withChecksLock(project, "T-140", async () => {
+    events.push("T-140 start");
+    await new Promise((r) => setTimeout(r, 200));
+    events.push("T-140 end");
+  });
+  await new Promise((r) => setTimeout(r, 30));
+  let calls = 0;
+  const flaky = async () => {
+    events.push("recheck");
+    return ++calls === 1 ? { code: 1, output: "timed out" } : { code: 0, output: "ok" };
+  };
+  assert.equal(await recheckMerged(deps(["pnpm test"]), "T-133", "main", "/x", (l) => lines.push(l), flaky), undefined, "passes on the rerun");
+  await other;
+  assert.deepEqual(events, ["T-140 start", "T-140 end", "recheck", "recheck"]);
+  assert.ok(lines.includes("waiting for T-140's checks to finish"));
+  assert.ok(lines.includes("pnpm test failed; running it once more"));
+
+  const failing = async () => ({ code: 1, output: "\n  ✗ jobs survive a restart\n  1 failed\n" });
+  assert.equal(
+    await recheckMerged(deps(["pnpm typecheck", "pnpm test"], { rerunChecks: false }), "T-126", "main", "/x", () => {}, async (c) => (c === "pnpm test" ? failing() : { code: 0, output: "" })),
+    "pnpm test failed: ✗ jobs survive a restart / 1 failed",
+  );
+});

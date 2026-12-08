@@ -7,7 +7,7 @@ import { baseMoved, mergeWorktree, pushForReview, removeWorktree, removeWorktree
 import type { DeliveryState, DeliveryUpdate } from "../state";
 import { appendJournal } from "../walkthrough";
 import { decisionNote, findingLabel, findingNote, openItems } from "./review";
-import { describeCheck, runCommand } from "./run-checks";
+import { describeCheck, recheckMerged, runCommand } from "./run-checks";
 import { gate, openDecisions, raisedLimit, roundOf, say } from "./shared";
 
 /**
@@ -152,13 +152,7 @@ export const approveMerge =
     if (statusFile?.inRepo && recordDone(statusFile.path, s.task, rewrite)) notes.push(`marked ${s.task.id} done`);
     if (landed && s.workdir) {
       // When the base moved on, the merged result is new code: the checks run on it again.
-      const verify = async (dir: string) => {
-        for (const command of deps.config.delivery.checks) {
-          say(config, `      ${s.base} moved on; running ${command} on the merged result`);
-          if ((await runCommand(command, dir)).code !== 0) return `${command} failed`;
-        }
-        return undefined;
-      };
+      const verify = (dir: string) => recheckMerged(deps, s.task.id, s.base, dir, (line) => say(config, `      ${line}`));
       const r = await mergeWorktree(deps.config.repoDir, s.workdir, s.task.id, s.base, `${s.task.id}: ${s.task.title}`, verify);
       landed = r.merged;
       mergedCommit = r.commit;
@@ -211,13 +205,7 @@ async function openForReview(deps: FlowDeps, s: DeliveryState, followUps: string
   if (deps.offline || !s.workdir) return { outcome: "pr-opened", log: [logEntry("delivery.approveMerge", { note: "pr, offline: nothing pushed" })] };
   const statusFile = taskStatusFile(deps, s.workdir);
   if (statusFile.inRepo && recordDone(statusFile.path, s.task, !!s.shape?.applied)) notes.push(`marked ${s.task.id} done in the branch`);
-  const verify = async (dir: string) => {
-    for (const command of deps.config.delivery.checks) {
-      say(config, `      ${s.base} moved on; running ${command} on the merged result`);
-      if ((await runCommand(command, dir)).code !== 0) return `${command} failed`;
-    }
-    return undefined;
-  };
+  const verify = (dir: string) => recheckMerged(deps, s.task.id, s.base, dir, (line) => say(config, `      ${line}`));
   const r = await pushForReview(deps.config.repoDir, s.workdir, s.task.id, s.base, `${s.task.id}: ${s.task.title}`, verify);
   if (!r.pushed) {
     const why = r.why ?? "the push failed";
