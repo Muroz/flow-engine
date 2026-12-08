@@ -34,7 +34,8 @@ type Checkpointed = {
 };
 
 /** Reads one answer at a time. Tests pass a scripted one. */
-export type Prompter = { ask(question: string): Promise<string>; close(): void };
+/** `ask` resolves undefined once input has ended, such as a pipe that ran dry. */
+export type Prompter = { ask(question: string): Promise<string | undefined>; close(): void };
 
 export type DriveOptions = {
   yes: boolean;
@@ -213,10 +214,20 @@ function autoPick(req: GateRequest, print: (line: string) => void): GateDecision
   return { decision: req.options[0]! };
 }
 
-/** Asks until the answer names a choice or its number. An empty line never counts as an answer. */
+/**
+ * Asks until the answer names a choice or its number. An empty line never
+ * counts as an answer. When input ends before the answer is whole, the gate
+ * pauses, so the run can be resumed; only optional notes may be left out.
+ */
 export async function choose(choices: string[], prompter: Prompter, print: (line: string) => void): Promise<GateDecision> {
+  const ended = (): GateDecision => {
+    print(`\n   no more input: pausing at this gate`);
+    return { decision: PAUSE };
+  };
   for (;;) {
-    const answer = (await prompter.ask("   choice: ")).trim();
+    const line = await prompter.ask("   choice: ");
+    if (line === undefined) return ended();
+    const answer = line.trim();
     const byNumber = /^\d+$/.test(answer) ? choices[Number(answer) - 1] : undefined;
     const decision = byNumber ?? choices.find((c) => c.toLowerCase() === answer.toLowerCase());
     if (!decision) {
@@ -226,12 +237,19 @@ export async function choose(choices: string[], prompter: Prompter, print: (line
     if (decision === BACK || decision === PAUSE) return { decision };
 
     if (CONFIRM.has(decision)) {
-      const sure = (await prompter.ask(`   ${decision} throws this work away. Are you sure? [y/N] `)).trim().toLowerCase();
+      const reply = await prompter.ask(`   ${decision} throws this work away. Are you sure? [y/N] `);
+      if (reply === undefined) return ended();
+      const sure = reply.trim().toLowerCase();
       if (sure !== "y" && sure !== "yes") continue;
     }
 
-    let notes = (await prompter.ask(NEEDS_NOTES.has(decision) ? "   notes: " : "   notes (optional): ")).trim();
-    while (NEEDS_NOTES.has(decision) && !notes) notes = (await prompter.ask(`   ${decision} needs notes. notes: `)).trim();
+    const needed = NEEDS_NOTES.has(decision);
+    let given = await prompter.ask(needed ? "   notes: " : "   notes (optional): ");
+    while (needed && !given?.trim()) {
+      if (given === undefined) return ended();
+      given = await prompter.ask(`   ${decision} needs notes. notes: `);
+    }
+    const notes = given?.trim() ?? "";
     return { decision, notes: notes || undefined };
   }
 }
@@ -243,7 +261,7 @@ export async function choose(choices: string[], prompter: Prompter, print: (line
 function terminalPrompter(): Prompter {
   let rl: Interface | undefined;
   const queued: string[] = [];
-  const waiting: ((line: string) => void)[] = [];
+  const waiting: ((line: string | undefined) => void)[] = [];
   let closed = false;
   const open = () => {
     if (rl) return;
@@ -251,7 +269,7 @@ function terminalPrompter(): Prompter {
     rl.on("line", (line) => (waiting.length ? waiting.shift()!(line) : queued.push(line)));
     rl.on("close", () => {
       closed = true;
-      while (waiting.length) waiting.shift()!("");
+      while (waiting.length) waiting.shift()!(undefined);
     });
   };
   return {
@@ -259,7 +277,7 @@ function terminalPrompter(): Prompter {
       open();
       stdout.write(question);
       if (queued.length) return Promise.resolve(queued.shift()!);
-      if (closed) throw new Error("No more input: the gate needs an answer.");
+      if (closed) return Promise.resolve(undefined);
       return new Promise((resolve) => waiting.push(resolve));
     },
     close() {

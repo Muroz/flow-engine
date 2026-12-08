@@ -71,7 +71,7 @@ For example, for a medium-risk task whose plan gate opens, this approves the pla
 printf 'approve\n\nmerge\n\n' | flows deliver --repo . --task T-001
 ```
 
-When input runs out at a gate, the run fails with `No more input: the gate needs an answer.`
+When input runs out before a gate's answer is whole, the run pauses at that gate, so `flows resume` can pick it up. Only optional notes may be left out: `printf 'approve\n'` approves with no notes.
 
 ### Pause and resume
 

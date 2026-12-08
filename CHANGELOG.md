@@ -4,6 +4,7 @@ What changed in the engine, newest first. Each entry ends with its commit.
 
 ## 2026-12-08
 
+- When input runs out at a gate, the run pauses there instead of failing with `No more input: the gate needs an answer.`, and `flows resume` picks it up. T-138's plan gate crashed this way when its run started with no input.
 - When the merge gate merges a newer base into a task's branch, its checks on the result take the project's checks lock and run a failed check once more, as a round's checks do. A failure now names the check and its last lines. In repo-dashboard, T-126, T-133 and T-134 failed at merge while other runs' checks ran, and each passed when run again alone.
 
 ## 2026-12-07

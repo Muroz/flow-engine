@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { choose, type Prompter } from "../src/drive";
 
-function scripted(...answers: string[]): Prompter & { asked: string[] } {
+function scripted(...answers: (string | undefined)[]): Prompter & { asked: string[] } {
   const asked: string[] = [];
   return {
     asked,
@@ -20,6 +20,15 @@ const quiet = () => {};
 
 test("an empty line is never an answer", async () => {
   assert.deepEqual(await choose(choices, scripted("", "approve", ""), quiet), { decision: "approve", notes: undefined });
+});
+
+test("input that ends pauses the gate, unless only optional notes are missing", async () => {
+  const lines: string[] = [];
+  assert.deepEqual(await choose(choices, scripted(undefined), (l) => lines.push(l)), { decision: "pause" });
+  assert.match(lines.join(""), /no more input: pausing/);
+  assert.deepEqual(await choose(choices, scripted("revise", undefined), quiet), { decision: "pause" }, "revise needs notes");
+  assert.deepEqual(await choose(choices, scripted("discard", undefined), quiet), { decision: "pause" }, "an unconfirmed discard");
+  assert.deepEqual(await choose(choices, scripted("approve", undefined), quiet), { decision: "approve", notes: undefined });
 });
 
 test("a number picks the choice in that position", async () => {
