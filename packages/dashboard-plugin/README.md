@@ -1,20 +1,20 @@
 # @flows/dashboard-plugin
 
-The repo dashboard's flow-engine plugin. It shows each engine project's tasks, open runs, recent deliveries, style experiment and doctor findings in [Repo Dashboard](https://github.com/Muroz/repo-dashboard), through plugin protocol version 1. Its views only read: they call no model, write nothing and, with `tasks.store: github`, read the task cache the last `flows` command left instead of calling GitHub. Its two actions run the engine: Deliver a task, whose gates you answer in the dashboard, and Run the checks.
+The repo dashboard's flow-engine plugin. It shows each engine project's tasks, open runs, recent deliveries, style experiment and doctor findings in [Repo Dashboard](https://github.com/Muroz/repo-dashboard), through plugin protocol version 1. Its views only read: they call no model, write nothing and, with `tasks.store: github`, read the task cache the last `flows` command left instead of calling GitHub. Its actions run the engine: Deliver a task, whose gates you answer in the dashboard, Run the checks, and Set up flows for a repo the engine doesn't know yet.
 
 ## Adding it to the dashboard
 
 1. Run `pnpm install` in the engine root. The plugin runs on the engine's own `tsx` and needs `node` on your `PATH`.
 2. In the dashboard, open Settings, Add plugin, and pick this folder, `packages/dashboard-plugin`. The review screen shows what it declares.
-3. Enable it. Repos with a `.flows.yaml` get its card slot and page.
+3. Enable it. Every repo gets its card slot and page. A repo without a `.flows.yaml` shows Flows not set up, with Set up flows in place of the other jobs.
 
-A copy added at protocol version 0 needs a new review: the dashboard disables it when its `describe` declares version 1, until you approve it again.
+The dashboard disables the plugin whenever its files change, such as after a `git pull` of the engine, until you review it again in Settings.
 
 ## What it shows
 
 | Where | View | What |
 |---|---|---|
-| Repo card | `card` | One badge: a run waiting at a gate first, then one running, then tasks in review, then tasks ready, and "All N tasks done" last. Open goes to the page. |
+| Repo card | `card` | One badge: a run waiting at a gate first, then one running, then tasks in review, then tasks ready, and "All N tasks done" last, or "Flows not set up" for a repo without a `.flows.yaml`. Open goes to the page. |
 | Repo page | `repo` | Task counts; open runs with what each gate asks, its spend and age, and the `flows resume` command for each; open tasks by state; the last 10 deliveries; the style experiment, when `experiments.enabled`; and the doctor's blocking and weakening findings with their fixes. |
 
 The card skips the git calls the page makes, since the dashboard asks for it on every Refresh. The page loads only when you open it (`statusOnRefresh: false`).
@@ -24,7 +24,10 @@ The card skips the git calls the page makes, since the dashboard asks for it on 
 | Action | Where | What it runs |
 |---|---|---|
 | `deliver` | Card and page | `flows deliver --task <task> --run-id <job id>`, with `--finish merge` or `pr` when you pick one and `--claude-code` unless the setting is on. The job id is the run's id, so `flows runs` and the terminal see the same run. |
-| `checks` | Page | `flows doctor --run-checks`: the repo's checks on its base in a scratch worktree, taking turns with deliveries' checks. It is the `sample` action that `plugin-check` runs. |
+| `checks` | Page | `flows doctor --run-checks`: the repo's checks on its base in a scratch worktree, taking turns with deliveries' checks. |
+| `setup` | Card and page of a repo without a `.flows.yaml` | Drafts a `.flows.yaml` the way `flows doctor --fix config` does and waits at a decision that shows it. Write saves exactly that draft at the repo root; Skip writes nothing. It is the `sample` action that `plugin-check` runs. |
+
+`deliver` and `checks` refuse a repo without a `.flows.yaml`.
 
 A delivery stops at each gate without input. The plugin turns the gate into a decision: its id is the gate's name, `reject`, `abort` and `discard` ask you to confirm, `revise`, `adjust` and `resolve` need notes, and `back` and `pause` stay in the terminal. Your answer runs `flows resume <run> --answer <choice> [--notes <text>]`, which carries the run on to its next gate or its end. Status reports each job's open gate in `openDecisions`, so the dashboard can answer it after a restart.
 

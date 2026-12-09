@@ -72,3 +72,30 @@ test("a job whose processes are gone stops once, unless it waits at a gate nobod
   assert.match((after[0] as { summary: string }).summary, /stopped without finishing/);
   assert.equal(jobEvents(answered, 2).length, 1, "logged once");
 });
+
+test("Set up flows drafts a .flows.yaml, shows it at a decision and writes it only on Write", async (t) => {
+  const { execFileSync } = await import("node:child_process");
+  const { existsSync, readFileSync } = await import("node:fs");
+  const { answerJob, isSetUp, openDecision, startSetup } = await import("../src/jobs");
+  const repo = mkdtempSync(join(tmpdir(), "flows-setup-"));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  writeFileSync(join(repo, "package.json"), JSON.stringify({ name: "demo", scripts: { test: "node -e 1" } }));
+  execFileSync("git", ["init", "-q"], { cwd: repo });
+
+  const skipped = startSetup(repo);
+  assert.equal(openDecision(skipped)?.id, "write-config");
+  answerJob(skipped, "write-config", "skip", undefined);
+  assert.equal(existsSync(join(repo, ".flows.yaml")), false, "Skip writes nothing");
+  assert.equal(jobEvents(skipped, 0).at(-1)?.kind === "done" && (jobEvents(skipped, 0).at(-1) as any).summary, "Skipped. Nothing was written.");
+
+  const job = startSetup(repo);
+  const decision = openDecision(job)!;
+  assert.deepEqual(decision.options.map((o) => o.id), ["write", "skip"]);
+  assert.equal(decision.jobName, "Set up flows");
+  assert.throws(() => answerJob(job, "write-config", "merge", undefined), /takes write, skip/);
+  answerJob(job, "write-config", "write", undefined);
+  assert.ok(isSetUp(repo));
+  assert.ok(decision.summary.includes(readFileSync(join(repo, ".flows.yaml"), "utf8").trimEnd()), "it writes what the decision showed");
+  assert.equal((jobEvents(job, 0).at(-1) as any).summary, "Wrote .flows.yaml. Review its checks, then use Run the checks.");
+  assert.throws(() => startSetup(repo), /already has a .flows.yaml/);
+});

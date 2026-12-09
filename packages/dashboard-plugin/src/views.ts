@@ -91,7 +91,21 @@ export type RepoData = {
   findings: Finding[];
   repoArg: string;
   now?: number;
+  /** False for a repo with no `.flows.yaml`, whose page offers Set up flows in place of the jobs. */
+  setUp?: boolean;
 };
+
+/** The card of a repo with no `.flows.yaml`: the engine can't plan or deliver there yet. */
+export function notSetUpCard(): Status {
+  return {
+    protocolVersion: 1,
+    primitives: [{ type: "badge", tone: "neutral", label: "Flows not set up" }],
+    actions: [
+      { label: "Open", target: { page: "flow-repo" } },
+      { label: "Set up flows", target: { run: "setup" } },
+    ],
+  };
+}
 
 /** The repo page: what waits for you, the tasks, recent deliveries, the style experiment and what the doctor found. */
 export function repoStatus(d: RepoData): Status {
@@ -173,9 +187,11 @@ export function repoStatus(d: RepoData): Status {
   return {
     protocolVersion: 1,
     primitives: p,
-    actions: [
-      { label: "Deliver a task", target: { run: "deliver" } },
-      { label: "Run the checks", target: { run: "checks" } },
-    ],
+    actions: d.setUp === false
+      ? [{ label: "Set up flows", target: { run: "setup" } }]
+      : [
+          { label: "Deliver a task", target: { run: "deliver" } },
+          { label: "Run the checks", target: { run: "checks" } },
+        ],
   };
 }

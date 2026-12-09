@@ -1,7 +1,8 @@
 /**
  * The plugin's jobs, protocol version 1. A job is one engine command that the
  * dashboard started: a delivery, whose job id is the engine's run id, or a
- * check of the repo's base. The engine does the work in a detached process
+ * check of the repo's base, or the setup of a repo the engine doesn't know
+ * yet. The engine does the work in a detached process
  * group and writes its own event log; this file starts those processes, turns
  * the engine's events into the protocol's, answers gates through
  * `flows resume --answer` and stops a job on cancel.
@@ -13,7 +14,8 @@
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ENGINE_ROOT, newRunId, type GateRequest } from "@flows/core";
+import { ENGINE_ROOT, loadConfig, newRunId, type GateRequest } from "@flows/core";
+import { diagnose, draftConfig } from "@flows/delivery";
 import { eventLog, readEvents, type RunEvent } from "@flows/cli/src/events";
 import { findRun, saveRun } from "@flows/cli/src/runs";
 
@@ -27,7 +29,7 @@ const NEEDS_NOTES = new Set(["revise", "adjust", "resolve"]);
 /** Choices that only make sense in the terminal. */
 const TERMINAL_ONLY = new Set(["back", "pause"]);
 
-export type JobKind = "deliver" | "checks";
+export type JobKind = "deliver" | "checks" | "setup";
 export type JobRecord = {
   jobId: string;
   kind: JobKind;
@@ -39,6 +41,8 @@ export type JobRecord = {
   /** The engine seq of the last decision answered, so a resume that dies before it logs anything counts as stopped. */
   answeredSeq?: number;
   startedAt: string;
+  /** A setup job's drafted `.flows.yaml` and where it goes, kept so the answer writes exactly what the decision showed. */
+  draft?: { file: string; text: string };
 };
 
 export type ProtocolEvent = { seq: number; time: string; jobId: string } & (
@@ -79,7 +83,10 @@ export function openDecision(job: JobRecord): Decision | undefined {
 }
 
 /** The name a job's decisions carry: a delivery's task. */
-export const jobName = (job: JobRecord) => (job.kind === "deliver" ? job.jobId.match(/-deliver-(.+)$/)?.[1] : undefined);
+export const jobName = (job: JobRecord) => (job.kind === "deliver" ? job.jobId.match(/-deliver-(.+)$/)?.[1] : job.kind === "setup" ? "Set up flows" : undefined);
+
+/** Whether the engine knows the repo: it has a `.flows.yaml` at its root. */
+export const isSetUp = (repo: string) => existsSync(join(repo, ".flows.yaml"));
 
 /** Reads a job's record, or undefined for an id the plugin never started. */
 export function loadJob(jobId: string): JobRecord | undefined {
@@ -145,7 +152,7 @@ export function toProtocol(events: RunEvent[], jobId: string, jobName?: string):
       const node = line.match(NODE_LINE)?.[1];
       if (node && PHASES[node]) out.push({ ...base, seq: base.seq + 1, kind: "progress", phase: PHASES[node] });
     } else if (e.kind === "decision") out.push({ ...base, kind: "decision", decision: toDecision(e.request, jobName) });
-    else if (e.kind === "done") out.push({ ...base, kind: "done", outcome: outcomeOf(e.outcome), summary: e.outcome === "cancelled" ? (e.summary ?? "Cancelled.") : [e.outcome, e.summary].filter(Boolean).join(", ") });
+    else if (e.kind === "done") out.push({ ...base, kind: "done", outcome: outcomeOf(e.outcome), summary: e.outcome === "cancelled" || e.outcome === "done" ? (e.summary ?? capital(e.outcome)) : [e.outcome, e.summary].filter(Boolean).join(", ") });
     else out.push({ ...base, kind: "done", outcome: "failed", summary: e.error });
   }
   return out;
@@ -284,12 +291,51 @@ export async function workChecks(jobId: string): Promise<void> {
 }
 
 /**
+ * Drafts a `.flows.yaml` the way `flows doctor --fix config` does and waits
+ * at a decision that shows it. Nothing is written until the answer is Write.
+ * The draft takes a second or two, so it runs inside the `run` call.
+ */
+export function startSetup(repo: string): JobRecord {
+  if (isSetUp(repo)) throw new Error(`${repo} already has a .flows.yaml.`);
+  const jobId = newRunId("setup");
+  const config = loadConfig(repo);
+  const report = diagnose(config, config.delivery.base ?? "main");
+  const draft = draftConfig(undefined, config, report.detected, report.suggestedBase);
+  const job: JobRecord = { jobId, kind: "setup", repo, eventsDir: jobDir(jobId), startedAt: new Date().toISOString(), draft: { file: join(config.artifactsDir, ".flows.yaml"), text: draft.text } };
+  mkdirSync(job.eventsDir, { recursive: true });
+  saveJob(job);
+  const log = eventLog(job.eventsDir);
+  log.log(`Detected: ${report.detected.ecosystems.join(", ") || "no ecosystem the doctor recognises"}`);
+  if (report.detected.checks.length) log.log(`Suggested checks: ${report.detected.checks.join(", ")}`);
+  log.decision({
+    gate: "write-config",
+    title: "Write .flows.yaml?",
+    summary: `The doctor drafted this config for the repo from what it found. Write puts it at the repo root and changes nothing else; review its checks after.\n\n\`\`\`yaml\n${draft.text.trimEnd()}\n\`\`\``,
+    options: ["write", "skip"],
+  });
+  return job;
+}
+
+/** A setup job's answer: Write saves the draft it showed, Skip ends with nothing written. */
+function answerSetup(job: JobRecord, choice: string): JobRecord {
+  const log = eventLog(job.eventsDir);
+  if (choice === "write") {
+    if (isSetUp(job.repo)) log.failed("A .flows.yaml appeared since the draft, so nothing was written.");
+    else {
+      writeFileSync(job.draft!.file, job.draft!.text);
+      log.done("done", "Wrote .flows.yaml. Review its checks, then use Run the checks.");
+    }
+  } else log.done("done", "Skipped. Nothing was written.");
+  return job;
+}
+
+/**
  * Answers the gate a delivery waits at, through `flows resume --answer`,
  * which carries the run on to its next gate or its end. Refuses an answer to
  * any decision but the open one, or a choice it doesn't offer.
  */
 export function answerJob(job: JobRecord, decisionId: string, choice: string, notes: string | undefined): JobRecord {
-  if (job.kind !== "deliver") throw new Error(`Job ${job.jobId} asks no questions.`);
+  if (job.kind === "checks") throw new Error(`Job ${job.jobId} asks no questions.`);
   const events = readEvents(job.eventsDir);
   const last = events.at(-1);
   if (last?.kind !== "decision" || last.seq <= (job.answeredSeq ?? 0) || groupAlive(job.pgid)) throw new Error(`Job ${job.jobId} isn't waiting for an answer.`);
@@ -297,6 +343,7 @@ export function answerJob(job: JobRecord, decisionId: string, choice: string, no
   if (open.id !== decisionId) throw new Error(`Job ${job.jobId} waits at ${open.id}, not ${decisionId}.`);
   if (!open.options.some((o) => o.id === choice)) throw new Error(`${open.id} takes ${open.options.map((o) => o.id).join(", ")}, not ${choice}.`);
   if (NEEDS_NOTES.has(choice) && !notes?.trim()) throw new Error(`${choice} needs notes.`);
+  if (job.kind === "setup") return answerSetup({ ...job, answeredSeq: last.seq }, choice);
   // The run keeps the options it started with, its models among them.
   const pgid = startDetached(job.jobId, ["resume", job.jobId, "--answer", choice, ...(notes?.trim() ? ["--notes", notes] : [])]);
   const answered = { ...job, pgid, answeredSeq: last.seq };

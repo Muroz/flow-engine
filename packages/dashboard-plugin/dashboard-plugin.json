@@ -1,7 +1,7 @@
 {
   "id": "flow-engine",
   "name": "Flow engine",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "protocolVersion": 1,
   "command": "bin/flows-dashboard",
   "contributions": [
@@ -9,24 +9,14 @@
       "kind": "repo.card",
       "id": "flow-card",
       "title": "Flow",
-      "view": "card",
-      "when": {
-        "files": [
-          ".flows.yaml"
-        ]
-      }
+      "view": "card"
     },
     {
       "kind": "repo.page",
       "id": "flow-repo",
       "title": "Flow",
       "view": "repo",
-      "statusOnRefresh": false,
-      "when": {
-        "files": [
-          ".flows.yaml"
-        ]
-      }
+      "statusOnRefresh": false
     },
     {
       "kind": "settings.section",
@@ -74,12 +64,19 @@
       "cancellable": true
     },
     {
+      "id": "setup",
+      "label": "Set up flows",
+      "scope": "repo",
+      "confirm": "Drafts a .flows.yaml from what the doctor finds in the repo, shows it, and writes it only if you pick Write.",
+      "cancellable": true,
+      "sample": true
+    },
+    {
       "id": "checks",
       "label": "Run the checks",
       "scope": "repo",
       "confirm": "Run the repo's checks on its base branch in a scratch worktree? They take turns with any delivery's checks.",
-      "cancellable": true,
-      "sample": true
+      "cancellable": true
     }
   ]
 }
