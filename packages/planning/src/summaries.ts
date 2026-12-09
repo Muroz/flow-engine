@@ -152,11 +152,11 @@ export function unenforcedRules(criteria: string[]): string[] {
 /** A file under the ADR folder, such as `docs/adr/0014-a-fetch-is-refused.md`, by its number. */
 const ADR_FILE = /\badr\/(\d{4})-[\w.-]*\.md\b/gi;
 /** The parts of an existing ADR a later change may touch. */
-const ADR_LINKS = /\b(Status|Relations|Amended by|Superseded by|Supersedes|Amends)\b/;
+const ADR_LINKS = /\b(Status|Relations|Amended by|Superseded by|Supersedes|Amends|front matter|amended-by|superseded-by)\b/;
 
 /**
- * The criteria that change an existing ADR's file anywhere but its Status or
- * Relations. Delivery never edits an ADR's Context, Decision or
+ * The criteria that change an existing ADR's file anywhere but its status or
+ * relations in the front matter. Delivery never edits an ADR's Context, Decision or
  * Consequences, so such a criterion can't pass: the agent writes an amending
  * ADR and the review fails the task each round. T-050 in repo-dashboard spent
  * three rounds that way. `existing` holds the ids of ADRs already on disk.

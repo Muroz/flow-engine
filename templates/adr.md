@@ -1,12 +1,8 @@
-# {{id}}: {{title}}
+---
+{{frontMatter}}
+---
 
-Date: {{date}}{{applies}}
-
-## Status
-{{status}}
-
-## Relations
-{{relations}}
+# {{title}}
 
 ## Context
 {{context}}

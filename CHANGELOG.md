@@ -7,6 +7,7 @@ What changed in the engine, newest first. Each entry ends with its commit.
 - The repo dashboard's plugin speaks protocol version 1. A repo's card and page get Deliver a task, which runs `flows deliver` for the task you name and waits at each gate for your answer in the dashboard, and the page gets Run the checks, `flows doctor --run-checks` as a job. Cancel stops a job's whole process group; a cancelled delivery keeps its worktree and branch, and `flows resume` still picks it up. Every model runs on Claude Code unless you turn on the plugin's "Use the models in .flows.yaml" setting.
 - `flows deliver --run-id <id>` names a new run.
 - `flows doctor --run-checks` removes its scratch worktree when it is stopped with SIGTERM or SIGINT, not only when the checks finish.
+- ADRs keep their metadata in YAML front matter, as MADR's ADR-0013 lays it out: `status` and `date`, then the engine's `applies-to` and `relations`, so other tools can sort and query them. The body keeps only `# <title>`, Context, Decision and Consequences; the number lives in the file name. The engine still reads ADRs with a `Date:` line and Status and Relations sections, and `flows doctor` flags them. To upgrade a repo, run `flows doctor --fix adrs` and then again with `--write`; it moves the metadata without a model call. A status with extra words, such as "Accepted on 2026-11-20", keeps only its first word.
 
 ## 2026-12-08
 

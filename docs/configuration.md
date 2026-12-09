@@ -79,7 +79,7 @@ conventions:
 |---|---|---|
 | `project` | The repo folder's name | Names the run folder, `runs/<project>/`, and the worktree folder. Keep it unique across projects. |
 | `artifacts` | The folder holding `.flows.yaml` | The folder the document paths below are relative to. A relative path resolves against the folder holding `.flows.yaml`. |
-| `paths.adrs` | `docs/flow/adr`; a repo not moved yet keeps `docs/adr`, `.flows/adr` or another tool's ADR folder such as `docs/decisions` | Where ADRs live. The engine reads other tools' formats too, such as adr-tools and MADR; `flows doctor` says which files aren't in its template. An ADR's optional `Applies to:` line, under its date, lists globs for the files it governs; see [ADR disclosure](#adr-disclosure). |
+| `paths.adrs` | `docs/flow/adr`; a repo not moved yet keeps `docs/adr`, `.flows/adr` or another tool's ADR folder such as `docs/decisions` | Where ADRs live. The engine reads other tools' formats too, such as adr-tools and MADR; `flows doctor` says which files aren't in its template. An ADR's optional `applies-to` front matter key lists globs for the files it governs; see [ADR disclosure](#adr-disclosure). |
 | `paths.prd` | `docs/flow/prd.md`, or `docs/prd.md` or `.flows/prd.md` in a repo not moved yet | The PRD. Optional: planning works from the code and your requests without one. |
 | `paths.tasks` | `docs/flow/tasks.yaml`, or `plan/tasks.yaml` or `.flows/tasks.yaml` in a repo not moved yet | The task list, with `tasks.store: file`. Delivery creates it when it first records an ad hoc task. |
 | `paths.feedback` | `feedback/` beside the task list, or `plan/` beside `plan/tasks.yaml` | Feedback files and the amend's feedback maps. A map is named after its feedback file with `.map.md`. |
@@ -197,11 +197,11 @@ A repo planned before `docs/flow/` keeps working from its old paths. `flows doct
 
 A step gets in full only the ADRs it needs, and the rest by title, with each one's path:
 
-- **The coding agent and the planner:** the ADRs the task cites or its text names, and the ones whose `Applies to:` globs match a path the task names.
+- **The coding agent and the planner:** the ADRs the task cites or its text names, and the ones whose `applies-to` globs match a path the task names.
 - **Reviewers and the verifier:** the same, matched against the files the change touches, plus any ADR a finding cites.
 - **Planning and the amend:** every ADR in force, since they check new work against all of them.
 
-An ADR without an `Applies to:` line reaches a review only when the task cites it or its criteria or a finding name it. `flows doctor` counts those ADRs. Planning drafts the line for new ADRs.
+An ADR without `applies-to` reaches a review only when the task cites it or its criteria or a finding name it. `flows doctor` counts those ADRs. Planning drafts the key for new ADRs.
 
 ## Tasks as GitHub issues
 

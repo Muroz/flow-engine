@@ -1,12 +1,10 @@
-# ADR-0001: All database access goes through the repository layer
+---
+status: accepted
+date: 2026-10-09
+relations: []
+---
 
-Date: 2026-10-09
-
-## Status
-Accepted
-
-## Relations
-None.
+# All database access goes through the repository layer
 
 ## Context
 Queries were scattered across route handlers, which made them hard to test and easy to get wrong.

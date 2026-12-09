@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { adrBrief, allAdrs, checkAdrs, clauseRefs, parseAdrText, parseRelations, renderAdr, resolveAdrs, type AdrRef, type AdrRelation, type AdrStatus } from "../src";
+import { adrBrief, allAdrs, checkAdrs, clauseRefs, parseAdrText, parseRelations, renderAdr, resolveAdrs, toFrontMatter, type AdrRef, type AdrRelation, type AdrStatus } from "../src";
 
 const adr = (id: string, status: AdrStatus, ...relations: AdrRelation[]): AdrRef => ({
   id,
@@ -97,13 +97,18 @@ test("renderAdr fills the template, and the result parses back with no format pr
     id: "ADR-0006",
     title: "Scanned repos are untrusted",
     date: "2026-11-15",
-    relations: [{ kind: "Amends", id: "ADR-0001", file: "0001-git.md", clauses: [2], note: "allows reading config files" }],
+    relations: [{ kind: "Amends", id: "ADR-0001", clauses: [2], note: "allows reading config files" }],
     context: "Repos can name commands in their config.",
     clauses: ["git never runs a program a repo names.", "Overrides go through runGit only."],
     consequences: "Each new git command needs a check.",
   });
-  assert.match(text, /^# ADR-0006: Scanned repos are untrusted\n\nDate: 2026-11-15\n\n## Status\nProposed\n/);
-  assert.match(text, /- Amends \[ADR-0001\]\(0001-git\.md\) clause 2: allows reading config files/);
+  assert.equal(
+    text.split("\n# ")[0],
+    "---\nstatus: proposed\ndate: 2026-11-15\nrelations:\n  - kind: amends\n    adr: ADR-0001\n    clauses: [2]\n    note: allows reading config files\n---\n",
+  );
+  assert.match(text, /\n---\n\n# Scanned repos are untrusted\n\n## Context\n/, "the number lives only in the file name");
+  assert.equal(parseAdrText(text, "docs/adr/0006-untrusted.md").id, "ADR-0006");
+  assert.equal(parseAdrText(text, "docs/adr/0006-untrusted.md").title, "Scanned repos are untrusted");
   assert.match(text, /## Decision\n1\. git never runs a program a repo names\.\n2\. Overrides go through runGit only\./);
   const parsed = parseAdrText(text, "docs/adr/0006-untrusted.md");
   assert.equal(parsed.formatProblems, undefined);
@@ -117,10 +122,22 @@ test("parseAdrText reports where a file departs from the template", () => {
   const parsed = parseAdrText(legacy, "docs/adr/0003-old.md");
   assert.deepEqual(parsed.clauses, [{ n: 1, text: "One prose rule.\n\n### Exception\nA carve-out." }], "prose still reaches reviewers, as clause 1");
   assert.deepEqual(parsed.formatProblems, [
-    'no "Date: YYYY-MM-DD" line under the title',
-    "sections must be Status, Relations, Context, Decision, Consequences, in that order; found Status, Context, Decision, Consequences",
+    'the metadata is in the body; it belongs in YAML front matter, which "flows doctor --fix adrs" writes',
+    "the front matter has no date",
     "the Decision must be a numbered list of clauses",
   ]);
+  const front = (meta: string) => parseAdrText(`---\n${meta}\n---\n\n# Old style\n\n## Context\nWhy.\n\n## Decision\n1. Rule.\n\n## Consequences\nCosts.\n`, "docs/adr/0003-old.md").formatProblems;
+  assert.equal(front("status: accepted\ndate: 2026-10-09\nrelations: []"), undefined);
+  assert.deepEqual(front("status: done\ndate: 9 Oct\nrelations:\n  - kind: replaces\n    adr: ADR-0001"), [
+    'the status "done" isn\'t proposed, accepted, superseded or deprecated',
+    'the date "9 Oct" is not YYYY-MM-DD',
+    'relations holds an entry that isn\'t a relation: {"kind":"replaces","adr":"ADR-0001"}',
+  ]);
+  assert.deepEqual(front("status: accepted\ndate: 2026-10-09"), ['the front matter has no relations; write "relations: []" when there are none']);
+  const numbered = parseAdrText("---\nstatus: accepted\ndate: 2026-10-09\nrelations: []\n---\n\n# ADR-0003: Old style\n\n## Context\nWhy.\n\n## Decision\n1. Rule.\n\n## Consequences\nCosts.\n", "docs/adr/0003-old.md");
+  assert.deepEqual(numbered.formatProblems, ['the heading "ADR-0003: Old style" repeats the number; write "# <title>", since the file name gives ADR-0003']);
+  assert.equal(parseAdrText("---\nstatus: accepted\ndate: 2026-10-09\nrelations: []\n---\n\n# 3 retries at most\n", "docs/adr/0003-r.md").title, "3 retries at most");
+  assert.deepEqual(front("id: [unclosed"), ["the front matter isn't valid YAML: " + front("id: [unclosed")![0]!.split(": ").slice(1).join(": ")]);
   const gap = parseAdrText(legacy.replace("One prose rule.\n\n### Exception\nA carve-out.", "1. First.\n   Continues here.\n3. Third.\nStray text."), "docs/adr/0003-old.md");
   assert.deepEqual(gap.clauses, [{ n: 1, text: "First. Continues here." }, { n: 3, text: "Third." }]);
   assert.ok(gap.formatProblems!.includes("clause 3 is out of order; number clauses 1, 2, 3 and so on"));
@@ -142,7 +159,7 @@ test("allAdrs reads numbered files only and parses status and relations", (t) =>
   writeFileSync(join(dir, "docs/adr/README.md"), "# How we write ADRs");
   writeFileSync(
     join(dir, "docs/adr/0002-new.md"),
-    "# ADR-0002: New rule\n\nDate: 2026-10-09\n\n## Status\nAccepted on 2026-10-09\n\n## Relations\n- Supersedes [ADR-0001](0001-old.md)\n\n## Context\nWhy.\n\n## Decision\n1. Do the new thing.\n\n## Consequences\nCosts.\n",
+    "---\nstatus: accepted\ndate: 2026-10-09\nrelations:\n  - kind: supersedes\n    adr: ADR-0001\n---\n\n# New rule\n\n## Context\nWhy.\n\n## Decision\n1. Do the new thing.\n\n## Consequences\nCosts.\n",
   );
   const [only] = allAdrs({ artifactsDir: dir } as any);
   assert.equal(allAdrs({ artifactsDir: dir } as any).length, 1);
@@ -150,4 +167,22 @@ test("allAdrs reads numbered files only and parses status and relations", (t) =>
   assert.deepEqual(only!.relations, [{ kind: "Supersedes", id: "ADR-0001" }]);
   assert.deepEqual(only!.clauses, [{ n: 1, text: "Do the new thing." }]);
   assert.equal(only!.formatProblems, undefined);
+});
+
+test("toFrontMatter moves an older ADR's metadata into front matter and keeps the rest", () => {
+  const legacy =
+    "# ADR-0002: New rule\n\nDate: 2026-10-09\nApplies to: src/db/**, scripts/*.mts\n\n## Status\nSuperseded by [ADR-0003](0003-x.md)\n\n## Relations\n- Supersedes [ADR-0001](0001-old.md): replaces it whole\n- Amends [ADR-0004](0004-y.md) clauses 2, 3\n\n## Context\nWhy.\n\n## Decision\n1. Do the new thing.\n   Even on Sundays.\n\n## Consequences\nCosts.\n";
+  const moved = toFrontMatter(legacy, "docs/adr/0002-new.md");
+  assert.equal(
+    moved,
+    "---\nstatus: superseded\ndate: 2026-10-09\napplies-to: [src/db/**, scripts/*.mts]\nrelations:\n  - kind: supersedes\n    adr: ADR-0001\n    note: replaces it whole\n  - kind: amends\n    adr: ADR-0004\n    clauses: [2, 3]\n  - kind: superseded-by\n    adr: ADR-0003\n---\n\n# New rule\n\n## Context\nWhy.\n\n## Decision\n1. Do the new thing.\n   Even on Sundays.\n\n## Consequences\nCosts.\n",
+  );
+  const before = parseAdrText(legacy, "docs/adr/0002-new.md");
+  const after = parseAdrText(moved, "docs/adr/0002-new.md");
+  assert.equal(after.formatProblems, undefined);
+  for (const key of ["id", "title", "date", "status", "appliesTo", "clauses"] as const) assert.deepEqual(after[key], before[key], key);
+  assert.deepEqual(after.relations, [...before.relations, { kind: "Superseded by", id: "ADR-0003" }], "the replacement named under Status becomes a relation");
+  assert.equal(toFrontMatter(moved, "docs/adr/0002-new.md"), moved, "a file with front matter stays as it is");
+  const foreign = "# 1. Use Postgres\n\n## Status\n\nAccepted\n";
+  assert.equal(toFrontMatter(foreign, "docs/adr/0001-pg.md"), foreign, "another tool's ADR needs the model");
 });

@@ -94,12 +94,12 @@ test("an ADR's Applies to globs decide whether a step gets it in full or by titl
   assert.equal(globMatch("scripts/check-*.mts", "scripts/check-git-boundaries.mts"), true);
   assert.equal(globMatch("**/*.test.ts", "test/a.test.ts"), true);
   const text = renderAdr({ id: "ADR-0053", title: "Fewer git calls", date: "2026-12-06", context: "c", clauses: ["Every detail is read fresh."], consequences: "x", appliesTo: ["src/main/scan/**", "src/main/git/**"] });
-  assert.match(text, /^Date: 2026-12-06\nApplies to: src\/main\/scan\/\*\*, src\/main\/git\/\*\*$/m);
+  assert.match(text, /^applies-to: \[src\/main\/scan\/\*\*, src\/main\/git\/\*\*\]$/m);
   const scan = parseAdrText(text, "/r/docs/flow/adr/0053-fewer.md");
   assert.deepEqual(scan.appliesTo, ["src/main/scan/**", "src/main/git/**"]);
   const ui = parseAdrText(renderAdr({ id: "ADR-0019", title: "Skeletons", date: "2026-12-01", context: "c", clauses: ["Reserve size."], consequences: "x", appliesTo: ["src/renderer/**"] }), "/r/docs/flow/adr/0019-sk.md");
   const plain = parseAdrText(renderAdr({ id: "ADR-0001", title: "Read-only git", date: "2026-11-30", context: "c", clauses: ["Never write."], consequences: "x" }), "/r/docs/flow/adr/0001-ro.md");
-  assert.equal(plain.appliesTo, undefined, "no line, no globs");
+  assert.equal(plain.appliesTo, undefined, "no key, no globs");
   const all = [plain, ui, scan];
   assert.deepEqual(relevantAdrs(all, { files: ["src/main/scan/pool.ts"] }).map((a) => a.id), ["ADR-0053"]);
   assert.deepEqual(relevantAdrs(all, { cited: ["ADR-0001"], text: "breaks ADR-0019 clause 1" }).map((a) => a.id), ["ADR-0001", "ADR-0019"]);

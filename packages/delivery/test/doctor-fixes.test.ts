@@ -56,15 +56,18 @@ test("draftConventions reads the repo through its tools and keeps only conventio
   assert.match(seen[0]!.user, /docs\/code-style\.md/, "existing docs are named so they are cited, not restated");
 });
 
-test("convertAdrs rewrites only ADRs outside the template, keeping their id and file", async (t) => {
+test("convertAdrs rewrites ADRs outside the template, keeping their id and file, and moves older engine ADRs without a model", async (t) => {
   const dir = project(t, {
     ".flows.yaml": "paths:\n  adrs: docs/decisions\n",
     "docs/decisions/0001-use-postgres.md": "# 1. Use Postgres\n\n## Status\n\nAccepted\n\n## Decision\n\nWe use Postgres for orders and users.\n",
-    "docs/decisions/0002-ok.md": "# ADR-0002: Fine\n\nDate: 2024-01-01\n\n## Status\nAccepted\n\n## Relations\nNone.\n\n## Context\nX.\n\n## Decision\n1. Y.\n\n## Consequences\nZ.\n",
+    "docs/decisions/0002-old.md": "# ADR-0002: Fine\n\nDate: 2024-01-01\n\n## Status\nAccepted\n\n## Relations\nNone.\n\n## Context\nX.\n\n## Decision\n1. Y.\n\n## Consequences\nZ.\n",
+    "docs/decisions/0003-ok.md": "---\nstatus: accepted\ndate: 2024-01-01\nrelations: []\n---\n\n# Fine\n\n## Context\nX.\n\n## Decision\n1. Y.\n\n## Consequences\nZ.\n",
   });
   const { deps, seen } = withModel(dir, () => ({ title: "Use Postgres", status: "Accepted", context: "We need a database.", clauses: ["Orders live in Postgres.", "Users live in Postgres."], consequences: "One database to run." }));
   const { converted } = await convertAdrs(deps, "2026-12-04");
-  assert.equal(seen.length, 1, "the ADR already in the template isn't sent");
+  assert.equal(seen.length, 1, "only the other tool's ADR goes to the model");
+  assert.deepEqual(converted.map((c) => c.path), ["docs/decisions/0001-use-postgres.md", "docs/decisions/0002-old.md"], "the ADR already in the template stays as it is");
+  assert.equal(converted[1]!.text, "---\nstatus: accepted\ndate: 2024-01-01\nrelations: []\n---\n\n# Fine\n\n## Context\nX.\n\n## Decision\n1. Y.\n\n## Consequences\nZ.\n");
   assert.equal(converted[0]!.path, "docs/decisions/0001-use-postgres.md");
   const adr = parseAdrText(converted[0]!.text, join(dir, converted[0]!.path));
   assert.equal(adr.id, "ADR-0001");

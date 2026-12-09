@@ -38,7 +38,7 @@ Each generative node has one Markdown prompt here, so you can read, diff and tes
 
 Every prompt except `delivery/walkthrough.md` asks for a single JSON object, the review specialists through `review/_output.md`, and the node parses it with `parseJsonReply`. If you change the JSON shape in a prompt, change the parsing in the node too. The walkthrough prompt asks for Markdown, and the merge gate shows its `## In short` and `## How it works` sections, so keep both headings.
 
-`templates/adr.md`, at the engine root, is the ADR template rather than a prompt. `renderAdr` fills it for planning, and the coding agent gets it with each slot explained. Its placeholders are `id`, `title`, `date`, `status`, `relations`, `context`, `clauses` and `consequences`.
+`templates/adr.md`, at the engine root, is the ADR template rather than a prompt. `renderAdr` fills it for planning, and the coding agent gets it with each slot explained. Its placeholders are `frontMatter`, `title`, `context`, `clauses` and `consequences`. `renderAdr` writes `frontMatter` as YAML, so a title with a colon stays valid.
 
 The Claude Code agent's prompt isn't here. `agentPrompt` in `packages/delivery/src/nodes/implement.ts` builds it from the task, because it is mostly data.
 

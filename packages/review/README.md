@@ -68,7 +68,7 @@ The caller passes `input`, a `ReviewInput`:
 1. It leaves generated files out of the diff. `reviewIgnore` joins `DEFAULT_REVIEW_IGNORE` from `packages/core/src/config.ts` with your `review.ignore` patterns. The defaults are lock files (`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `bun.lockb`, `Cargo.lock`, `poetry.lock` and `go.sum`), minified files (`*.min.js`, `*.min.css`), source maps (`*.map`), snapshots (`*.snap`) and anything under `dist/`, `build/`, `.next/` or `coverage/`. A pattern without a slash matches a file's name in any folder. The delivery flow's walkthrough leaves out the same files.
 2. It puts a line at the top of the diff that names the files it left out, so reviewers don't report them as missing.
 3. It filters `delta` the same way.
-4. It loads every ADR in force, and picks the ones the reviewers get in full with `relevantAdrs`: the ones the task cites (following "Superseded by" links), the ones its criteria name and the ones whose `Applies to:` globs match a changed file. Specialists see the rest by title through `adrIndex`. Without a task, the reviewers get every ADR in force. A task that cited none used to get them all.
+4. It loads every ADR in force, and picks the ones the reviewers get in full with `relevantAdrs`: the ones the task cites (following "Superseded by" links), the ones its criteria name and the ones whose `applies-to` globs match a changed file. Specialists see the rest by title through `adrIndex`. Without a task, the reviewers get every ADR in force. A task that cited none used to get them all.
 5. It notes the ADRs the diff itself adds, as new files under `docs/flow/adr/`. See [Anchors](#anchors).
 6. It reads each file `standards` lists. It warns about a missing file and skips it.
 7. In a later round with `review.laterRounds: changed`, it narrows the diff reviewers read to the files the round changed. See [Later rounds](#later-rounds).
@@ -122,7 +122,7 @@ With `models.verifierMinor` set to a model other than `models.verifier`, `review
 
 Each call's prompt holds, in order:
 
-1. The ADRs this call's findings need, by clause: the ones the task cites, the ones its criteria or the findings name, and the ones whose `Applies to:` globs match the cited file or a related one. The rest follow by title. It used to send every ADR in force on every call, 54 in repo-dashboard.
+1. The ADRs this call's findings need, by clause: the ones the task cites, the ones its criteria or the findings name, and the ones whose `applies-to` globs match the cited file or a related one. The rest follow by title. It used to send every ADR in force on every call, 54 in repo-dashboard.
 2. Every project standard, whichever specialists `standards` lists for it.
 3. The conventions.
 4. The writing rules the `docs` reviewer judges by, so the verifier doesn't drop those findings as preferences.

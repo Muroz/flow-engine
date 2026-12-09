@@ -22,7 +22,7 @@ export type ConflictInput = {
   adrs: string;
   /**
    * Every decision in force. Given, each call gets in full only the ones its
-   * tasks cite, name or touch by an `Applies to:` glob, plus `alwaysAdrs`,
+   * tasks cite, name or touch by an `applies-to` glob, plus `alwaysAdrs`,
    * and the rest by title. In repo-dashboard's plugin amend, every
    * cross-check call carried all 58 ADRs, about 50k tokens: a call that
    * checked one task cost $0.69, and the twelve calls $8.62.

@@ -8,7 +8,7 @@
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { adrTemplate, allAdrs, loadPrompt, modelFor, parseJsonReply, render, withRepoMap, type FlowDeps } from "@flows/core";
+import { allAdrs, loadPrompt, modelFor, parseAdrText, parseJsonReply, parseRelations, render, renderAdr, toFrontMatter, withRepoMap, type FlowDeps } from "@flows/core";
 
 /** Where drafted conventions go when `.flows.yaml` lists no standards yet. */
 export const CONVENTIONS_PATH = "docs/flow/standards/conventions.md";
@@ -68,9 +68,11 @@ export async function draftConventions(deps: FlowDeps): Promise<{ conventions: C
 export type ConvertedAdr = { id: string; path: string; text: string };
 
 /**
- * Generative. Each ADR that departs from the engine's template, rewritten
- * in it with the same decision: numbered clauses a reviewer can cite. The
- * file name and number stay. ADRs already in the template are left alone.
+ * Each ADR that departs from the engine's template, rewritten in it with the
+ * same decision: numbered clauses a reviewer can cite. An older engine ADR
+ * whose only problem is metadata in the body moves it into front matter with
+ * no model call. Any other ADR is generative: a model rewrites it. The file
+ * name and number stay. ADRs already in the template are left alone.
  */
 export async function convertAdrs(deps: FlowDeps, today: string): Promise<{ converted: ConvertedAdr[]; costUsd: number }> {
   let costUsd = 0;
@@ -78,6 +80,11 @@ export async function convertAdrs(deps: FlowDeps, today: string): Promise<{ conv
   const adrs = allAdrs(deps.config).filter((a) => a.formatProblems?.length);
   for (const a of adrs) {
     const text = readFileSync(a.path, "utf8");
+    const moved = toFrontMatter(text, a.path);
+    if (moved !== text && !parseAdrText(moved, a.path).formatProblems) {
+      converted.push({ id: a.id, path: relative(deps.config.artifactsDir, a.path), text: moved });
+      continue;
+    }
     const res = await deps.model.complete({
       tag: "doctor.adr",
       model: modelFor(deps.config, "planner"),
@@ -92,15 +99,15 @@ export async function convertAdrs(deps: FlowDeps, today: string): Promise<{ conv
     converted.push({
       id: a.id,
       path: relative(deps.config.artifactsDir, a.path),
-      text: render(adrTemplate(), {
+      text: renderAdr({
         id: a.id,
         title: r.title?.trim() || a.title,
         date: r.date?.trim() || a.date || today,
-        applies: a.appliesTo?.length ? `\nApplies to: ${a.appliesTo.join(", ")}` : "",
-        status: r.status?.trim() || "Accepted",
-        relations: r.relations?.trim() || "None.",
+        appliesTo: a.appliesTo,
+        status: r.status?.trim() || "accepted",
+        relations: a.relations.length ? a.relations : parseRelations(r.relations ?? ""),
         context: r.context?.trim() || "None recorded.",
-        clauses: clauses.map((c, i) => `${i + 1}. ${c.trim()}`).join("\n"),
+        clauses,
         consequences: r.consequences?.trim() || "None recorded.",
       }),
     });

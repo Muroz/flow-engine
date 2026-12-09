@@ -789,7 +789,7 @@ export function applyResolution(
   return { drafts: { reqs, adrs, tasks }, tasks: editedTasks, changed };
 }
 
-/** "Applies to" globs from a model reply: strings only. */
+/** applies-to globs from a model reply: strings only. */
 const globs = (v: unknown): string[] => (Array.isArray(v) ? v.map((g) => String(g).trim()).filter(Boolean) : []);
 
 /**

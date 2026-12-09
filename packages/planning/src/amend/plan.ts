@@ -273,11 +273,10 @@ export function buildFiles(x: AmendInput): AmendFiles {
   for (const a of plan.adrs) {
     if (a.ref.status !== "proposed") continue;
     const v = verdict.get(a.ref.id);
-    if (v === "reject") set(a.ref.id, setAdrStatusText(texts.get(a.ref.id)!, "Deprecated"));
-    else if (v === "accept" || (!v && doneRefs.has(a.ref.id))) set(a.ref.id, setAdrStatusText(texts.get(a.ref.id)!, "Accepted"));
+    if (v === "reject") set(a.ref.id, setAdrStatusText(texts.get(a.ref.id)!, "deprecated"));
+    else if (v === "accept" || (!v && doneRefs.has(a.ref.id))) set(a.ref.id, setAdrStatusText(texts.get(a.ref.id)!, "accepted"));
   }
   for (const a of x.adrs) files.set(a.id, adrFileName(a.id, a.title));
-  const link = (id: string) => `[${id}](${files.get(id) ?? `${id.slice(4)}.md`})`;
   const clauseText = (c?: number[]) => (c?.length ? ` clause${c.length > 1 ? "s" : ""} ${c.join(", ")}` : "");
   // Links between two new ADRs are written on both, from either side.
   const newRelations = new Map(x.adrs.map((a) => [a.id, [...a.relations]]));
@@ -295,7 +294,7 @@ export function buildFiles(x: AmendInput): AmendFiles {
         id: a.id,
         title: a.title,
         date: x.date,
-        relations: relations.map((r) => ({ ...r, file: files.get(r.id) })),
+        relations,
         context: a.context,
         clauses: a.clauses,
         consequences: a.consequences,
@@ -305,8 +304,8 @@ export function buildFiles(x: AmendInput): AmendFiles {
     changed.add(a.id);
     for (const r of relations) {
       if (newRelations.has(r.id) || !texts.has(r.id)) continue;
-      let other = addRelationText(texts.get(r.id)!, `- ${INVERSE[r.kind]} ${link(a.id)}${clauseText(r.clauses)}`);
-      if (r.kind === "Supersedes") other = setAdrStatusText(other, `Superseded by ${link(a.id)}`);
+      let other = addRelationText(texts.get(r.id)!, { kind: INVERSE[r.kind], id: a.id, ...(r.clauses ? { clauses: r.clauses } : {}) });
+      if (r.kind === "Supersedes") other = setAdrStatusText(other, "superseded");
       set(r.id, other);
     }
   }
@@ -319,7 +318,7 @@ export function buildFiles(x: AmendInput): AmendFiles {
       const other = refs.get(r.id);
       if (!other || other.relations.some((o) => o.id === a.id && o.kind === INVERSE[r.kind])) continue;
       const kind = INVERSE[r.kind];
-      set(r.id, addRelationText(texts.get(r.id)!, `- ${kind} ${link(a.id)}${clauseText(r.clauses)}`));
+      set(r.id, addRelationText(texts.get(r.id)!, { kind, id: a.id, ...(r.clauses ? { clauses: r.clauses } : {}) }));
       other.relations.push({ kind, id: a.id, ...(r.clauses ? { clauses: r.clauses } : {}) });
       repaired.push(`${r.id}: ${kind} ${a.id}${clauseText(r.clauses)}`);
     }
@@ -359,7 +358,7 @@ export type Problem = { node: "requirements" | "adrs" | "tasks"; text: string };
  * an out-of-scope list, every feedback item answered, and ADRs that pass
  * `checkAdrs`.
  */
-const RELATION_LINE = /\b(Amended by|Amends|Superseded by|Supersedes|Relations)\b/;
+const RELATION_LINE = /\b(Amended by|Amends|Superseded by|Supersedes|Relations|amended-by|superseded-by)\b/;
 
 /**
  * True for a task whose work is only relation lines in ADRs: its title or
@@ -396,7 +395,7 @@ export function checkAmend(x: AmendInput, built: AmendFiles, itemCount: number):
     if (!t.outOfScope?.length) problems.push({ node: "tasks", text: `${where} has no out-of-scope list` });
     if (t.estimate === "L") problems.push({ node: "tasks", text: `${where} is size L; split it into S or M tasks that depend on each other, with any new test harness in its own task first` });
     for (const c of adrBodyEdits(t.acceptanceCriteria ?? [], x.plan.adrs.map((a) => a.ref.id))) {
-      problems.push({ node: "tasks", text: `${where}: "${c}" changes an existing ADR's text, which delivery never edits. Put the change in a new ADR that amends the clause. The amendment adds the old ADR's "Amended by" line itself when you approve it, so no task needs to` });
+      problems.push({ node: "tasks", text: `${where}: "${c}" changes an existing ADR's text, which delivery never edits. Put the change in a new ADR that amends the clause. The amendment adds the old ADR's amended-by relation itself when you approve it, so no task needs to` });
     }
     if (relationsOnly(t)) {
       problems.push({ node: "tasks", text: `${where} only adds relation lines, such as "Amended by", to ADRs. The amendment writes those itself when you approve it, so drop the task. In repo-dashboard, T-120 found all four lines already there and escalated` });

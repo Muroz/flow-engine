@@ -295,7 +295,7 @@ export function diagnose(config: ProjectConfig, base = "main", onPathCheck: (bin
       add({
         id: "adrs.scope",
         cost: "info",
-        message: `${unscoped.length} of ${adrs.length} ADRs have no "Applies to:" line, so a review gets them in full only when the task cites them or its criteria name them; add globs, such as "Applies to: src/main/scan/**", to the ones that govern part of the repo`,
+        message: `${unscoped.length} of ${adrs.length} ADRs have no applies-to in their front matter, so a review gets them in full only when the task cites them or its criteria name them; add globs, such as "applies-to: [src/main/scan/**]", to the ones that govern part of the repo`,
       });
     }
   }

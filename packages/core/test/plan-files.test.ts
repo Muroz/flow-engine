@@ -33,13 +33,16 @@ test("parseJournal reads each entry and its open follow-ups", () => {
   ]);
 });
 
-test("ADR text edits change only the Status or Relations section", () => {
+test("ADR text edits change only the front matter's status or relations", () => {
   const text = renderAdr({ id: "ADR-0001", title: "One", date: "2026-11-01", context: "C.", clauses: ["Rule."], consequences: "Q." });
-  const accepted = setAdrStatusText(text, "Accepted");
-  assert.match(accepted, /## Status\nAccepted\n\n## Relations/);
-  const linked = addRelationText(addRelationText(accepted, "- Amended by [ADR-0002](0002-x.md) clause 1"), "- Related to [ADR-0003](0003-y.md)");
-  assert.match(linked, /## Relations\n- Amended by \[ADR-0002\]\(0002-x\.md\) clause 1\n- Related to \[ADR-0003\]\(0003-y\.md\)\n\n## Context/);
-  assert.equal(linked.replace(/## Status[\s\S]*?## Context/, ""), text.replace(/## Status[\s\S]*?## Context/, ""));
+  const accepted = setAdrStatusText(text, "accepted");
+  assert.match(accepted, /^---\nstatus: accepted\ndate: 2026-11-01\nrelations: \[\]\n---\n/);
+  const linked = addRelationText(addRelationText(accepted, { kind: "Amended by", id: "ADR-0002", clauses: [1] }), { kind: "Related to", id: "ADR-0003" });
+  assert.match(linked, /\nrelations:\n  - kind: amended-by\n    adr: ADR-0002\n    clauses: \[1\]\n  - kind: related-to\n    adr: ADR-0003\n---\n/);
+  const body = (t: string) => t.replace(/^---[\s\S]*?\n---\n/, "");
+  assert.equal(body(linked), body(text));
+  const legacy = "# ADR-0001: One\n\nDate: 2026-11-01\n\n## Status\nProposed\n\n## Relations\nNone.\n\n## Context\nC.\n\n## Decision\n1. Rule.\n\n## Consequences\nQ.\n";
+  assert.equal(setAdrStatusText(legacy, "accepted"), accepted, "an older ADR moves to front matter first");
 });
 
 test("adrsAddedBy names only the ADRs a diff creates", () => {

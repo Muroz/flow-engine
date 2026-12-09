@@ -64,8 +64,8 @@ test("new ADRs record each Related to link on both sides", async () => {
   const { renderAdr } = await import("../src/nodes");
   const a = { id: "ADR-0001", title: "One", context: "c", clauses: ["d"], consequences: "q", related: ["ADR-0002"] };
   const b = { id: "ADR-0002", title: "Two", context: "c", clauses: ["d", "e"], consequences: "q" };
-  assert.match(renderAdr(a, [a, b], "2026-11-15"), /^# ADR-0001: One\n\nDate: 2026-11-15\n\n## Status\nProposed\n\n## Relations\n- Related to \[ADR-0002\]\(0002-two\.md\)/);
-  assert.match(renderAdr(b, [a, b], "2026-11-15"), /- Related to \[ADR-0001\]\(0001-one\.md\)/);
+  assert.match(renderAdr(a, [a, b], "2026-11-15"), /^---\nstatus: proposed\ndate: 2026-11-15\nrelations:\n  - kind: related-to\n    adr: ADR-0002\n---\n/);
+  assert.match(renderAdr(b, [a, b], "2026-11-15"), /  - kind: related-to\n    adr: ADR-0001\n/);
   assert.match(renderAdr(b, [a, b], "2026-11-15"), /## Decision\n1\. d\n2\. e\n/);
 });
 

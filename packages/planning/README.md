@@ -288,7 +288,7 @@ In a first plan, `checkCoverage` runs `gateGaps` on every ADR, and missing check
 
 - **Ids:** new tasks get placeholder ids, `T-new-1`, `T-new-2` and so on.
 - **Paths:** name only files in `FILES IN THE REPO`, or new files a task creates, and put a new test in a folder that already holds tests.
-- **Existing ADRs:** a task never changes an existing ADR's Context, Decision or Consequences. A change goes in a new ADR that amends the clause, and the old ADR gains only an `Amended by` line in its Relations.
+- **Existing ADRs:** a task never changes an existing ADR's Context, Decision or Consequences. A change goes in a new ADR that amends the clause, and the old ADR gains only an `amended-by` entry in its `relations`.
 - **Rejected decisions:** each ADR you rejected gets a task that changes the code that follows it.
 - **Feedback map:** every feedback item, by number, maps to the requirements and tasks that answer it, or to an empty list with a note saying why nothing changes.
 
@@ -321,9 +321,9 @@ A first plan shows these as task warnings. Amend mode sends each one back to the
 
 ### Edits to an existing ADR
 
-Delivery never edits an existing ADR's Context, Decision or Consequences, so a criterion that asks for such an edit can never pass review. `adrBodyEdits(criteria, existing)` returns each criterion that names an existing ADR's file, such as `docs/flow/adr/0014-a-fetch-is-refused.md`, and doesn't mention Status, Relations, Amended by, Superseded by, Supersedes or Amends. These words match only with that capitalisation. `existing` holds the ids of the ADRs already on disk.
+Delivery never edits an existing ADR's Context, Decision or Consequences, so a criterion that asks for such an edit can never pass review. `adrBodyEdits(criteria, existing)` returns each criterion that names an existing ADR's file, such as `docs/flow/adr/0014-a-fetch-is-refused.md`, and doesn't mention Status, Relations, Amended by, Superseded by, Supersedes, Amends, front matter, `amended-by` or `superseded-by`. These words match only with that capitalisation. `existing` holds the ids of the ADRs already on disk.
 
-`checkAmend` sends each one back to the task draft, telling it to put the change in a new ADR that amends the clause and to limit the old ADR to an `Amended by` line in its Relations. The `Existing ADRs` rule in `amend-tasks.md` asks for the same thing up front.
+`checkAmend` sends each one back to the task draft, telling it to put the change in a new ADR that amends the clause and to limit the old ADR to an `amended-by` entry in its `relations`. The `Existing ADRs` rule in `amend-tasks.md` asks for the same thing up front.
 
 ## Amending a delivered plan
 
@@ -417,7 +417,7 @@ START → loadPlan → triageFeedback → settle (gate) ─(discard)─► END
 #### `crossCheck`
 
 - **Reads:** the numbered drafts and built files, `problems`, `settled` and `conflictRounds`.
-- **Does:** calls `findConflicts` with tag `amend.conflicts`, `CROSS_BATCH` (6) tasks per call, all calls in parallel, and merges what they find with `dedupeConflicts`. One call over a whole amendment found a different one or two conflicts each pass, so each new one cost a revise. After a `resolve`, it checks only the tasks in `recheck`. Each call gets in full only the ADRs its tasks cite, name or touch by an `Applies to:` glob, plus the ADRs the amendment writes, and the rest by title (`batchAdrs` in `packages/planning/src/conflicts.ts`). On repo-dashboard's plugin amend this cut the ADR text per call from 112k characters to 53k to 79k for six tasks, and to 29k to 60k for one. It checks the tasks against three things: the requirements that aren't superseded, the live ADRs and the todo tasks the amendment leaves alone. A live ADR is one whose status isn't superseded, deprecated or rejected. The first time it finds conflicts, it sends them back to the task draft. See [Fix rounds and conflicts](#fix-rounds-and-conflicts).
+- **Does:** calls `findConflicts` with tag `amend.conflicts`, `CROSS_BATCH` (6) tasks per call, all calls in parallel, and merges what they find with `dedupeConflicts`. One call over a whole amendment found a different one or two conflicts each pass, so each new one cost a revise. After a `resolve`, it checks only the tasks in `recheck`. Each call gets in full only the ADRs its tasks cite, name or touch by an `applies-to` glob, plus the ADRs the amendment writes, and the rest by title (`batchAdrs` in `packages/planning/src/conflicts.ts`). On repo-dashboard's plugin amend this cut the ADR text per call from 112k characters to 53k to 79k for six tasks, and to 29k to 60k for one. It checks the tasks against three things: the requirements that aren't superseded, the live ADRs and the todo tasks the amendment leaves alone. A live ADR is one whose status isn't superseded, deprecated or rejected. The first time it finds conflicts, it sends them back to the task draft. See [Fix rounds and conflicts](#fix-rounds-and-conflicts).
 - **Writes:** when it sends conflicts back, `problems` (adding one task problem per conflict), `settled`, `conflictRounds`, `fixRounds: 0` and an empty `conflicts`. Otherwise, `conflicts`. Either way, an empty `recheck`. Log entry `amend.crossCheck`, naming how many tasks it checked in how many batches.
 
 #### `resolveConflicts`
@@ -546,7 +546,7 @@ Options:
 
 - **`docs/flow/prd.md`:** a reworded requirement gets its new text on its existing line. A superseded one becomes `- R-33 (now R-44, <note>): <text>`. New MVP requirements go in a new section, `## From <feedback file name>, <date>`. It goes before `## Later`; with no `## Later`, before `## Architecture`; with neither, at the end. New later requirements go at the end of `## Later`.
 - **`docs/flow/tasks.yaml`:** the code edits the text, so every untouched task stays byte for byte. Tasks in `unmarkedDone` gain `status: done`. An updated task's whole entry is replaced, with `status: todo`. A dropped task gets `status: dropped`. New tasks go at the end, with `status: todo`.
-- **Existing ADRs:** only their Status and Relations change. Statuses follow the verdicts above. Each relation a new ADR records gets its other side on the old ADR, such as `Amended by` for `Amends`. A link only one side records, such as one a delivery wrote, gets its other side too, and `changes.md` lists it.
+- **Existing ADRs:** only the `status` and `relations` in their front matter change, and an older ADR moves its metadata into front matter on the way. Statuses follow the verdicts above. Each relation a new ADR records gets its other side on the old ADR, such as `amended-by` for `amends`. A link only one side records, such as one a delivery wrote, gets its other side too, and `changes.md` lists it.
 - **New ADRs:** written from the template, dated the local day, with status Proposed. A link between two new ADRs is written on both.
 - **The feedback map:** a table of each feedback item and what answers it, at `mapPath(feedbackPath)`. The name comes from the feedback file, so two amends on one day keep their own map: `qa/feedback-2026-12-02-design.md` gives `plan/feedback-2026-12-02-design.md`, and `notes.md` gives `plan/feedback-notes.md`.
 

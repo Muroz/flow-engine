@@ -130,18 +130,21 @@ The model gets at most `MAX_TOOL_TURNS`, 12, rounds of tool calls. After the las
 
 ## ADR format
 
-`adrs.ts` reads `docs/flow/adr/NNNN-*.md` in the artifacts folder and skips other files, such as a README. Every ADR follows Nygard's structure, filled from `templates/adr.md`:
+`adrs.ts` reads `docs/flow/adr/NNNN-*.md` in the artifacts folder and skips other files, such as a README. Every ADR follows Nygard's structure, filled from `templates/adr.md`, with its metadata in YAML front matter, as [MADR's ADR-0013](https://adr.github.io/madr/decisions/0013-use-yaml-front-matter-for-meta-data.html) lays it out, so tools can sort and query it:
 
 ```markdown
-# ADR-0006: Scanned repos are untrusted
+---
+status: accepted
+date: 2026-11-15
+applies-to: [src/main/scan/**]
+relations:
+  - kind: amends
+    adr: ADR-0001
+    clauses: [2]
+    note: allows reading config files to find filter drivers
+---
 
-Date: 2026-11-15
-
-## Status
-Accepted
-
-## Relations
-- Amends [ADR-0001](0001-read-git-state.md) clause 2: allows reading config files to find filter drivers.
+# Scanned repos are untrusted
 
 ## Context
 Why a decision is needed.
@@ -154,19 +157,23 @@ Why a decision is needed.
 What becomes easier or harder.
 ```
 
-- **Title:** `# ADR-NNNN: <the decision>`. The number matches the file name.
-- **Date:** the day the ADR was written, as `YYYY-MM-DD`.
-- **Status:** `Proposed`, `Accepted`, `Superseded` or `Deprecated`, optionally followed by more words, such as `Accepted on 2026-11-20`. The parser reads the first word.
-- **Relations:** `None.`, or one line per link. The kinds are `Supersedes`, `Superseded by`, `Amends`, `Amended by` and `Related to`. Each relation is recorded on both ADRs.
-- **Decision:** a numbered list of clauses, each one rule. A clause can wrap onto lines indented by two spaces or more. Anything else in the section, such as a `###` subsection, is a format problem.
+- **File name:** `NNNN-<slug of the title>.md`. The number lives only here, and the engine calls the ADR `ADR-NNNN`.
+- **Title:** the `# <title>` heading, the only line before Context. It doesn't repeat the number.
+- **status:** `proposed`, `accepted`, `superseded` or `deprecated`.
+- **date:** the day the ADR was written, as `YYYY-MM-DD`.
+- **applies-to:** optional globs for the files the decision governs. Leave it out when the decision governs the whole repo.
+- **relations:** `[]`, or one entry per link with `kind`, `adr`, and `clauses` and `note` when they apply. The kinds are `supersedes`, `superseded-by`, `amends`, `amended-by` and `related-to`. Each relation is recorded on both ADRs. `status`, `date` and the body follow MADR; `applies-to` and `relations` are the engine's own keys, and MADR's optional ones, such as `decision-makers` and `tags`, may sit beside them.
+- **Decision:** a numbered list of clauses, each one rule. A clause can wrap onto lines indented by two spaces or more. Anything else in the section is a format problem.
 
-Tasks, findings and other ADRs cite a clause as `ADR-0001 clause 2`, or `ADR-0001 clauses 2 and 3`. An accepted ADR's text never changes. To change part of a decision, write a new ADR whose Relations say `Amends [ADR-0001](...) clause 2`, and add `Amended by [ADR-0006](...) clause 2` to ADR-0001. Both lines carry the amended ADR's clause numbers. To replace a whole decision, use `Supersedes` and set the old ADR's status to `Superseded`.
+Tasks, findings and other ADRs cite a clause as `ADR-0001 clause 2`, or `ADR-0001 clauses 2 and 3`. An accepted ADR's body never changes. To change part of a decision, write a new ADR with an `amends` relation to ADR-0001 clause 2, and add an `amended-by` relation to ADR-0006 with the same clause to ADR-0001. To replace a whole decision, use `supersedes` and set the old ADR's status to `superseded`.
+
+Older engine ADRs kept the metadata in the body: an `# ADR-NNNN: <title>` heading, a `Date:` line, an `Applies to:` line and Status and Relations sections. The engine still reads them, and `flows doctor` reports each one. `flows doctor --fix adrs` moves their metadata into front matter without a model call; it needs a model only for ADRs in another tool's format. `toFrontMatter` does the move, and `setAdrStatusText` and `addRelationText` call it before they edit a file, so an amendment that touches an older ADR moves it too.
 
 `loadAdrs(config, ids)` follows the links when it gathers a task's ADRs. It swaps a superseded ADR for its replacement, adds any ADRs that amend one it returns, and skips deprecated ones. An id can name a clause, such as `ADR-0001 clause 2`; the whole ADR comes back. Without `ids`, it returns every ADR in force.
 
 `adrBrief` renders an ADR for a model: the heading, then each clause by number, with a note on each clause another ADR amends. Every flow uses it, so the planner, the coding agent, the reviewers and the verifier all see the same numbering.
 
-`renderAdr` writes a new ADR from the template, and `adrTemplateGuide` fills the template with instructions for a coding agent that has to write one by hand.
+`renderAdr` writes a new ADR from the template, with the front matter's keys in a fixed order, and `adrTemplateGuide` fills the template with instructions for a coding agent that has to write one by hand.
 
 `checkAdrs` lists format problems, one-sided links, links whose clauses differ between the two sides, amendments that name no clause or a clause that doesn't exist, clause citations that point at nothing, and statuses that disagree with their relations. `flows adrs` prints the ADRs and those problems.
 
@@ -176,4 +183,4 @@ Tasks, findings and other ADRs cite a clause as `ADR-0001 clause 2`, or `ADR-000
 
 ## Tests
 
-`test/adrs.test.ts` covers relations and clause numbers, the template, format problems, how a task's ADRs follow supersessions and amendments, and `checkAdrs`. `test/deps.test.ts` covers how the judge engine and backends are picked, `rolesInUse`, per-specialist models, `--claude-code` and the Anthropic guard. `test/judge.test.ts` covers how Jev scores map to levels. `test/models.test.ts` covers `ClaudeCodeClient` with and without `readRoot`, `--effort`, `RoutingModelClient`, the OpenRouter retries, the read tools and their containment, the OpenRouter tool loop and its fallback, and the usage log. `test/categories.test.ts` covers the triage table. `test/paths.test.ts` covers path gaps and the repo layout. `test/plan-files.test.ts` covers text edits to `tasks.yaml` and ADRs, ready tasks and the journal. `test/standards.test.ts` covers project standards and `writingRules`. Run them with `pnpm test` from the engine root.
+`test/adrs.test.ts` covers relations and clause numbers, the template, format problems, moving an older ADR into front matter, how a task's ADRs follow supersessions and amendments, and `checkAdrs`. `test/deps.test.ts` covers how the judge engine and backends are picked, `rolesInUse`, per-specialist models, `--claude-code` and the Anthropic guard. `test/judge.test.ts` covers how Jev scores map to levels. `test/models.test.ts` covers `ClaudeCodeClient` with and without `readRoot`, `--effort`, `RoutingModelClient`, the OpenRouter retries, the read tools and their containment, the OpenRouter tool loop and its fallback, and the usage log. `test/categories.test.ts` covers the triage table. `test/paths.test.ts` covers path gaps and the repo layout. `test/plan-files.test.ts` covers text edits to `tasks.yaml` and to an ADR's front matter, ready tasks and the journal. `test/standards.test.ts` covers project standards and `writingRules`. Run them with `pnpm test` from the engine root.

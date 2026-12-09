@@ -312,7 +312,7 @@ function inherited(s: DeliveryState, deps: FlowDeps): string[] {
 
 /**
  * The ADRs a task's planner and agent get in full: the ones it cites or its
- * text names, and the ones whose "Applies to" globs match a file it names.
+ * text names, and the ones whose applies-to globs match a file it names.
  * The rest come as an index of titles and paths. A task citing none used to
  * get every ADR in full.
  */
@@ -337,13 +337,13 @@ export function agentPrompt(s: DeliveryState, deps: FlowDeps): string {
     adrs.length
       ? [
           `Decisions to respect, by clause:\n\n${adrs.map(adrBrief).join("\n\n")}`,
-          `Never edit an existing ADR's Context, Decision or Consequences. If the task can't be built within a clause, write a new ADR in ${adrDir(deps)}/ that amends that clause, and add the matching "Amended by" line to the Relations of the ADR it amends. ` +
+          `Never edit an existing ADR's Context, Decision or Consequences. If the task can't be built within a clause, write a new ADR in ${adrDir(deps)}/ that amends that clause, and add the matching amended-by entry to the relations in the front matter of the ADR it amends. ` +
             "Say so in your reply; a person approves it at the merge gate. Use this template:\n\n" +
             adrTemplateGuide(),
         ].join("\n\n")
       : "",
     others.length
-      ? `Other decisions, by title. Read one only when your change touches its subject; reviewers hold you to the clauses of any decision whose "Applies to" files you change:\n${others.join("\n")}`
+      ? `Other decisions, by title. Read one only when your change touches its subject; reviewers hold you to the clauses of any decision whose applies-to files you change:\n${others.join("\n")}`
       : "",
     deps.config.conventions.length ? `Conventions:\n${bullets(deps.config.conventions)}` : "",
     openUpstream.length

@@ -57,7 +57,7 @@ export function renderAdr(a: DraftAdr, all: DraftAdr[], date: string): string {
     relations: [...related]
       .filter((id) => byId.has(id))
       .sort()
-      .map((id) => ({ kind: "Related to" as const, id, file: adrFileName(byId.get(id)!) })),
+      .map((id) => ({ kind: "Related to" as const, id })),
     context: a.context,
     clauses: a.clauses,
     consequences: a.consequences,

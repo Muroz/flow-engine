@@ -25,7 +25,7 @@ export const loadContext =
     const allAdrs = loadAdrs(deps.config);
     const files = changedFiles(diff);
     // A task's review gets in full only the ADRs it cites, its criteria name or
-    // whose "Applies to" globs match a changed file; the rest go by title. A
+    // whose applies-to globs match a changed file; the rest go by title. A
     // task citing none used to get every ADR. A bare diff has nothing to scope by.
     const adrs = task ? relevantAdrs(allAdrs, { cited: task.adrRefs, text: task.acceptanceCriteria.join("\n"), files }) : allAdrs;
     const standards = loadStandards(deps.config);

@@ -156,8 +156,8 @@ test("an ADR delivery wrote that you already accepted isn't asked about again", 
   // The second repo-dashboard amend asked again about nine ADRs the first one had accepted.
   const { config, runsDir } = fixture();
   const file = join(config.artifactsDir, "docs", "adr", "0002-edits-are-debounced.md");
-  writeFileSync(file, readFileSync(file, "utf8").replace(/## Status\n\w+/, "## Status\nAccepted"));
-  assert.match(readFileSync(file, "utf8"), /## Status\nAccepted/);
+  writeFileSync(file, readFileSync(file, "utf8").replace(/^status: \w+$/m, "status: accepted"));
+  assert.match(readFileSync(file, "utf8"), /^status: accepted$/m);
   assert.deepEqual(loadCurrentPlan(config, runsDir).born, []);
 });
 
@@ -188,11 +188,10 @@ test("buildFiles edits the plan in place and leaves everything else byte for byt
   const files = [...built.adrFiles.keys()].sort();
   assert.deepEqual(files, ["0001-items-live-in-one-json-file.md", "0002-edits-are-debounced.md", "0003-overdue-uses-the-due-date.md"]);
   const first = built.adrFiles.get("0001-items-live-in-one-json-file.md")!;
-  assert.match(first, /## Status\nAccepted\n/, "a planned ADR a done task follows is accepted");
-  assert.match(first, /- Amended by \[ADR-0003\]\(0003-overdue-uses-the-due-date\.md\) clause 1/);
-  assert.ok(!first.includes("None."), "the Relations placeholder goes");
-  assert.match(built.adrFiles.get("0002-edits-are-debounced.md")!, /## Status\nDeprecated\n/);
-  assert.match(built.adrFiles.get("0003-overdue-uses-the-due-date.md")!, /- Amends \[ADR-0001\]\(0001-items-live-in-one-json-file\.md\) clause 1/);
+  assert.match(first, /^status: accepted$/m, "a planned ADR a done task follows is accepted");
+  assert.match(first, /^relations:\n  - kind: amended-by\n    adr: ADR-0003\n    clauses: \[1\]\n---$/m);
+  assert.match(built.adrFiles.get("0002-edits-are-debounced.md")!, /^status: deprecated$/m);
+  assert.match(built.adrFiles.get("0003-overdue-uses-the-due-date.md")!, /  - kind: amends\n    adr: ADR-0001\n    clauses: \[1\]\n/);
 
   assert.deepEqual(checkAmend(x, built, 1), []);
 });
@@ -205,7 +204,9 @@ test("a superseding ADR marks the old one superseded on both sides", () => {
     verdicts: [{ id: "ADR-0002", verdict: "rework", note: "save at once" }],
   });
   const built = buildFiles(x);
-  assert.match(built.adrFiles.get("0002-edits-are-debounced.md")!, /## Status\nSuperseded by \[ADR-0003\]\(0003-edits-save-at-once\.md\)\n/);
+  const old = built.adrFiles.get("0002-edits-are-debounced.md")!;
+  assert.match(old, /^status: superseded$/m);
+  assert.match(old, /  - kind: superseded-by\n    adr: ADR-0003\n/);
   assert.deepEqual(checkAmend(x, built, 1).filter((p) => p.node === "adrs"), []);
 });
 
@@ -280,7 +281,7 @@ test("an offline amend runs both gates, fixes its own draft once and writes the 
   const tasks = readFileSync(join(out, "proposed", "plan", "tasks.yaml"), "utf8");
   assert.match(tasks, /  - id: T-004\n    status: todo\n    title: Overdue label on list items/);
   assert.match(readFileSync(join(out, "proposed", "docs", "prd.md"), "utf8"), /- R-10: An item past its due date shows an Overdue label\./);
-  assert.match(readFileSync(join(out, "proposed", "docs", "adr", "0002-edits-are-debounced.md"), "utf8"), /## Status\nDeprecated/);
+  assert.match(readFileSync(join(out, "proposed", "docs", "adr", "0002-edits-are-debounced.md"), "utf8"), /^status: deprecated$/m);
   assert.match(readFileSync(join(out, "changes.md"), "utf8"), /Deprecated ADR-0002: edits save at once/);
   assert.match(readFileSync(join(out, "proposed", "plan", "feedback.md"), "utf8"), /\| Let me export the list \| R-11 \|/);
 });
@@ -288,12 +289,12 @@ test("an offline amend runs both gates, fixes its own draft once and writes the 
 test("a link only one ADR records gets its other side, and old problems don't send the draft back", () => {
   const { config, runsDir } = fixture();
   const path = join(config.artifactsDir, "docs", "adr", "0002-edits-are-debounced.md");
-  writeFileSync(path, readFileSync(path, "utf8").replace("## Relations\nNone.", "## Relations\n- Related to [ADR-0001](0001-items-live-in-one-json-file.md)"));
+  writeFileSync(path, readFileSync(path, "utf8").replace("relations: []", "relations:\n  - kind: related-to\n    adr: ADR-0001"));
   const plan = loadCurrentPlan(config, runsDir);
   const x = input(plan);
   const built = buildFiles(x);
   assert.deepEqual(built.repaired, ["ADR-0001: Related to ADR-0002"]);
-  assert.match(built.adrFiles.get("0001-items-live-in-one-json-file.md")!, /- Related to \[ADR-0002\]\(0002-edits-are-debounced\.md\)/);
+  assert.match(built.adrFiles.get("0001-items-live-in-one-json-file.md")!, /  - kind: related-to\n    adr: ADR-0002\n/);
   assert.deepEqual(checkAmend(x, built, 1), []);
 });
 
