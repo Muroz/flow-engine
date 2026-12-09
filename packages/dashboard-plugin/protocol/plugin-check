@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Runs a plugin through every verb of plugin protocol version 0 and checks
-// each output against the schemas in this folder (ADR-0046 clause 7). It
+// Runs a plugin through `describe` and `status` and checks each output against
+// the schemas in this folder for the protocol version that the plugin's
+// describe declares (ADR-0046 clause 7, ADR-0055 clause 6). It
 // validates with ./validate.mjs, the same code the app uses (clause 4), and
 // loads only Node built-ins and files in this folder (clause 5), so you can run
 // it without installing any package.
@@ -15,23 +16,46 @@
 // on as given and never reads it. The plugin's stderr goes to plugin-check's
 // stderr.
 //
-// Each failure prints one line to stderr that starts with the verb and the view
-// id, or `-` for describe. A schema error adds the JSON Pointer to the bad
-// value, or `(root)`, and the message. A failed run adds what went wrong. When
-// describe fails, plugin-check stops there, because it can't trust the views
-// that output declares.
+// For a plugin that declares version 1 and any actions, plugin-check then runs
+// the one action marked `sample: true` (ADR-0055 clause 8):
+//
+// 1. `<command> run <action>`, adding `--repo <dir>` for a `repo` action. Here
+//    <dir> is a new empty temp folder, never the --repo you give, so the sample
+//    job can't change a real repo. plugin-check removes the folder at the end.
+// 2. `<command> events --job <id> --after <seq>` every POLL_MS, where <seq> is
+//    the highest seq seen so far, until a `decision` or `done` event.
+// 3. At the first decision, `<command> answer --job <id> --decision <id>
+//    --choice <first option id>`, then `events` again until `done`. Later
+//    decisions get no answer.
+//
+// It validates every output against the version 1 schemas. Each wait for an
+// event may last JOB_TIMEOUT_MS, or the milliseconds in the
+// PLUGIN_CHECK_JOB_TIMEOUT_MS environment variable when set.
+//
+// Each failure prints one line to stderr. It starts with the verb and an id:
+// the view id for `status`, the action id for `run`, the job id for `events`
+// and `answer`, or `-` for `describe`. A schema error adds the JSON Pointer to the bad value, or
+// `(root)`, and the message. A failed run adds what went wrong. When describe
+// fails, plugin-check stops there, because it can't trust the views that
+// output declares. A failure in the sample job stops the job checks.
 //
 // Exit codes: 0 when every output passes, 1 on any schema error, failed run,
-// non-JSON stdout, run longer than TIMEOUT_MS or error of its own, and 2 on
-// bad usage.
+// non-JSON stdout, run longer than TIMEOUT_MS, sample job that waits longer
+// than its limit, no sample action or more than one, or error of its own, and 2
+// on bad usage or a bad PLUGIN_CHECK_JOB_TIMEOUT_MS.
 
 'use strict';
 
 const { spawnSync } = require('node:child_process');
-const { realpathSync } = require('node:fs');
+const { mkdtempSync, realpathSync, rmSync } = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
+const { setTimeout: sleep } = require('node:timers/promises');
 
 const TIMEOUT_MS = 10_000;
+const JOB_TIMEOUT_MS = 30_000;
+const JOB_TIMEOUT_ENV = 'PLUGIN_CHECK_JOB_TIMEOUT_MS';
+const POLL_MS = 200;
 const REPO_KINDS = new Set(['repo.card', 'repo.page']);
 const USAGE = 'usage: plugin-check <command> [--repo <dir>]';
 
@@ -49,8 +73,26 @@ function parseArgs(args) {
   return undefined;
 }
 
+/** Returns the job wait limit in milliseconds, or undefined when the environment variable is set but not a whole number above 0. */
+function readJobTimeout(env) {
+  const text = env[JOB_TIMEOUT_ENV];
+  if (text === undefined) return JOB_TIMEOUT_MS;
+  return /^[1-9][0-9]*$/.test(text) ? Number(text) : undefined;
+}
+
 /** Runs the plugin once. Returns `{ output }` with its parsed stdout, or `{ failure }` saying why not. */
 function run(command, args) {
+  const result = runText(command, args);
+  if (result.failure !== undefined) return result;
+  try {
+    return { output: JSON.parse(result.stdout) };
+  } catch {
+    return { failure: 'printed stdout that is not JSON' };
+  }
+}
+
+/** Runs the plugin once. Returns `{ stdout }`, or `{ failure }` saying why not. */
+function runText(command, args) {
   const result = spawnSync(command, args, {
     shell: false,
     stdio: ['ignore', 'pipe', 'inherit'],
@@ -63,11 +105,7 @@ function run(command, args) {
   if (result.error) return { failure: `could not run: ${result.error.message}` };
   if (result.signal) return { failure: `was killed by ${result.signal}` };
   if (result.status !== 0) return { failure: `exited with code ${result.status}` };
-  try {
-    return { output: JSON.parse(result.stdout) };
-  } catch {
-    return { failure: 'printed stdout that is not JSON' };
-  }
+  return { stdout: result.stdout };
 }
 
 async function main(args) {
@@ -76,13 +114,23 @@ async function main(args) {
     process.stderr.write(`${USAGE}\n`);
     return 2;
   }
-  const { createValidator, loadSchemas } = await import('./validate.mjs');
-  const validate = createValidator(loadSchemas(path.join(__dirname, 'schemas')));
+  const jobTimeoutMs = readJobTimeout(process.env);
+  if (jobTimeoutMs === undefined) {
+    process.stderr.write(`plugin-check: ${JOB_TIMEOUT_ENV} must be a whole number of milliseconds above 0\n`);
+    return 2;
+  }
+  const { createProtocolValidator, loadProtocolSchemas } = await import('./validate.mjs');
+  const { supported, schemaSets } = loadProtocolSchemas(__dirname);
+  const validate = createProtocolValidator(supported, schemaSets);
   let failed = false;
   const print = (line) => process.stderr.write(`${line}\n`);
 
-  /** Runs one verb and validates its output. Returns the output, or undefined after printing why it failed. */
-  const check = (verb, view, runArgs, schemaName) => {
+  /**
+   * Runs one verb and validates its output against the schemas of `version`,
+   * or of the version the output declares when `version` is undefined.
+   * Returns the output, or undefined after printing why it failed.
+   */
+  const check = (verb, view, runArgs, schemaName, version) => {
     const label = `${verb} ${oneLine(view)}`;
     const result = run(options.command, runArgs);
     if (result.failure !== undefined) {
@@ -90,24 +138,119 @@ async function main(args) {
       failed = true;
       return undefined;
     }
-    const errors = validate(schemaName, result.output);
-    for (const error of errors) print(`${label} ${oneLine(error.path || '(root)')} ${oneLine(error.message)}`);
-    if (errors.length > 0) {
+    const declared = typeof result.output === 'object' && result.output !== null ? result.output.protocolVersion : undefined;
+    return passes(label, schemaName, result.output, version ?? declared) ? result.output : undefined;
+  };
+
+  /** Validates `value`, printing each mismatch under `label`. Returns whether it passed. */
+  const passes = (label, schemaName, value, version) => {
+    const outcome = validate(schemaName, value, version);
+    if (outcome.ok) return true;
+    failed = true;
+    if (outcome.error === 'unsupported protocol version') {
+      print(`${label} /protocolVersion must be one of ${JSON.stringify(supported)}`);
+    } else {
+      for (const error of outcome.errors) print(`${label} ${oneLine(error.path || '(root)')} ${oneLine(error.message)}`);
+    }
+    return false;
+  };
+
+  /** Runs `events` once and validates each line. Returns the events, or undefined after printing why it failed. */
+  const checkEvents = (jobId, after, version) => {
+    const label = `events ${oneLine(jobId)}`;
+    const result = runText(options.command, ['events', '--job', jobId, '--after', String(after)]);
+    if (result.failure !== undefined) {
+      print(`${label} ${result.failure}`);
       failed = true;
       return undefined;
     }
-    return result.output;
+    const lines = result.stdout.split('\n');
+    if (lines.at(-1) === '') lines.pop();
+    const events = [];
+    let ok = true;
+    lines.forEach((line, index) => {
+      let event;
+      try {
+        event = JSON.parse(line);
+      } catch {
+        print(`${label} line ${index + 1} is not JSON`);
+        failed = true;
+        ok = false;
+        return;
+      }
+      if (passes(label, 'events.schema.json', event, version)) events.push(event);
+      else ok = false;
+    });
+    return ok ? events : undefined;
   };
 
+  /**
+   * Calls `events` every POLL_MS until an event whose kind is in `kinds`, and
+   * returns it. Skips any event whose seq is not above the highest seen, as
+   * the app does. Returns undefined after printing why it failed, including
+   * when `jobTimeoutMs` passes first.
+   */
+  const follow = async (job, kinds, version) => {
+    const deadline = Date.now() + jobTimeoutMs;
+    for (;;) {
+      const events = checkEvents(job.jobId, job.lastSeq, version);
+      if (events === undefined) return undefined;
+      for (const event of events) {
+        if (event.seq <= job.lastSeq) continue;
+        job.lastSeq = event.seq;
+        if (kinds.includes(event.kind)) return event;
+      }
+      if (Date.now() >= deadline) {
+        print(`events ${oneLine(job.jobId)} reached no ${kinds.join(' or ')} event within ${jobTimeoutMs} ms`);
+        failed = true;
+        return undefined;
+      }
+      await sleep(POLL_MS);
+    }
+  };
+
+  /** Runs the sample action to `done`, answering the first decision. Prints each failure and stops at the first. */
+  const checkSampleJob = async (sample, version) => {
+    let repoDir;
+    try {
+      if (sample.scope === 'repo') repoDir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'plugin-check-repo-')));
+      const runArgs = ['run', sample.id, ...(repoDir === undefined ? [] : ['--repo', repoDir])];
+      const started = check('run', sample.id, runArgs, 'run.schema.json', version);
+      if (started === undefined) return;
+      const job = { jobId: started.jobId, lastSeq: 0 };
+      const stop = await follow(job, ['decision', 'done'], version);
+      if (stop === undefined || stop.kind === 'done') return;
+      const { decision } = stop;
+      const answerArgs = ['answer', '--job', job.jobId, '--decision', decision.id, '--choice', decision.options[0].id];
+      if (check('answer', job.jobId, answerArgs, 'answer.schema.json', version) === undefined) return;
+      await follow(job, ['done'], version);
+    } finally {
+      if (repoDir !== undefined) rmSync(repoDir, { recursive: true, force: true });
+    }
+  };
+
+  // A plugin is checked against the schemas of the version its describe
+  // declares, as the app does (ADR-0055 clause 6).
   const description = check('describe', '-', ['describe'], 'describe.schema.json');
   if (description === undefined) return 1;
+  const version = description.protocolVersion;
   const viewContributions = description.contributions.filter((contribution) => contribution.view !== undefined);
   for (const { kind, view } of viewContributions) {
     const repoArgs = REPO_KINDS.has(kind) ? ['--repo', options.repo] : [];
-    check('status', view, ['status', '--view', view, ...repoArgs], 'status.schema.json');
+    check('status', view, ['status', '--view', view, ...repoArgs], 'status.schema.json', version);
+  }
+  const actions = version === 1 ? (description.actions ?? []) : [];
+  if (actions.length > 0) {
+    const samples = actions.filter((action) => action.sample === true);
+    if (samples.length !== 1) {
+      print(`describe - /actions must mark exactly one action "sample": true, but ${samples.length} do`);
+      return 1;
+    }
+    await checkSampleJob(samples[0], version);
   }
   if (failed) return 1;
-  process.stdout.write(`plugin-check: describe and ${viewContributions.length} status run(s) pass.\n`);
+  const runs = `${viewContributions.length} status run(s)`;
+  process.stdout.write(`plugin-check: ${actions.length > 0 ? `describe, ${runs} and the sample job` : `describe and ${runs}`} pass.\n`);
   return 0;
 }
 

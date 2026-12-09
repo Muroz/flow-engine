@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "events.schema.json",
+  "title": "One line of events output, protocol version 1",
+  "description": "`events --job <id> --after <seq>` prints one JSON object per line, each one event. `properties` checks every field's value, and each `oneOf` branch names the payload fields that go with one `kind`, so an event carries exactly one kind's payload. An empty schema in a branch leaves that field to `properties`.",
+  "type": "object",
+  "properties": {
+    "seq": { "type": "integer", "minimum": 1 },
+    "time": { "$ref": "thread.schema.json#/properties/messages/items/properties/time" },
+    "jobId": { "$ref": "run.schema.json#/properties/jobId" },
+    "kind": { "enum": ["progress", "log", "decision", "message", "done"] },
+    "phase": { "$ref": "progress.schema.json#/properties/phase" },
+    "fraction": { "$ref": "progress.schema.json#/properties/fraction" },
+    "line": { "type": "string", "pattern": "^[^\\n\\r]*$" },
+    "decision": { "$ref": "decision.schema.json" },
+    "message": { "$ref": "thread.schema.json#/properties/messages/items" },
+    "outcome": { "enum": ["done", "failed", "cancelled"] },
+    "summary": { "type": "string" }
+  },
+  "required": ["seq", "time", "jobId", "kind"],
+  "additionalProperties": false,
+  "oneOf": [
+    {
+      "description": "How far the job has got.",
+      "properties": { "seq": {}, "time": {}, "jobId": {}, "kind": { "const": "progress" }, "phase": {}, "fraction": {} },
+      "required": ["phase"],
+      "additionalProperties": false
+    },
+    {
+      "description": "One log line.",
+      "properties": { "seq": {}, "time": {}, "jobId": {}, "kind": { "const": "log" }, "line": {} },
+      "required": ["line"],
+      "additionalProperties": false
+    },
+    {
+      "description": "The job waits for the user's answer.",
+      "properties": { "seq": {}, "time": {}, "jobId": {}, "kind": { "const": "decision" }, "decision": {} },
+      "required": ["decision"],
+      "additionalProperties": false
+    },
+    {
+      "description": "One new message in the job's thread.",
+      "properties": { "seq": {}, "time": {}, "jobId": {}, "kind": { "const": "message" }, "message": {} },
+      "required": ["message"],
+      "additionalProperties": false
+    },
+    {
+      "description": "The job has finished.",
+      "properties": { "seq": {}, "time": {}, "jobId": {}, "kind": { "const": "done" }, "outcome": {}, "summary": {} },
+      "required": ["outcome", "summary"],
+      "additionalProperties": false
+    }
+  ]
+}

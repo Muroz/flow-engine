@@ -1,5 +1,5 @@
 /**
- * The repo dashboard's views of a flow-engine project, as protocol version 0
+ * The repo dashboard's views of a flow-engine project, as protocol version 1
  * primitives. Pure functions of what the engine reports, so they can be
  * tested without a repo; `plugin.ts` gathers the data.
  */
@@ -16,7 +16,8 @@ export type Primitive =
   | { type: "list"; title?: string; groups: { title?: string; items: { title: string; tone?: Tone; detail?: string; meta?: string }[] }[] }
   | { type: "table"; title?: string; columns: string[]; rows: (string | number)[][] }
   | { type: "code"; title?: string; text: string; language?: string };
-export type Status = { protocolVersion: 0; primitives: Primitive[]; actions?: { label: string; target: { page: string } }[] };
+export type Action = { label: string; target: { page: string } | { run: string } };
+export type Status = { protocolVersion: 1; primitives: Primitive[]; actions?: Action[]; openDecisions?: { jobId: string; decision: unknown }[] };
 
 /** What each gate is called on a badge. */
 const GATE_NAMES: Record<string, string> = {
@@ -56,7 +57,14 @@ export function cardStatus(board: Pick<TaskBoard, "counts">, runs: RunSummary[])
               : c.done
                 ? { type: "badge", tone: "success", label: `All ${c.done} tasks done` }
                 : { type: "badge", tone: "neutral", label: "No tasks yet" };
-  return { protocolVersion: 0, primitives: [{ ...badge, label: cut(badge.label, BADGE_MAX) }], actions: [{ label: "Open", target: { page: "flow-repo" } }] };
+  return {
+    protocolVersion: 1,
+    primitives: [{ ...badge, label: cut(badge.label, BADGE_MAX) }],
+    actions: [
+      { label: "Open", target: { page: "flow-repo" } },
+      { label: "Deliver a task", target: { run: "deliver" } },
+    ],
+  };
 }
 
 const STATE_GROUPS: { state: TaskState; title: string }[] = [
@@ -116,7 +124,7 @@ export function repoStatus(d: RepoData): Status {
         },
       ],
     });
-    // Until the dashboard can answer gates, the terminal does.
+    // Runs started in the terminal are answered there; the dashboard answers the jobs it started.
     p.push({ type: "code", title: "Pick a run up in the terminal", language: "sh", text: d.runs.map((r) => `flows resume ${r.runId}`).join("\n") });
   }
 
@@ -162,5 +170,12 @@ export function repoStatus(d: RepoData): Status {
       groups: [{ items: shown.map((f) => ({ title: f.message, tone: f.cost === "blocks" ? ("error" as const) : ("warning" as const), ...(f.fix ? { detail: f.fix } : {}), meta: f.id })) }],
     });
   }
-  return { protocolVersion: 0, primitives: p };
+  return {
+    protocolVersion: 1,
+    primitives: p,
+    actions: [
+      { label: "Deliver a task", target: { run: "deliver" } },
+      { label: "Run the checks", target: { run: "checks" } },
+    ],
+  };
 }

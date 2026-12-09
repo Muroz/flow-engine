@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "decision.schema.json",
+  "title": "Decision primitive",
+  "description": "A question a job asks the user, answered by picking one option. `summary` is Markdown in the document subset (ADR-0049 clause 4). The schema doesn't check that `discards` and `requiresNotes` name ids from `options`.",
+  "type": "object",
+  "properties": {
+    "type": { "const": "decision" },
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$", "maxLength": 64 },
+    "title": { "type": "string", "minLength": 1 },
+    "summary": { "type": "string" },
+    "options": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueBy": "id",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$", "maxLength": 64 },
+          "label": { "type": "string", "minLength": 1 }
+        },
+        "required": ["id", "label"],
+        "additionalProperties": false
+      }
+    },
+    "discards": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$", "maxLength": 64 }
+    },
+    "requiresNotes": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$", "maxLength": 64 }
+    },
+    "detail": { "$ref": "document.schema.json" },
+    "jobName": { "type": "string" }
+  },
+  "required": ["type", "id", "title", "summary", "options"],
+  "additionalProperties": false
+}

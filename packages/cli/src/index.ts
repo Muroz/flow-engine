@@ -3,7 +3,7 @@
  * flows — run a flow against a project.
  *
  *   flows review  --repo <dir> [--diff-file f | --base main --head HEAD] [--task T-002]
- *   flows deliver --repo <dir> --task T-002 [--diff-file f] [--base main] [--shape] [--finish merge|pr]
+ *   flows deliver --repo <dir> --task T-002 [--diff-file f] [--base main] [--shape] [--finish merge|pr] [--run-id <id>]
  *   flows deliver --repo <dir> --describe "text" | --issue 123 [--id WEB-12] [--shape] [--finish merge|pr]   ad hoc work, shaped first
  *   flows plan    --repo <dir> --brief brief.md [--write]
  *   flows plan    --repo <dir> --amend feedback.md [--include-follow-ups] [--write]
@@ -131,6 +131,7 @@ const { positionals, values: args } = parseArgs({
     publish: { type: "string" },
     answer: { type: "string" },
     notes: { type: "string" },
+    "run-id": { type: "string" },
     experiment: { type: "boolean", default: false },
     styles: { type: "string" },
     force: { type: "boolean", default: false },
@@ -448,6 +449,19 @@ function streamReview(input: unknown): Promise<unknown> {
 }
 
 /**
+ * The run id `--run-id` names for a new run, such as the job id the repo
+ * dashboard's plugin printed before the run started. It must be a new id that
+ * is safe as a folder name.
+ */
+function givenRunId(): string | undefined {
+  const id = args["run-id"];
+  if (id === undefined) return undefined;
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(id)) throw new Error(`--run-id takes letters, digits, ".", "_" and "-", at most 64, starting with a letter or digit, not ${id}`);
+  if (findRun(id)) throw new Error(`A run ${id} already exists. flows resume ${id} picks it up.`);
+  return id;
+}
+
+/**
  * Runs a gated graph with saved checkpoints. Returns the final state, or
  * undefined when you paused, after recording how to resume.
  */
@@ -514,7 +528,7 @@ switch (command) {
       const shared = overlapsWith({ id: task.id, files: plannedFiles(task) }, inFlight(config.project, loadTasks(config), args.base!));
       for (const o of shared) console.log(`⚠ ${describeOverlap(o)}, and ${o.other} is in flight: whichever merges second will conflict. Waiting for ${o.other} to merge avoids it.\n`);
     }
-    const runId = resumed?.runId ?? newRunId(`deliver-${task.id}`);
+    const runId = resumed?.runId ?? givenRunId() ?? newRunId(`deliver-${task.id}`);
     setUsageLog(join(runDir(config, runId), "usage.jsonl"));
     const graph = buildDeliveryGraph(deps, { checkpointer: checkpointer() });
     // On a resumed run, --finish changes how its merge gate ends.

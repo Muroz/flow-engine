@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "status.schema.json",
+  "title": "status output, protocol version 1",
+  "description": "What a version 1 plugin prints for `status --view <id>`. An action opens a page or runs a declared action. The schema checks only the shape. ADR-0058 clause 3 also requires a `run` id to name a declared action with repo scope, which the schema can't check.",
+  "type": "object",
+  "properties": {
+    "protocolVersion": { "const": 1 },
+    "primitives": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          { "$ref": "badge.schema.json" },
+          { "$ref": "stats.schema.json" },
+          { "$ref": "list.schema.json" },
+          { "$ref": "table.schema.json" },
+          { "$ref": "code.schema.json" },
+          { "$ref": "diff.schema.json" },
+          { "$ref": "document.schema.json" }
+        ]
+      }
+    },
+    "actions": {
+      "type": "array",
+      "maxItems": 2,
+      "items": {
+        "type": "object",
+        "properties": {
+          "label": { "type": "string", "minLength": 1 },
+          "target": {
+            "type": "object",
+            "properties": {
+              "page": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$", "maxLength": 64 },
+              "run": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$", "maxLength": 64 }
+            },
+            "additionalProperties": false,
+            "oneOf": [
+              { "description": "Open a page.", "required": ["page"] },
+              { "description": "Run an action.", "required": ["run"] }
+            ]
+          }
+        },
+        "required": ["label", "target"],
+        "additionalProperties": false
+      }
+    },
+    "openDecisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "jobId": { "$ref": "run.schema.json#/properties/jobId" },
+          "decision": { "$ref": "decision.schema.json" }
+        },
+        "required": ["jobId", "decision"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["protocolVersion", "primitives"],
+  "additionalProperties": false
+}

@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "run.schema.json",
+  "title": "run output, protocol version 1",
+  "description": "What a version 1 plugin prints for `run <action>` once it has started the job in its own detached process. `properties.jobId` holds the one job id pattern, and every other schema that takes a job id `$ref`s it (ADR-0056 clause 9).",
+  "type": "object",
+  "properties": {
+    "protocolVersion": { "const": 1 },
+    "jobId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" }
+  },
+  "required": ["protocolVersion", "jobId"],
+  "additionalProperties": false
+}

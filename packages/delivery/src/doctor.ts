@@ -397,6 +397,20 @@ export async function runBaseChecks(
   const dir = mkdtempSync(join(tmpdir(), "flows-doctor-checks-"));
   const git = (...args: string[]) => execFileSync("git", ["-C", config.repoDir, ...args], { stdio: "pipe" });
   const results: BaseCheck[] = [];
+  const removeScratch = () => {
+    try {
+      git("worktree", "remove", "--force", dir);
+    } catch {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  // A stop, such as a cancel from the repo dashboard, still removes the scratch worktree.
+  const onSignal = (signal: NodeJS.Signals) => {
+    removeScratch();
+    process.exit(signal === "SIGINT" ? 130 : 143);
+  };
+  process.once("SIGTERM", onSignal);
+  process.once("SIGINT", onSignal);
   try {
     git("worktree", "add", "--detach", "--quiet", dir, base);
     for (const name of config.delivery.copyToWorktree ?? []) {
@@ -414,11 +428,9 @@ export async function runBaseChecks(
     if (config.delivery.checksLock === false) await suite();
     else await withChecksLock(config.project, "flows doctor", suite);
   } finally {
-    try {
-      git("worktree", "remove", "--force", dir);
-    } catch {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    process.off("SIGTERM", onSignal);
+    process.off("SIGINT", onSignal);
+    removeScratch();
   }
   const failed = results.find((r) => r.code !== 0);
   const findings: Finding[] = failed

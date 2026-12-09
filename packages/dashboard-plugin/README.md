@@ -1,12 +1,14 @@
 # @flows/dashboard-plugin
 
-The repo dashboard's flow-engine plugin. It shows each engine project's tasks, open runs, recent deliveries, style experiment and doctor findings in [Repo Dashboard](https://github.com/Muroz/repo-dashboard), through plugin protocol version 0. It reads only: it calls no model, writes nothing and, with `tasks.store: github`, reads the task cache the last `flows` command left instead of calling GitHub.
+The repo dashboard's flow-engine plugin. It shows each engine project's tasks, open runs, recent deliveries, style experiment and doctor findings in [Repo Dashboard](https://github.com/Muroz/repo-dashboard), through plugin protocol version 1. Its views only read: they call no model, write nothing and, with `tasks.store: github`, read the task cache the last `flows` command left instead of calling GitHub. Its two actions run the engine: Deliver a task, whose gates you answer in the dashboard, and Run the checks.
 
 ## Adding it to the dashboard
 
 1. Run `pnpm install` in the engine root. The plugin runs on the engine's own `tsx` and needs `node` on your `PATH`.
 2. In the dashboard, open Settings, Add plugin, and pick this folder, `packages/dashboard-plugin`. The review screen shows what it declares.
 3. Enable it. Repos with a `.flows.yaml` get its card slot and page.
+
+A copy added at protocol version 0 needs a new review: the dashboard disables it when its `describe` declares version 1, until you approve it again.
 
 ## What it shows
 
@@ -17,7 +19,22 @@ The repo dashboard's flow-engine plugin. It shows each engine project's tasks, o
 
 The card skips the git calls the page makes, since the dashboard asks for it on every Refresh. The page loads only when you open it (`statusOnRefresh: false`).
 
-Until the dashboard can answer gates (protocol phases 2 and 3), you answer them in the terminal with the command the page shows, or with `flows resume <run> --answer <choice>`.
+## Jobs
+
+| Action | Where | What it runs |
+|---|---|---|
+| `deliver` | Card and page | `flows deliver --task <task> --run-id <job id>`, with `--finish merge` or `pr` when you pick one and `--claude-code` unless the setting is on. The job id is the run's id, so `flows runs` and the terminal see the same run. |
+| `checks` | Page | `flows doctor --run-checks`: the repo's checks on its base in a scratch worktree, taking turns with deliveries' checks. It is the `sample` action that `plugin-check` runs. |
+
+A delivery stops at each gate without input. The plugin turns the gate into a decision: its id is the gate's name, `reject`, `abort` and `discard` ask you to confirm, `revise`, `adjust` and `resolve` need notes, and `back` and `pause` stay in the terminal. Your answer runs `flows resume <run> --answer <choice> [--notes <text>]`, which carries the run on to its next gate or its end. Status reports each job's open gate in `openDecisions`, so the dashboard can answer it after a restart.
+
+`events` reads the run's own `events.jsonl`. Engine event n becomes protocol event 2n, and a node line such as `✓ delivery.implement` adds a progress event at 2n + 1, so the numbers stay the same across calls and resumes. A job whose processes are gone, with no final event and no gate waiting for an answer, ends as failed with its output's last lines.
+
+`cancel` sends SIGTERM to the job's process group and ends the job as cancelled. A cancelled delivery keeps its worktree and branch, drops out of `flows runs`, and `flows resume <run>` still picks it up.
+
+Each job keeps `job.json` and the command's output in `runs/dashboard-jobs/<job id>/` in the engine. `message` always refuses: the jobs take no typed replies.
+
+Runs you start in the terminal stay there: the page lists them with the `flows resume` command for each. `FLOWS_DASHBOARD_OFFLINE=1` makes deliveries run with `--offline`, for trying the plugin without model calls.
 
 ## Files
 
@@ -25,6 +42,7 @@ Until the dashboard can answer gates (protocol phases 2 and 3), you answer them 
 |---|---|
 | `dashboard-plugin.json` | The manifest: everything `describe` prints, plus the command. `describe` prints it without `command`, so it is the one copy. |
 | `bin/flows-dashboard` | The command the dashboard runs. It starts `src/plugin.ts` on the engine's `tsx`. |
-| `src/plugin.ts` | Reads the verb and options, loads the project's tasks, runs, deliveries, experiment and doctor report through the engine's own functions, and prints the view. |
+| `src/plugin.ts` | Reads the verb and options. For `status` it loads the project's tasks, runs, deliveries, experiment and doctor report through the engine's own functions and prints the view; the job verbs go to `src/jobs.ts`. |
+| `src/jobs.ts` | Starts, follows, answers and cancels jobs, and turns the engine's events into the protocol's. Tested in `test/jobs.test.ts`. |
 | `src/views.ts` | Turns that data into protocol primitives. Pure functions, tested in `test/plugin.test.ts`. |
 | `protocol/` | `plugin-check` and the schemas, copied from repo-dashboard at a pinned commit (see `protocol/PINNED.md`). The tests run the plugin through it. |

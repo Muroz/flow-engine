@@ -14,7 +14,10 @@ const label = (s: ReturnType<typeof cardStatus>) => (s.primitives[0] as { label:
 test("the card puts a run waiting for you ahead of everything else", () => {
   const s = cardStatus({ counts: counts({ ready: 3, "in-review": 1 }) }, [run({ state: "running", task: "T-2" }), run({ gate: { gate: "approve-merge" } }), run({ task: "T-3", gate: { gate: "escalate" } })]);
   assert.deepEqual(label(s), { type: "badge", tone: "warning", label: "T-1 waits at the merge gate (+1)" });
-  assert.deepEqual(s.actions, [{ label: "Open", target: { page: "flow-repo" } }]);
+  assert.deepEqual(s.actions, [
+    { label: "Open", target: { page: "flow-repo" } },
+    { label: "Deliver a task", target: { run: "deliver" } },
+  ]);
 });
 
 test("without a waiting run the card shows running, then in review, then ready, then all done", () => {
@@ -74,7 +77,7 @@ test("ago reads as minutes, hours or days", () => {
   assert.equal(ago("2026-12-02T12:00:00Z", now), "4 days ago");
 });
 
-test("the pinned plugin-check passes the plugin on the sample project", () => {
+test("the pinned plugin-check passes the plugin on the sample project, sample job included", () => {
   const dir = join(ENGINE_ROOT, "packages", "dashboard-plugin");
   const r = spawnSync("node", [join(dir, "protocol", "plugin-check"), join(dir, "bin", "flows-dashboard"), "--repo", join(ENGINE_ROOT, "examples", "sample-project")], { encoding: "utf8", timeout: 60_000 });
   assert.equal(r.status, 0, r.stderr);

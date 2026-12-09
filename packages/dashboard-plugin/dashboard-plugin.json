@@ -1,13 +1,85 @@
 {
   "id": "flow-engine",
   "name": "Flow engine",
-  "version": "0.1.0",
-  "protocolVersion": 0,
+  "version": "0.2.0",
+  "protocolVersion": 1,
   "command": "bin/flows-dashboard",
   "contributions": [
-    { "kind": "repo.card", "id": "flow-card", "title": "Flow", "view": "card", "when": { "files": [".flows.yaml"] } },
-    { "kind": "repo.page", "id": "flow-repo", "title": "Flow", "view": "repo", "statusOnRefresh": false, "when": { "files": [".flows.yaml"] } }
+    {
+      "kind": "repo.card",
+      "id": "flow-card",
+      "title": "Flow",
+      "view": "card",
+      "when": {
+        "files": [
+          ".flows.yaml"
+        ]
+      }
+    },
+    {
+      "kind": "repo.page",
+      "id": "flow-repo",
+      "title": "Flow",
+      "view": "repo",
+      "statusOnRefresh": false,
+      "when": {
+        "files": [
+          ".flows.yaml"
+        ]
+      }
+    },
+    {
+      "kind": "settings.section",
+      "id": "flow-settings",
+      "title": "Flow engine"
+    }
   ],
-  "settingsFields": [],
-  "capabilities": { "writesFiles": false, "usesNetwork": false, "runsCommandsInRepos": true }
+  "settingsFields": [
+    {
+      "id": "api-models",
+      "label": "Use the models in .flows.yaml",
+      "type": "boolean",
+      "description": "Off: every model call runs on Claude Code, as flows --claude-code does. On: deliveries use the models and keys that .flows.yaml names."
+    }
+  ],
+  "capabilities": {
+    "writesFiles": true,
+    "usesNetwork": true,
+    "runsCommandsInRepos": true
+  },
+  "actions": [
+    {
+      "id": "deliver",
+      "label": "Deliver a task",
+      "scope": "repo",
+      "inputs": [
+        {
+          "id": "task",
+          "label": "Task",
+          "type": "text",
+          "description": "The task's id, such as T-012. Its dependencies must be merged."
+        },
+        {
+          "id": "finish",
+          "label": "Finish with",
+          "type": "select",
+          "options": [
+            "merge",
+            "pr"
+          ],
+          "description": "merge lands the work on the base branch at the merge gate; pr pushes the branch and opens a pull request."
+        }
+      ],
+      "confirm": "Start delivering this task? The coding agent works in its own worktree and spends model calls. The job waits here for your answer at each gate.",
+      "cancellable": true
+    },
+    {
+      "id": "checks",
+      "label": "Run the checks",
+      "scope": "repo",
+      "confirm": "Run the repo's checks on its base branch in a scratch worktree? They take turns with any delivery's checks.",
+      "cancellable": true,
+      "sample": true
+    }
+  ]
 }

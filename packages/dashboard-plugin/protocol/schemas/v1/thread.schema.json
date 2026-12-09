@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "thread.schema.json",
+  "title": "Thread primitive",
+  "description": "A job's conversation, oldest message first. A message body holds any version 0 or version 1 primitive except another thread (ADR-0058 clause 10).",
+  "type": "object",
+  "properties": {
+    "type": { "const": "thread" },
+    "id": { "type": "string", "minLength": 1 },
+    "acceptsText": { "type": "boolean" },
+    "messages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "from": { "enum": ["plugin", "user"] },
+          "time": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-((0[1-9]|1[0-2])-(0[1-9]|1[0-9]|2[0-9])|(0[13-9]|1[0-2])-30|(0[13578]|1[02])-31)T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]+)?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$"
+          },
+          "body": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                { "$ref": "badge.schema.json" },
+                { "$ref": "stats.schema.json" },
+                { "$ref": "list.schema.json" },
+                { "$ref": "table.schema.json" },
+                { "$ref": "code.schema.json" },
+                { "$ref": "diff.schema.json" },
+                { "$ref": "document.schema.json" },
+                { "$ref": "decision.schema.json" },
+                { "$ref": "progress.schema.json" }
+              ]
+            }
+          }
+        },
+        "required": ["id", "from", "time", "body"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["type", "id", "acceptsText", "messages"],
+  "additionalProperties": false
+}

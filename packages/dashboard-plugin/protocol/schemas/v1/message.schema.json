@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "message.schema.json",
+  "title": "message output, protocol version 1",
+  "description": "What a version 1 plugin prints for `message --thread <id> --text <text>` once it has taken the reply. The reply and any answer to it arrive as job events.",
+  "type": "object",
+  "properties": {
+    "protocolVersion": { "const": 1 }
+  },
+  "required": ["protocolVersion"],
+  "additionalProperties": false
+}

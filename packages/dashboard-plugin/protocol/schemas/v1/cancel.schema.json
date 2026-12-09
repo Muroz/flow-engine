@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "cancel.schema.json",
+  "title": "cancel output, protocol version 1",
+  "description": "What a version 1 plugin prints for `cancel --job <id>`: whether the job is still stopping or has stopped.",
+  "type": "object",
+  "properties": {
+    "protocolVersion": { "const": 1 },
+    "state": { "enum": ["cancelling", "cancelled"] }
+  },
+  "required": ["protocolVersion", "state"],
+  "additionalProperties": false
+}

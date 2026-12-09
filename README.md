@@ -175,7 +175,7 @@ packages/
   delivery/   plan, risk, implement, checks, review subgraph, gates
   planning/   discovery, scope, architecture options, ADRs, tasks, coverage check
   cli/        the flows command, the terminal gate driver and flows report
-  dashboard-plugin/  the repo dashboard's read-only flow-engine plugin
+  dashboard-plugin/  the repo dashboard's flow-engine plugin: views, deliveries and checks
 prompts/      one markdown prompt per generative node
 examples/     sample-project: config, ADR, tasks and a diff that is bad on purpose
 docs/         wiring guide, configuration reference, flow design guide and project skills

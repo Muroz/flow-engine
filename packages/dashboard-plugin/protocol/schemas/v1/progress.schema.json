@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "progress.schema.json",
+  "title": "Progress primitive",
+  "description": "How far a job has got: a phase label, an optional fraction done and optional log lines.",
+  "type": "object",
+  "properties": {
+    "type": { "const": "progress" },
+    "phase": { "type": "string" },
+    "fraction": { "type": "number", "minimum": 0, "maximum": 1 },
+    "lines": { "type": "array", "items": { "type": "string" } }
+  },
+  "required": ["type", "phase"],
+  "additionalProperties": false
+}

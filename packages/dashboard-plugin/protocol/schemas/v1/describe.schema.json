@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "describe.schema.json",
+  "title": "describe output, protocol version 1",
+  "description": "Version 0 describe with `protocolVersion: 1` and optional `actions`. The version 1 set loads this file under the version 0 name and the version 0 describe under `v0/describe.schema.json`, so every version 0 field `$ref`s that alias. Top-level keys outside this list pass, as in version 0, so that manifest.schema.json can add `command` through `$ref`.",
+  "type": "object",
+  "properties": {
+    "id": { "$ref": "v0/describe.schema.json#/properties/id" },
+    "name": { "$ref": "v0/describe.schema.json#/properties/name" },
+    "version": { "$ref": "v0/describe.schema.json#/properties/version" },
+    "protocolVersion": { "const": 1 },
+    "contributions": { "$ref": "v0/describe.schema.json#/properties/contributions" },
+    "settingsFields": { "$ref": "v0/describe.schema.json#/properties/settingsFields" },
+    "capabilities": { "$ref": "v0/describe.schema.json#/properties/capabilities" },
+    "actions": {
+      "type": "array",
+      "uniqueBy": "id",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "$ref": "v0/describe.schema.json#/properties/contributions/items/properties/id" },
+          "label": { "type": "string", "minLength": 1 },
+          "scope": { "enum": ["repo", "none"] },
+          "inputs": {
+            "type": "array",
+            "uniqueBy": "id",
+            "items": { "$ref": "v0/describe.schema.json#/properties/settingsFields/items" }
+          },
+          "confirm": { "type": "string" },
+          "cancellable": { "type": "boolean" },
+          "acceptsText": { "type": "boolean" },
+          "sample": { "type": "boolean" }
+        },
+        "required": ["id", "label", "scope"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["id", "name", "version", "protocolVersion", "contributions", "settingsFields", "capabilities"]
+}

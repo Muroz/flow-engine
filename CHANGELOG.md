@@ -2,6 +2,12 @@
 
 What changed in the engine, newest first. Each entry ends with its commit.
 
+## 2026-12-09
+
+- The repo dashboard's plugin speaks protocol version 1. A repo's card and page get Deliver a task, which runs `flows deliver` for the task you name and waits at each gate for your answer in the dashboard, and the page gets Run the checks, `flows doctor --run-checks` as a job. Cancel stops a job's whole process group; a cancelled delivery keeps its worktree and branch, and `flows resume` still picks it up. Every model runs on Claude Code unless you turn on the plugin's "Use the models in .flows.yaml" setting.
+- `flows deliver --run-id <id>` names a new run.
+- `flows doctor --run-checks` removes its scratch worktree when it is stopped with SIGTERM or SIGINT, not only when the checks finish.
+
 ## 2026-12-08
 
 - When input runs out at a gate, the run pauses there instead of failing with `No more input: the gate needs an answer.`, and `flows resume` picks it up. T-138's plan gate crashed this way when its run started with no input.

@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "answer.schema.json",
+  "title": "answer output, protocol version 1",
+  "description": "What a version 1 plugin prints for `answer --job <id> --decision <id> --choice <x>` once it has taken the answer. What happens next arrives as job events.",
+  "type": "object",
+  "properties": {
+    "protocolVersion": { "const": 1 }
+  },
+  "required": ["protocolVersion"],
+  "additionalProperties": false
+}
