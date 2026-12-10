@@ -19,7 +19,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ENGINE_ROOT, experimentsOf, loadConfig, loadTasks, planPathGaps, readyTasks, repoFiles } from "@flows/core";
+import { ENGINE_ROOT, RUNS_ROOT, experimentsOf, loadConfig, loadTasks, planPathGaps, readyTasks, repoFiles } from "@flows/core";
 import { diagnose, inFlight, openReviews, taskBoard } from "@flows/delivery";
 import { openRuns, runSummary } from "@flows/cli/src/runs";
 import { loadRows } from "@flows/cli/src/report";
@@ -160,7 +160,7 @@ function status(): Status {
     running: inFlight(config.project, tasks, base),
     pathGaps: planPathGaps(tasks, repoFiles(config.repoDir)),
   });
-  const projectRuns = join(ENGINE_ROOT, "runs", config.project);
+  const projectRuns = join(RUNS_ROOT, config.project);
   const exp = experimentsOf(config);
   return {
     ...repoStatus({

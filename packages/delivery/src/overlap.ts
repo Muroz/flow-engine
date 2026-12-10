@@ -11,7 +11,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ENGINE_ROOT, mentionedPaths, type PlannedTask } from "@flows/core";
+import { ENGINE_ROOT, RUNS_ROOT, mentionedPaths, type PlannedTask } from "@flows/core";
 import { diffBase, generatedPaths, untrackedPaths, worktreePath } from "./agents/claude-code";
 
 export type TaskFiles = { id: string; files: string[] };
@@ -75,7 +75,7 @@ export function describeOverlap(o: Overlap, max = 3): string {
  * finished run's `state.json`: the task waits there until its pull request
  * merges and `flows tasks --sync` marks it done.
  */
-export function openReviews(project: string, tasks: PlannedTask[], root = join(ENGINE_ROOT, "runs", project)): { taskId: string; url: string; runId: string }[] {
+export function openReviews(project: string, tasks: PlannedTask[], root = join(RUNS_ROOT, project)): { taskId: string; url: string; runId: string }[] {
   const todo = new Set(tasks.filter((t) => (t.status ?? "todo") === "todo").map((t) => t.id));
   const found = new Map<string, { taskId: string; url: string; runId: string }>();
   let dirs: string[] = [];

@@ -4,7 +4,7 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ENGINE_ROOT, type GateRequest } from "@flows/core";
+import { ENGINE_ROOT, RUNS_ROOT, type GateRequest } from "@flows/core";
 import { SqliteSaver } from "@langchain/langgraph-checkpoint-sqlite";
 
 export type RunRecord = {
@@ -27,7 +27,7 @@ export type RunRecord = {
   updatedAt: string;
 };
 
-const RUNS = join(ENGINE_ROOT, "runs");
+const RUNS = RUNS_ROOT;
 
 /** Every gated run's checkpoints, in one file under the git-ignored runs folder. */
 export const checkpointer = () => SqliteSaver.fromConnString(join(RUNS, "checkpoints.db"));

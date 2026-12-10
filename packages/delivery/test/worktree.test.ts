@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { ENGINE_ROOT } from "@flows/core";
+import { ENGINE_ROOT, RUNS_ROOT } from "@flows/core";
 import { agentModel, baseMoved, describeEvent, ensureWorktree, generatedPaths, mergeWorktree, recordGenerated, removeWorktree, snapshotTree, snapshotWork, startBaseMerge, treeDiff, unmetDependencies, untrackedPaths, worktreeDiff } from "../src/agents/claude-code";
 import { replayDiff } from "../src/agents/diff-file";
 
@@ -29,12 +29,12 @@ test("ensureWorktree creates one worktree per task and reuses it; worktreeDiff s
   const repo = tempRepo();
   const project = `test-${process.pid}`;
   t.after(() => {
-    rmSync(join(ENGINE_ROOT, "runs", project), { recursive: true, force: true });
+    rmSync(join(RUNS_ROOT, project), { recursive: true, force: true });
     rmSync(repo, { recursive: true, force: true });
   });
 
   const dir = ensureWorktree(repo, project, "T-001", "main");
-  assert.equal(dir, join(ENGINE_ROOT, "runs", project, "worktrees", "T-001"));
+  assert.equal(dir, join(RUNS_ROOT, project, "worktrees", "T-001"));
   assert.equal(git(dir, "branch", "--show-current").trim(), "flows/T-001");
   assert.equal(ensureWorktree(repo, project, "T-001", "main"), dir);
 
@@ -85,7 +85,7 @@ test("ensureWorktree copies listed untracked files, such as .env, into the workt
   const repo = tempRepo();
   const project = `test-copy-${process.pid}`;
   t.after(() => {
-    rmSync(join(ENGINE_ROOT, "runs", project), { recursive: true, force: true });
+    rmSync(join(RUNS_ROOT, project), { recursive: true, force: true });
     rmSync(repo, { recursive: true, force: true });
   });
   writeFileSync(join(repo, ".env"), "DATABASE_URL=postgres://local\n");
@@ -102,7 +102,7 @@ test("snapshots leave the worktree alone and show what changed between rounds", 
   const repo = tempRepo();
   const project = `test-snap-${process.pid}`;
   t.after(() => {
-    rmSync(join(ENGINE_ROOT, "runs", project), { recursive: true, force: true });
+    rmSync(join(RUNS_ROOT, project), { recursive: true, force: true });
     rmSync(repo, { recursive: true, force: true });
   });
   const dir = ensureWorktree(repo, project, "T-001", "main");
@@ -127,7 +127,7 @@ test("mergeWorktree commits the task's work and fast-forwards the base to it", a
   const repo = tempRepo();
   const project = `test-merge-${process.pid}`;
   t.after(() => {
-    rmSync(join(ENGINE_ROOT, "runs", project), { recursive: true, force: true });
+    rmSync(join(RUNS_ROOT, project), { recursive: true, force: true });
     rmSync(repo, { recursive: true, force: true });
   });
   const dir = ensureWorktree(repo, project, "T-001", "main");
@@ -148,7 +148,7 @@ function movedBase(t: { after(fn: () => void): void }, name: string, mainFile: s
   const repo = tempRepo();
   const project = `test-${name}-${process.pid}`;
   t.after(() => {
-    rmSync(join(ENGINE_ROOT, "runs", project), { recursive: true, force: true });
+    rmSync(join(RUNS_ROOT, project), { recursive: true, force: true });
     rmSync(repo, { recursive: true, force: true });
   });
   const dir = ensureWorktree(repo, project, "T-001", "main");
@@ -197,7 +197,7 @@ test("removeWorktree deletes a merged task's worktree and branch", async (t) => 
   const repo = tempRepo();
   const project = `test-remove-${process.pid}`;
   t.after(() => {
-    rmSync(join(ENGINE_ROOT, "runs", project), { recursive: true, force: true });
+    rmSync(join(RUNS_ROOT, project), { recursive: true, force: true });
     rmSync(repo, { recursive: true, force: true });
   });
   const dir = ensureWorktree(repo, project, "T-001", "main");
@@ -218,7 +218,7 @@ test("removeWorktree keeps a worktree whose branch isn't in the base, or that ha
   const repo = tempRepo();
   const project = `test-keep-${process.pid}`;
   t.after(() => {
-    rmSync(join(ENGINE_ROOT, "runs", project), { recursive: true, force: true });
+    rmSync(join(RUNS_ROOT, project), { recursive: true, force: true });
     rmSync(repo, { recursive: true, force: true });
   });
   const dir = ensureWorktree(repo, project, "T-001", "main");
@@ -244,7 +244,7 @@ test("unmetDependencies flags uncommitted and unmerged dependencies, and clears 
   const repo = tempRepo();
   const project = `test-deps-${process.pid}`;
   t.after(() => {
-    rmSync(join(ENGINE_ROOT, "runs", project), { recursive: true, force: true });
+    rmSync(join(RUNS_ROOT, project), { recursive: true, force: true });
     rmSync(repo, { recursive: true, force: true });
   });
   const none = new Set<string>();
@@ -267,7 +267,7 @@ test("replayDiff applies the diff in the task's worktree, fresh on every attempt
   const repo = tempRepo();
   const project = `test-replay-${process.pid}`;
   t.after(() => {
-    rmSync(join(ENGINE_ROOT, "runs", project), { recursive: true, force: true });
+    rmSync(join(RUNS_ROOT, project), { recursive: true, force: true });
     rmSync(repo, { recursive: true, force: true });
   });
   writeFileSync(join(repo, ".env"), "KEY=1\n");
@@ -292,7 +292,7 @@ test("replayDiff refuses a diff that doesn't apply to the base", (t) => {
   const repo = tempRepo();
   const project = `test-replay-bad-${process.pid}`;
   t.after(() => {
-    rmSync(join(ENGINE_ROOT, "runs", project), { recursive: true, force: true });
+    rmSync(join(RUNS_ROOT, project), { recursive: true, force: true });
     rmSync(repo, { recursive: true, force: true });
   });
   const bad = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-nope\n+two\n";
@@ -303,7 +303,7 @@ test("files the checks write stay out of the diff and the commit, and don't keep
   const repo = tempRepo();
   const project = `test-generated-${process.pid}`;
   t.after(() => {
-    rmSync(join(ENGINE_ROOT, "runs", project), { recursive: true, force: true });
+    rmSync(join(RUNS_ROOT, project), { recursive: true, force: true });
     rmSync(repo, { recursive: true, force: true });
   });
   const dir = ensureWorktree(repo, project, "T-001", "main");
@@ -336,7 +336,7 @@ test("a worktree that holds untracked work of the agent's own is kept", async (t
   const repo = tempRepo();
   const project = `test-generated-keep-${process.pid}`;
   t.after(() => {
-    rmSync(join(ENGINE_ROOT, "runs", project), { recursive: true, force: true });
+    rmSync(join(RUNS_ROOT, project), { recursive: true, force: true });
     rmSync(repo, { recursive: true, force: true });
   });
   const dir = ensureWorktree(repo, project, "T-001", "main");
@@ -357,7 +357,7 @@ test("runChecks records what the checks wrote and says it stays out of the chang
   const repo = tempRepo();
   const project = `test-checks-${process.pid}`;
   t.after(() => {
-    rmSync(join(ENGINE_ROOT, "runs", project), { recursive: true, force: true });
+    rmSync(join(RUNS_ROOT, project), { recursive: true, force: true });
     rmSync(repo, { recursive: true, force: true });
   });
   const dir = ensureWorktree(repo, project, "T-001", "main");
@@ -427,7 +427,7 @@ test("a fix round on a branch that has its base leaves the merge alone", (t) => 
   const repo = tempRepo();
   const project = `test-fixfresh-${process.pid}`;
   t.after(() => {
-    rmSync(join(ENGINE_ROOT, "runs", project), { recursive: true, force: true });
+    rmSync(join(RUNS_ROOT, project), { recursive: true, force: true });
     rmSync(repo, { recursive: true, force: true });
   });
   const dir = ensureWorktree(repo, project, "T-001", "main");
@@ -444,7 +444,7 @@ test("a task's diff is measured from where its branch started, so tasks merged s
   const repo = tempRepo();
   const project = `test-diffbase-${process.pid}`;
   t.after(() => {
-    rmSync(join(ENGINE_ROOT, "runs", project), { recursive: true, force: true });
+    rmSync(join(RUNS_ROOT, project), { recursive: true, force: true });
     rmSync(repo, { recursive: true, force: true });
   });
   const dir = ensureWorktree(repo, project, "T-103", "main");
@@ -496,7 +496,7 @@ test("a check that fails and then passes on a rerun goes on, and is kept as flak
   const repo = tempRepo();
   const project = `test-flaky-${process.pid}`;
   t.after(() => {
-    rmSync(join(ENGINE_ROOT, "runs", project), { recursive: true, force: true });
+    rmSync(join(RUNS_ROOT, project), { recursive: true, force: true });
     rmSync(repo, { recursive: true, force: true });
   });
   const dir = ensureWorktree(repo, project, "T-001", "main");

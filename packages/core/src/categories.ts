@@ -6,7 +6,7 @@
  */
 import { appendFileSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { ENGINE_ROOT } from "./artifacts";
+import { RUNS_ROOT } from "./artifacts";
 import { SEVERITIES, type Severity } from "./types";
 
 export type CategoryDef = { description: string; severity: Severity };
@@ -116,7 +116,7 @@ export type TriageGap = {
  * one line each, so you can see which kinds are missing. Returns the path.
  */
 export function appendTriageGaps(project: string, label: string, gaps: TriageGap[]): string {
-  const dir = join(ENGINE_ROOT, "runs", project);
+  const dir = join(RUNS_ROOT, project);
   const path = join(dir, "triage-gaps.md");
   mkdirSync(dir, { recursive: true });
   const header = existsSync(path)

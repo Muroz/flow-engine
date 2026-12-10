@@ -51,7 +51,7 @@ export function parseTasksText(text: string): PlannedTask[] {
  * `runs/<project>/`, which `refreshTasks` rewrites from GitHub.
  */
 export const tasksPath = (config: ProjectConfig) =>
-  config.tasks?.store === "github" ? join(ENGINE_ROOT, "runs", config.project, "issue-tasks.yaml") : join(config.artifactsDir, docPaths(config).tasks);
+  config.tasks?.store === "github" ? join(RUNS_ROOT, config.project, "issue-tasks.yaml") : join(config.artifactsDir, docPaths(config).tasks);
 /** The ADR folder's absolute path, from `paths.adrs`. */
 export const adrDir = (config: ProjectConfig) => join(config.artifactsDir, docPaths(config).adrs);
 /** The PRD's absolute path, from `paths.prd`. */
@@ -161,13 +161,20 @@ export function addedFiles(diff: string): string[] {
 /** Root of this engine checkout (…/flow-engine). */
 export const ENGINE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
+/**
+ * Where runs, worktrees, journals and job folders go: `runs/` in the engine,
+ * or `FLOWS_RUNS_DIR` when set. The test script sets it to a temporary folder,
+ * so tests never leave project folders in the engine's own `runs/`.
+ */
+export const RUNS_ROOT = process.env.FLOWS_RUNS_DIR ? resolve(process.env.FLOWS_RUNS_DIR) : join(ENGINE_ROOT, "runs");
+
 export function newRunId(flow: string): string {
   return `${new Date().toISOString().replace(/[:.]/g, "-")}-${flow}`;
 }
 
 /** Per-run output folder, partitioned by project so client work never mixes. */
 export function runDir(config: ProjectConfig, runId: string): string {
-  const dir = join(ENGINE_ROOT, "runs", config.project, runId);
+  const dir = join(RUNS_ROOT, config.project, runId);
   mkdirSync(dir, { recursive: true });
   return dir;
 }

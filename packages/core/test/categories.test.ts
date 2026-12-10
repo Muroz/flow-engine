@@ -7,7 +7,7 @@ import {
   CATEGORY_WARN_AT,
   categoryWarnings,
   DEFAULT_CATEGORIES,
-  ENGINE_ROOT,
+  ENGINE_ROOT, RUNS_ROOT,
   parseCategories,
 } from "../src/index";
 
@@ -55,7 +55,7 @@ test("a table longer than CATEGORY_WARN_AT warns, and the built-in one doesn't",
 
 test("gaps go to runs/<project>/triage-gaps.md, one line each, with a header the first time", () => {
   const project = `test-gaps-${process.pid}`;
-  const dir = join(ENGINE_ROOT, "runs", project);
+  const dir = join(RUNS_ROOT, project);
   try {
     const gap = { title: "Log the request id", reviewer: "correctness", rationale: "Hard to trace. More words.", category: "other", confidence: 0.4, severity: "minor" as const };
     const path = appendTriageGaps(project, "T-1", [gap]);

@@ -11,7 +11,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { claudeCodeModel, ENGINE_ROOT, isClaudeCodeModel } from "@flows/core";
+import { claudeCodeModel, ENGINE_ROOT, RUNS_ROOT, isClaudeCodeModel } from "@flows/core";
 
 /** git in every form the allow-list could otherwise reach: on its own, or through a package runner that can run any binary. */
 export const DENIED_TOOLS = ["git", "pnpm exec git", "pnpm dlx git", "npm exec git", "npx git", "yarn exec git", "yarn dlx git", "bunx git", "bun run git", "uv run git"].map((c) => `Bash(${c}:*)`);
@@ -102,7 +102,7 @@ export function agentModel(implementer: string | undefined, fallback = "default"
 }
 
 export function worktreePath(project: string, taskId: string): string {
-  return join(ENGINE_ROOT, "runs", project, "worktrees", taskId);
+  return join(RUNS_ROOT, project, "worktrees", taskId);
 }
 
 export type AgentRun = {

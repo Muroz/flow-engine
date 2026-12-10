@@ -13,7 +13,7 @@ import {
   allAdrs,
   appendTasksText,
   checkAdrs,
-  ENGINE_ROOT,
+  ENGINE_ROOT, RUNS_ROOT,
   INVERSE,
   loadJournal,
   loadTasks,
@@ -75,7 +75,7 @@ export function parseRequirements(prd: string): PlanRequirement[] {
  * Reads the PRD, tasks, ADRs, journal and the merged delivery runs. `runsDir`
  * is where each run folder lives; tests point it at a fixture.
  */
-export function loadCurrentPlan(config: ProjectConfig, runsDir = join(ENGINE_ROOT, "runs", config.project)): CurrentPlan {
+export function loadCurrentPlan(config: ProjectConfig, runsDir = join(RUNS_ROOT, config.project)): CurrentPlan {
   const prdPath = join(config.artifactsDir, docPaths(config).prd);
   const prd = existsSync(prdPath) ? readFileSync(prdPath, "utf8") : "# PRD\n";
   const tasksText = existsSync(tasksPath(config)) ? readFileSync(tasksPath(config), "utf8") : "tasks:\n";

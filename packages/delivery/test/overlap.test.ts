@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { ENGINE_ROOT, type PlannedTask } from "@flows/core";
+import { ENGINE_ROOT, RUNS_ROOT, type PlannedTask } from "@flows/core";
 import { ensureWorktree, worktreePath } from "../src/agents/claude-code";
 import { describeOverlap, inFlight, overlappingPairs, overlapsWith, plannedFiles, worktreeFiles } from "../src/overlap";
 
@@ -60,7 +60,7 @@ test("inFlight counts a task with a worktree, with the files its text names and 
   const repo = mkdtempSync(join(tmpdir(), "flows-overlap-"));
   const project = `test-overlap-${process.pid}`;
   t.after(() => {
-    rmSync(join(ENGINE_ROOT, "runs", project), { recursive: true, force: true });
+    rmSync(join(RUNS_ROOT, project), { recursive: true, force: true });
     rmSync(repo, { recursive: true, force: true });
   });
   const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" });

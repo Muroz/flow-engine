@@ -11,13 +11,13 @@
  */
 import { readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { ENGINE_ROOT } from "@flows/core";
+import { ENGINE_ROOT, RUNS_ROOT } from "@flows/core";
 
 /** Longer than any suite: each check has ten minutes, and a suite has a handful. */
 export const STALE_LOCK_MS = 60 * 60_000;
 const POLL_MS = 2_000;
 
-export const checksLockPath = (project: string) => join(ENGINE_ROOT, "runs", project, "checks.lock");
+export const checksLockPath = (project: string) => join(RUNS_ROOT, project, "checks.lock");
 
 type Holder = { pid: number; owner: string; at: number };
 

@@ -9,7 +9,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import YAML from "yaml";
-import { ENGINE_ROOT } from "./artifacts";
+import { RUNS_ROOT } from "./artifacts";
 import type { ProjectConfig } from "./config";
 import type { PlannedTask, TaskStatus } from "./types";
 
@@ -106,7 +106,7 @@ export function appendTasksText(text: string, tasks: PlannedTask[]): string {
 // ── Journal ─────────────────────────────────────────────────────────────────
 
 /** The delivery journal, one entry per merged task (see `appendJournal` in @flows/delivery). */
-export const journalPath = (config: ProjectConfig) => join(ENGINE_ROOT, "runs", config.project, "journal.md");
+export const journalPath = (config: ProjectConfig) => join(RUNS_ROOT, config.project, "journal.md");
 
 export type JournalEntry = { taskId: string; followUps: string[] };
 

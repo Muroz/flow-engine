@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { ENGINE_ROOT, MockJudge, MockModelClient, renderAdr, type FlowDeps, type PlannedTask, type ProjectConfig } from "@flows/core";
+import { ENGINE_ROOT, RUNS_ROOT, MockJudge, MockModelClient, renderAdr, type FlowDeps, type PlannedTask, type ProjectConfig } from "@flows/core";
 import { Command } from "@langchain/langgraph";
 import {
   afterCheck,
@@ -79,7 +79,7 @@ const adr = (id: string, title: string, clauses: string[]) =>
   renderAdr({ id, title, date: "2026-11-01", context: "Why.", clauses, consequences: "What follows." });
 
 const project = `amend-test-${process.pid}`;
-const journalDir = join(ENGINE_ROOT, "runs", project);
+const journalDir = join(RUNS_ROOT, project);
 const dirs: string[] = [];
 after(() => {
   for (const d of [...dirs, journalDir]) rmSync(d, { recursive: true, force: true });

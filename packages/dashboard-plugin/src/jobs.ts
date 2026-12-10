@@ -14,7 +14,7 @@
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ENGINE_ROOT, loadConfig, newRunId, type GateRequest } from "@flows/core";
+import { ENGINE_ROOT, RUNS_ROOT, loadConfig, newRunId, type GateRequest } from "@flows/core";
 import { diagnose, draftConfig } from "@flows/delivery";
 import { eventLog, readEvents, type RunEvent } from "@flows/cli/src/events";
 import { findRun, saveRun } from "@flows/cli/src/runs";
@@ -68,7 +68,7 @@ export type Decision = {
   jobName?: string;
 };
 
-export const jobsRoot = () => join(ENGINE_ROOT, "runs", "dashboard-jobs");
+export const jobsRoot = () => join(RUNS_ROOT, "dashboard-jobs");
 const jobDir = (jobId: string) => join(jobsRoot(), jobId);
 
 /** Every job the plugin started, newest first. */
@@ -246,7 +246,7 @@ function withRunFolder(job: JobRecord): JobRecord {
     return job;
   }
   const run = findRun(job.jobId);
-  const filled = { ...job, eventsDir: run ? join(ENGINE_ROOT, "runs", run.project, job.jobId) : join(jobDir(job.jobId), "pending") };
+  const filled = { ...job, eventsDir: run ? join(RUNS_ROOT, run.project, job.jobId) : join(jobDir(job.jobId), "pending") };
   if (run) saveJob(filled);
   else saveJob(job);
   return filled;

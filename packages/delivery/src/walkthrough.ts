@@ -9,7 +9,7 @@ import {
   changedFiles,
   filterDiff,
   reviewIgnore,
-  ENGINE_ROOT,
+  ENGINE_ROOT, RUNS_ROOT,
   loadPrompt,
   logEntry,
   modelFor,
@@ -100,7 +100,7 @@ function sectionOf(markdown: string, heading: string): string | undefined {
 
 /** Adds a merged task to `runs/<project>/journal.md`, newest last. */
 export function appendJournal(deps: FlowDeps, task: PlannedTask, walkthrough: Walkthrough, runId: string, followUps: string[] = []): string {
-  const path = join(ENGINE_ROOT, "runs", deps.config.project, "journal.md");
+  const path = join(RUNS_ROOT, deps.config.project, "journal.md");
   const header = existsSync(path) ? "" : `# ${deps.config.project} journal\n\nOne entry per merged task. Each links to its full walkthrough.\n`;
   appendFileSync(path, `${header}${journalEntry(task, walkthrough, runId, new Date().toISOString().slice(0, 10), followUps)}`);
   return path;

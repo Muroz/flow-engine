@@ -29,7 +29,7 @@ import {
   setUsageLabels,
   setUsageLog,
   writeRunFile,
-  ENGINE_ROOT,
+  ENGINE_ROOT, RUNS_ROOT,
   type FlowDeps,
   type GateDecision,
   type GateRequest,
@@ -323,7 +323,7 @@ export function measure(
 
 /** The newest finished live delivery of a task, with its run id. */
 export function liveRun(config: ProjectConfig, taskId: string): { runId: string; dir: string; state: DeliveryState } | undefined {
-  const root = join(ENGINE_ROOT, "runs", config.project);
+  const root = join(RUNS_ROOT, config.project);
   if (!existsSync(root)) return undefined;
   const id = readdirSync(root)
     .filter((d) => d.endsWith(`-deliver-${taskId}`) && existsSync(join(root, d, "state.json")))
@@ -392,7 +392,7 @@ export async function runExperiment(deps: FlowDeps, task: PlannedTask, opts: Exp
       continue;
     }
     const runId = experimentRunId(task.id, style);
-    const dir = join(ENGINE_ROOT, "runs", config.project, runId);
+    const dir = join(RUNS_ROOT, config.project, runId);
     // A crashed or forced earlier attempt leaves files that would mix with this one.
     rmSync(dir, { recursive: true, force: true });
     runDir(config, runId);

@@ -263,3 +263,4 @@ The CLI reads `.env` in the engine root. `.env.example` lists the variables.
 | `TYPESAFE_API_KEY` | Turns on Jev when `judge.engine` is `jev`, or `auto` with no `openrouter.provider.only`. |
 | `FLOWS_OFFLINE` | `1` has the same effect as `--offline`. |
 | `FLOWS_CLAUDE_CODE` | `1` has the same effect as `--claude-code`. |
+| `FLOWS_RUNS_DIR` | Puts runs, worktrees, journals, the checks lock and dashboard job folders in this folder instead of the engine's `runs/`. `pnpm test` sets it to a temporary folder and removes that folder afterwards. |

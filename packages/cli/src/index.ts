@@ -34,7 +34,7 @@ import {
   checkAdrs,
   describeRelation,
   createDeps,
-  ENGINE_ROOT,
+  ENGINE_ROOT, RUNS_ROOT,
   findTask,
   loadConfig,
   loadDiff,
@@ -214,7 +214,7 @@ function publishWritten(): void {
 if (command === "report" && args.experiment) {
   // No models needed: the metrics files the shadow deliveries left.
   const exp = experimentsOf(config);
-  const summary = summarizeExperiments(loadExperiments(join(ENGINE_ROOT, "runs", config.project)), exp.styles, exp.minTasks);
+  const summary = summarizeExperiments(loadExperiments(join(RUNS_ROOT, config.project)), exp.styles, exp.minTasks);
   const text = args.json ? JSON.stringify(summary, null, 2) : experimentText(summary);
   await new Promise<void>((done) => process.stdout.write(`${text}\n`, () => done()));
   process.exit(0);
@@ -222,9 +222,9 @@ if (command === "report" && args.experiment) {
 
 if (command === "report") {
   // No models needed: one row per delivery run, from the run folders.
-  const rows = loadRows(join(ENGINE_ROOT, "runs", config.project), { since: args.since, task: args.task });
+  const rows = loadRows(join(RUNS_ROOT, config.project), { since: args.since, task: args.task });
   const text = args.json
-    ? JSON.stringify({ deliveries: rows, planning: args.task ? [] : loadPlanningRows(join(ENGINE_ROOT, "runs", config.project), args.since) }, null, 2)
+    ? JSON.stringify({ deliveries: rows, planning: args.task ? [] : loadPlanningRows(join(RUNS_ROOT, config.project), args.since) }, null, 2)
     : args.task
       ? rows.length
         ? rows.map(taskText).join("\n\n")
@@ -301,7 +301,7 @@ if (command === "doctor") {
       console.log("Rewriting ADRs that aren't in the engine's template...");
       const { converted, costUsd } = await convertAdrs(fixDeps, today);
       if (!converted.length) console.log("No ADR needs converting.");
-      const out = args.write ? config.artifactsDir : resolve(ENGINE_ROOT, "runs", config.project, `${newRunId("doctor")}`, "proposed");
+      const out = args.write ? config.artifactsDir : resolve(RUNS_ROOT, config.project, `${newRunId("doctor")}`, "proposed");
       for (const c of converted) writeRunFile(out, c.path, c.text);
       if (converted.length) {
         console.log(
@@ -621,7 +621,7 @@ switch (command) {
 
 /** Plan and review from the task's latest delivery run, skipping offline runs, so a walkthrough can use them. */
 function lastDelivery(taskId: string): Pick<DeliveryState, "plan" | "review" | "checks"> | undefined {
-  const root = resolve(ENGINE_ROOT, "runs", config.project);
+  const root = resolve(RUNS_ROOT, config.project);
   if (!existsSync(root)) return undefined;
   const states = readdirSync(root)
     .filter((d) => d.endsWith(`-deliver-${taskId}`) && existsSync(resolve(root, d, "state.json")))
@@ -633,6 +633,6 @@ function lastDelivery(taskId: string): Pick<DeliveryState, "plan" | "review" | "
 
 /** The task ids of every delivery run of the project, so a generated id doesn't reuse one an ad hoc run already took. */
 function runTaskIds(project: string): string[] {
-  const dir = resolve(ENGINE_ROOT, "runs", project);
+  const dir = resolve(RUNS_ROOT, project);
   return existsSync(dir) ? readdirSync(dir).flatMap((d) => d.match(/-deliver-(.+)$/)?.[1] ?? []) : [];
 }

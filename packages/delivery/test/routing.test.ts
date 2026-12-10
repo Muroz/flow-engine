@@ -358,10 +358,10 @@ test("findings the agent declined, or the flow left for you, become journal foll
 test("the agent hears what its dependencies left open, and never cites task ids in code", async (t) => {
   const { mkdirSync, rmSync, writeFileSync } = await import("node:fs");
   const { join } = await import("node:path");
-  const { ENGINE_ROOT } = await import("@flows/core");
+  const { RUNS_ROOT } = await import("@flows/core");
   const { agentPrompt } = await import("../src/nodes");
   const project = `test-inherited-${process.pid}`;
-  const dir = join(ENGINE_ROOT, "runs", project);
+  const dir = join(RUNS_ROOT, project);
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(dir, { recursive: true });
   writeFileSync(
