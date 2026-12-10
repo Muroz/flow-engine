@@ -188,10 +188,14 @@ export function repoStatus(d: RepoData): Status {
     protocolVersion: 1,
     primitives: p,
     actions: d.setUp === false
-      ? [{ label: "Set up flows", target: { run: "setup" } }]
+      ? [
+          { label: "Set up flows", target: { run: "setup" } },
+          { label: "Run doctor fixes", target: { run: "doctor" } },
+        ]
       : [
           { label: "Deliver a task", target: { run: "deliver" } },
-          { label: "Run the checks", target: { run: "checks" } },
+          // A status holds two actions at most, so Run the checks is a choice inside Run doctor fixes.
+          { label: "Run doctor fixes", target: { run: "doctor" } },
         ],
   };
 }

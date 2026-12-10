@@ -2,6 +2,10 @@
 
 What changed in the engine, newest first. Each entry ends with its commit.
 
+## 2026-12-10
+
+- The dashboard plugin's page has Run doctor fixes, on every repo. It lists the fixes `flows doctor --fix` can make there and waits for you to pick one: Set up flows on a repo without a `.flows.yaml`, otherwise Add config keys, Draft standards, Convert ADRs or Move docs under docs/flow, as the doctor's findings call for. It drafts the fix, shows the draft at a second decision and writes it only on Write, and only if the files it would change haven't changed since. The pick says which fixes may call a model. Run the checks moved inside it as a choice, since a page holds two actions at most. The plugin is version 0.4.0, so the dashboard asks you to review it again.
+
 ## 2026-12-09
 
 - The dashboard plugin's card shows on every repo. A repo without a `.flows.yaml` shows Flows not set up and a Set up flows job, which drafts the config the way `flows doctor --fix config` does and writes it only after you approve the draft. Deliver a task and Run the checks refuse such a repo. A job's summary no longer starts with "done,".

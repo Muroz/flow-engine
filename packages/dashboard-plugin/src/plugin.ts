@@ -4,11 +4,12 @@
  * - `describe`, and `status --view card|repo --repo <realpath>`: the engine's
  *   own data, read through the functions behind `flows tasks`, `flows runs`,
  *   `flows report` and `flows doctor`. They never call a model and never write.
- * - `run deliver|checks|setup --repo <realpath> [--input <json>]`, `events`,
+ * - `run deliver|checks|setup|doctor --repo <realpath> [--input <json>]`, `events`,
  *   `answer` and `cancel`: jobs, in `jobs.ts`. `deliver` runs `flows deliver`
  *   and stops at each gate for your answer; `checks` runs
  *   `flows doctor --run-checks`; `setup` drafts a `.flows.yaml` for a repo
- *   without one and writes it once you approve. The card shows on every
+ *   without one and writes it once you approve; `doctor` drafts one of the
+ *   doctor's fixes and writes it once you approve. The card shows on every
  *   repo, with Set up flows on the ones without a `.flows.yaml`. Jobs take no typed replies, so `message`
  *   always refuses.
  *
@@ -24,7 +25,7 @@ import { openRuns, runSummary } from "@flows/cli/src/runs";
 import { loadRows } from "@flows/cli/src/report";
 import { loadExperiments, summarizeExperiments } from "@flows/cli/src/experiment";
 import { cardStatus, notSetUpCard, repoStatus, type Status } from "./views";
-import { allJobs, answerJob, cancelJob, isSetUp, JOB_ID, jobEvents, jobName, openDecision, openJob, startChecks, startDelivery, startSetup, workChecks } from "./jobs";
+import { allJobs, answerJob, cancelJob, isSetUp, JOB_ID, jobEvents, jobName, openDecision, openJob, startChecks, startDelivery, startDoctor, startSetup, work } from "./jobs";
 
 const MANIFEST = join(dirname(fileURLToPath(import.meta.url)), "..", "dashboard-plugin.json");
 
@@ -79,9 +80,13 @@ try {
       const repo = opt("repo");
       if (!repo) fail(`${action} runs on one repo: give --repo.`);
       const input = JSON.parse(opt("input") ?? "{}") as { task?: string; finish?: string };
-      if (action !== "setup" && !isSetUp(repo)) fail(`${repo} has no .flows.yaml yet. Use Set up flows first.`);
+      if (action !== "setup" && action !== "doctor" && !isSetUp(repo)) fail(`${repo} has no .flows.yaml yet. Use Set up flows first.`);
       const job =
-        action === "deliver" ? startDelivery(repo, input, claudeCode) : action === "checks" ? startChecks(repo) : action === "setup" ? startSetup(repo) : fail(`Unknown action ${action}. Actions: deliver, checks, setup.`);
+        action === "deliver" ? startDelivery(repo, input, claudeCode) : action === "checks" ? startChecks(repo) : action === "setup"
+              ? startSetup(repo)
+              : action === "doctor"
+                ? startDoctor(repo, claudeCode)
+                : fail(`Unknown action ${action}. Actions: deliver, checks, setup, doctor.`);
       await out({ protocolVersion: 1, jobId: job.jobId });
       break;
     }
@@ -109,11 +114,11 @@ try {
       fail("This plugin's jobs take no typed replies. Answer a gate with its buttons.");
       break;
     case "_work":
-      // Internal: the detached half of a checks job.
-      await workChecks(rest[0] ?? "");
+      // Internal: the detached half of a checks or doctor job.
+      await work(rest[0] ?? "");
       break;
     default:
-      fail("usage: flows-dashboard describe | status --view <card|repo> --repo <dir> | run <deliver|checks|setup> --repo <dir> [--input <json>] | events --job <id> --after <seq> | answer --job <id> --decision <id> --choice <x> [--notes <text>] | cancel --job <id>");
+      fail("usage: flows-dashboard describe | status --view <card|repo> --repo <dir> | run <deliver|checks|setup|doctor> --repo <dir> [--input <json>] | events --job <id> --after <seq> | answer --job <id> --decision <id> --choice <x> [--notes <text>] | cancel --job <id>");
   }
 } catch (e: any) {
   fail(String(e?.message ?? e).split("\n")[0]!);

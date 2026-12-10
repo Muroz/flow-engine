@@ -62,7 +62,7 @@ import {
 } from "@flows/core";
 import {
   adHocTask,
-  CONVENTION_REVIEWERS,
+  withConventionsListed,
   CONVENTIONS_PATH,
   conventionsText,
   convertAdrs,
@@ -292,11 +292,7 @@ if (command === "doctor") {
         mkdirSync(dirname(target), { recursive: true });
         writeFileSync(target, text);
         const file = resolve(config.artifactsDir, ".flows.yaml");
-        const doc = YAML.parseDocument(existsSync(file) ? readFileSync(file, "utf8") : "");
-        if (!doc.contents) doc.contents = doc.createNode({}) as never;
-        if (!doc.hasIn(["standards"])) doc.setIn(["standards"], doc.createNode([]));
-        (doc.getIn(["standards"]) as YAML.YAMLSeq).add(doc.createNode({ path: CONVENTIONS_PATH, reviewers: CONVENTION_REVIEWERS }));
-        writeFileSync(file, doc.toString());
+        writeFileSync(file, withConventionsListed(existsSync(file) ? readFileSync(file, "utf8") : undefined));
         console.log(`Drafted ${conventions.length} convention(s) in ${target}, each Status: Proposed, and listed the file under standards in .flows.yaml.`);
         console.log("Reviewers enforce a convention once you change its status to Accepted.");
       }

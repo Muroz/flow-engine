@@ -8,6 +8,7 @@
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
+import YAML from "yaml";
 import { allAdrs, loadPrompt, modelFor, parseAdrText, parseJsonReply, parseRelations, render, renderAdr, toFrontMatter, withRepoMap, type FlowDeps } from "@flows/core";
 
 /** Where drafted conventions go when `.flows.yaml` lists no standards yet. */
@@ -37,6 +38,15 @@ export function conventionsText(conventions: Convention[], date: string): string
     "",
     ...conventions.flatMap((c) => [`## ${c.name}`, "", "Status: Proposed", "", c.rule, "", "Evidence:", ...c.evidence.map((e) => `- ${e}`), ""]),
   ].join("\n");
+}
+
+/** `.flows.yaml` with the conventions file listed under `standards`, for its reviewers. */
+export function withConventionsListed(existing: string | undefined): string {
+  const doc = YAML.parseDocument(existing ?? "");
+  if (!doc.contents) doc.contents = doc.createNode({}) as never;
+  if (!doc.hasIn(["standards"])) doc.setIn(["standards"], doc.createNode([]));
+  (doc.getIn(["standards"]) as YAML.YAMLSeq).add(doc.createNode({ path: CONVENTIONS_PATH, reviewers: CONVENTION_REVIEWERS }));
+  return doc.toString();
 }
 
 /**

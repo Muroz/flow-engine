@@ -1,8 +1,8 @@
 /**
  * The plugin's jobs, protocol version 1. A job is one engine command that the
- * dashboard started: a delivery, whose job id is the engine's run id, or a
- * check of the repo's base, or the setup of a repo the engine doesn't know
- * yet. The engine does the work in a detached process
+ * dashboard started: a delivery, whose job id is the engine's run id, a
+ * check of the repo's base, the setup of a repo the engine doesn't know yet,
+ * or one of the doctor's fixes (`doctor.ts`). The engine does the work in a detached process
  * group and writes its own event log; this file starts those processes, turns
  * the engine's events into the protocol's, answers gates through
  * `flows resume --answer` and stops a job on cancel.
@@ -18,6 +18,7 @@ import { ENGINE_ROOT, loadConfig, newRunId, type GateRequest } from "@flows/core
 import { diagnose, draftConfig } from "@flows/delivery";
 import { eventLog, readEvents, type RunEvent } from "@flows/cli/src/events";
 import { findRun, saveRun } from "@flows/cli/src/runs";
+import { applyFix, availableFixes, draftFix, draftSummary, FIX_LABELS, USES_MODEL, type FixDraft, type FixId } from "./doctor";
 
 /** The protocol's job id pattern, from repo-dashboard's `run.schema.json`. */
 export const JOB_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -29,7 +30,7 @@ const NEEDS_NOTES = new Set(["revise", "adjust", "resolve"]);
 /** Choices that only make sense in the terminal. */
 const TERMINAL_ONLY = new Set(["back", "pause"]);
 
-export type JobKind = "deliver" | "checks" | "setup";
+export type JobKind = "deliver" | "checks" | "setup" | "doctor";
 export type JobRecord = {
   jobId: string;
   kind: JobKind;
@@ -43,6 +44,11 @@ export type JobRecord = {
   startedAt: string;
   /** A setup job's drafted `.flows.yaml` and where it goes, kept so the answer writes exactly what the decision showed. */
   draft?: { file: string; text: string };
+  /** A doctor job's pick: a fix, or Run the checks. Then a fix's draft, which Write applies as it stands. */
+  choice?: string;
+  fixDraft?: FixDraft;
+  /** Whether a doctor job's model calls run on Claude Code, from the plugin's setting when the job started. */
+  claudeCode?: boolean;
 };
 
 export type ProtocolEvent = { seq: number; time: string; jobId: string } & (
@@ -83,7 +89,8 @@ export function openDecision(job: JobRecord): Decision | undefined {
 }
 
 /** The name a job's decisions carry: a delivery's task. */
-export const jobName = (job: JobRecord) => (job.kind === "deliver" ? job.jobId.match(/-deliver-(.+)$/)?.[1] : job.kind === "setup" ? "Set up flows" : undefined);
+export const jobName = (job: JobRecord) =>
+  job.kind === "deliver" ? job.jobId.match(/-deliver-(.+)$/)?.[1] : job.kind === "setup" ? "Set up flows" : job.kind === "doctor" ? "Doctor fixes" : undefined;
 
 /** Whether the engine knows the repo: it has a `.flows.yaml` at its root. */
 export const isSetUp = (repo: string) => existsSync(join(repo, ".flows.yaml"));
@@ -100,7 +107,10 @@ function saveJob(job: JobRecord): void {
   writeFileSync(join(jobDir(job.jobId), "job.json"), `${JSON.stringify(job, null, 2)}\n`);
 }
 
-const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).replace(/-/g, " ");
+/** The doctor job's choice that runs the repo's checks instead of a fix. */
+const RUN_CHECKS = "run-checks";
+const LABELS: Record<string, string> = { ...FIX_LABELS, [RUN_CHECKS]: "Run the checks" };
+const capital = (s: string) => LABELS[s] ?? s.charAt(0).toUpperCase() + s.slice(1).replace(/-/g, " ");
 
 /** A gate as a protocol decision. Its id is the gate's name, and the terminal-only choices drop out. */
 export function toDecision(request: GateRequest, jobName?: string): Decision {
@@ -248,17 +258,13 @@ export function openJob(jobId: string): JobRecord | undefined {
   return job ? withRunFolder(job) : undefined;
 }
 
-/** Starts `flows doctor --run-checks`, the repo's checks on its base, with each output line as an event. */
-export function startChecks(repo: string): JobRecord {
-  const jobId = newRunId("checks");
-  const job: JobRecord = { jobId, kind: "checks", repo, eventsDir: jobDir(jobId), startedAt: new Date().toISOString() };
-  saveJob(job);
-  // The plugin itself turns the doctor's output into events, in the same process group.
+/** Starts `plugin.ts _work <job id>` in its own process group: the detached half of a checks or doctor job. */
+function startWorker(job: JobRecord): JobRecord {
   const self = join(ENGINE_ROOT, "packages", "dashboard-plugin", "src", "plugin.ts");
   const tsx = join(ENGINE_ROOT, "node_modules", ".bin", "tsx");
-  mkdirSync(jobDir(jobId), { recursive: true });
-  const out = openSync(join(jobDir(jobId), "output.log"), "a");
-  const child = spawn(tsx, [self, "_work", jobId], { cwd: ENGINE_ROOT, detached: true, stdio: ["ignore", out, out] });
+  mkdirSync(jobDir(job.jobId), { recursive: true });
+  const out = openSync(join(jobDir(job.jobId), "output.log"), "a");
+  const child = spawn(tsx, [self, "_work", job.jobId], { cwd: ENGINE_ROOT, detached: true, stdio: ["ignore", out, out] });
   child.unref();
   closeSync(out);
   const started = { ...job, pgid: child.pid };
@@ -266,10 +272,26 @@ export function startChecks(repo: string): JobRecord {
   return started;
 }
 
-/** The `_work` verb: runs the checks job's command and logs its lines, then how it ended. */
-export async function workChecks(jobId: string): Promise<void> {
+/** Starts `flows doctor --run-checks`, the repo's checks on its base, with each output line as an event. */
+export function startChecks(repo: string): JobRecord {
+  const jobId = newRunId("checks");
+  const job: JobRecord = { jobId, kind: "checks", repo, eventsDir: jobDir(jobId), startedAt: new Date().toISOString() };
+  saveJob(job);
+  // The plugin itself turns the doctor's output into events, in the same process group.
+  return startWorker(job);
+}
+
+/** The `_work` verb: the detached half of a checks or doctor job. */
+export async function work(jobId: string): Promise<void> {
   const job = loadJob(jobId);
-  if (!job || job.kind !== "checks") throw new Error(`No checks job ${jobId}.`);
+  if (job?.kind === "doctor" && job.choice !== RUN_CHECKS) return workDoctor(job);
+  return workChecks(jobId);
+}
+
+/** Runs the checks job's command and logs its lines, then how it ended. */
+async function workChecks(jobId: string): Promise<void> {
+  const job = loadJob(jobId);
+  if (!job || (job.kind !== "checks" && job.choice !== RUN_CHECKS)) throw new Error(`No checks job ${jobId}.`);
   const log = eventLog(job.eventsDir);
   log.log(`flows doctor --run-checks in ${job.repo}`);
   const tsx = join(ENGINE_ROOT, "node_modules", ".bin", "tsx");
@@ -330,6 +352,69 @@ function answerSetup(job: JobRecord, choice: string): JobRecord {
 }
 
 /**
+ * Lists the fixes the doctor offers for the repo and waits for you to pick
+ * one. Reading the repo takes a second or two, so it runs inside the `run`
+ * call. A repo with nothing to fix ends at once.
+ */
+export function startDoctor(repo: string, claudeCode: boolean): JobRecord {
+  const jobId = newRunId("doctor");
+  const job: JobRecord = { jobId, kind: "doctor", repo, eventsDir: jobDir(jobId), startedAt: new Date().toISOString(), claudeCode };
+  mkdirSync(job.eventsDir, { recursive: true });
+  saveJob(job);
+  const log = eventLog(job.eventsDir);
+  const { fixes, findings } = availableFixes(repo);
+  for (const f of findings) log.log(`${f.cost === "blocks" ? "✗" : f.cost === "weakens" ? "!" : "·"} ${f.message}${f.fix ? ` (fix: ${f.fix})` : ""}`);
+  const checks = isSetUp(repo) ? [RUN_CHECKS] : [];
+  if (!fixes.length && !checks.length) {
+    log.done("done", findings.length ? "None of the doctor's findings has a fix it can make. Their notes say what to do by hand." : "The doctor found nothing to fix.");
+    return job;
+  }
+  const lines = fixes.map((f) => `- ${capital(f.id)}${USES_MODEL.has(f.id) ? " (may call a model)" : ""}: ${f.findings.map((x) => x.message).join("; ")}`);
+  const models = fixes.filter((f) => USES_MODEL.has(f.id));
+  const warning = models.length
+    ? `\n\n${models.map((f) => capital(f.id)).join(" and ")} ask a model to read the repo, which spends model calls${claudeCode ? " on Claude Code" : " on the models in .flows.yaml"}. Converting an ADR the engine wrote earlier needs no model.`
+    : "";
+  log.decision({
+    gate: "pick-fix",
+    title: "Which fix?",
+    summary: `${fixes.length ? `Pick one fix. It drafts first and shows you the draft; nothing is written until you pick Write.\n\n${lines.join("\n")}${warning}` : "The doctor has no fix to make here."}${checks.length ? `\n\nRun the checks runs the repo's checks on its base in a scratch worktree, and writes nothing.` : ""}`,
+    options: [...fixes.map((f) => f.id), ...checks, "skip"],
+  });
+  return job;
+}
+
+/** The worker half of a doctor job: drafts the chosen fix and waits at a decision that shows it. */
+async function workDoctor(job: JobRecord): Promise<void> {
+  const log = eventLog(job.eventsDir);
+  const fix = job.choice as FixId;
+  log.log(`Drafting ${capital(fix)}${USES_MODEL.has(fix) ? ", which may call a model" : ""}...`);
+  const draft = await draftFix(job.repo, fix, { claudeCode: job.claudeCode !== false, offline: process.env.FLOWS_DASHBOARD_OFFLINE === "1", today: new Date().toLocaleDateString("en-CA") });
+  if (!draft.files.length && !draft.moves?.length) {
+    log.done("done", `${capital(fix)} has nothing to change.${draft.costUsd > 0 ? ` The draft cost $${draft.costUsd.toFixed(2)}.` : ""}`);
+    return;
+  }
+  saveJob({ ...(loadJob(job.jobId) ?? job), fixDraft: draft });
+  log.decision({ gate: "apply-fix", title: `${capital(fix)}: write the draft?`, summary: draftSummary(draft), options: ["write", "skip"] });
+}
+
+/** A doctor job's answers: the pick starts the draft; Write applies the draft it showed, Skip writes nothing. */
+function answerDoctor(job: JobRecord, decisionId: string, choice: string): JobRecord {
+  const log = eventLog(job.eventsDir);
+  saveJob(job);
+  if (choice === "skip") {
+    log.done("done", "Skipped. Nothing was written.");
+    return job;
+  }
+  if (decisionId === "pick-fix") return startWorker({ ...job, choice });
+  try {
+    log.done("done", applyFix(job.repo, job.fixDraft!));
+  } catch (e: any) {
+    log.failed(String(e?.message ?? e));
+  }
+  return job;
+}
+
+/**
  * Answers the gate a delivery waits at, through `flows resume --answer`,
  * which carries the run on to its next gate or its end. Refuses an answer to
  * any decision but the open one, or a choice it doesn't offer.
@@ -344,6 +429,7 @@ export function answerJob(job: JobRecord, decisionId: string, choice: string, no
   if (!open.options.some((o) => o.id === choice)) throw new Error(`${open.id} takes ${open.options.map((o) => o.id).join(", ")}, not ${choice}.`);
   if (NEEDS_NOTES.has(choice) && !notes?.trim()) throw new Error(`${choice} needs notes.`);
   if (job.kind === "setup") return answerSetup({ ...job, answeredSeq: last.seq }, choice);
+  if (job.kind === "doctor") return answerDoctor({ ...job, answeredSeq: last.seq }, open.id, choice);
   // The run keeps the options it started with, its models among them.
   const pgid = startDetached(job.jobId, ["resume", job.jobId, "--answer", choice, ...(notes?.trim() ? ["--notes", notes] : [])]);
   const answered = { ...job, pgid, answeredSeq: last.seq };

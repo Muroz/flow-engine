@@ -1,7 +1,7 @@
 {
   "id": "flow-engine",
   "name": "Flow engine",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "protocolVersion": 1,
   "command": "bin/flows-dashboard",
   "contributions": [
@@ -76,6 +76,13 @@
       "label": "Run the checks",
       "scope": "repo",
       "confirm": "Run the repo's checks on its base branch in a scratch worktree? They take turns with any delivery's checks.",
+      "cancellable": true
+    },
+    {
+      "id": "doctor",
+      "label": "Run doctor fixes",
+      "scope": "repo",
+      "confirm": "Lists the fixes the doctor can make in this repo. You pick one, it drafts it and shows you the draft, and it writes only if you pick Write. Draft standards and Convert ADRs may spend model calls.",
       "cancellable": true
     }
   ]
