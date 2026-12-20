@@ -169,6 +169,9 @@ test("the agent's prompt lists the project standards to read first", async () =>
   assert.match(prompt, /AUDIENCE: A developer/);
   assert.match(prompt, /reread every comment and doc comment you added or changed, and check each claim in it against the code/, "every round, so a comment-only fix round checks its new wording too");
   assert.match(agentPrompt(s({ task, fixNotes: ["[docs: minor] Correct the comment"] }), withStandards), /reread every comment and doc comment you added or changed/);
+  for (const p of [prompt, agentPrompt(s({ task, fixNotes: ["[major] X"] }), withStandards)]) {
+    assert.match(p, /HARDWARE SAFETY[\s\S]*Never load or stress the machine[\s\S]*by emulating it/, "first round and fix rounds alike");
+  }
 });
 
 test("the agent may decline a note, and the declines match the ledger by title", async () => {

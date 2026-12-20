@@ -28,4 +28,6 @@ PREVIOUS BREAKDOWN:
 
 {{gaps}}
 
+{{hardware_safety}}
+
 Reply with a single JSON object: {"tasks": [{"id": "T-001", "title": "...", "description": "...", "requirementIds": ["R-1"], "adrRefs": ["ADR-0001"], "dependsOn": [], "acceptanceCriteria": ["..."], "outOfScope": ["..."], "risk": "low|medium|high", "estimate": "S|M"}]}

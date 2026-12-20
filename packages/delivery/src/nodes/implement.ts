@@ -15,6 +15,7 @@ import {
   type PriorFinding,
   docPaths,
   experimentsOf,
+  hardwareSafety,
 } from "@flows/core";
 import { execFileSync } from "node:child_process";
 import { join, relative } from "node:path";
@@ -368,6 +369,7 @@ export function agentPrompt(s: DeliveryState, deps: FlowDeps): string {
             "`declined` is a note you didn't apply, because it contradicts a rule or an earlier round or because you keep your approach; `already-done` one the code already met; `blocked` one a denied command stopped. A person decides every note you don't fix.",
         ].join("\n\n")
       : "",
+    hardwareSafety(),
     "Build only what the acceptance criteria, the ADRs and the standards ask for. Add or update tests. Do not commit. " +
       "Files the flow's checks write, such as test reports and screenshots, stay out of the change on their own; don't delete or commit them.",
     "Don't cite plan task ids such as T-012 in code, comments or test names. Readers of the code don't have the plan, and the docs review flags each one. " +

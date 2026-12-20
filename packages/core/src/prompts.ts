@@ -10,8 +10,20 @@ const cache = new Map<string, string>();
 
 /** Load `prompts/<name>.md`, e.g. loadPrompt("review/security"). */
 export function loadPrompt(name: string): string {
-  if (!cache.has(name)) cache.set(name, readFileSync(join(ENGINE_ROOT, "prompts", `${name}.md`), "utf8"));
+  if (!cache.has(name)) {
+    const text = readFileSync(join(ENGINE_ROOT, "prompts", `${name}.md`), "utf8");
+    cache.set(name, name === "_hardware" ? text : text.replace("{{hardware_safety}}", () => hardwareSafety()));
+  }
   return cache.get(name)!;
+}
+
+/**
+ * The rule that keeps agents from loading the user's machine: load, timing
+ * and hardware conditions are emulated, never produced. A prompt includes it
+ * with `{{hardware_safety}}`, which `loadPrompt` fills in.
+ */
+export function hardwareSafety(): string {
+  return loadPrompt("_hardware").trim();
 }
 
 /** Replace {{var}} placeholders. Unknown placeholders are left visible on purpose. */

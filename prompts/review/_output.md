@@ -1,3 +1,5 @@
+{{hardware_safety}}
+
 Reply with a single JSON object and nothing else:
 
 {"findings": [{"title": "short imperative summary", "file": "path/in/diff.ts", "line": 42, "severity": "nit|minor|major|blocker", "rationale": "why this is a problem, one or two sentences", "suggestion": "concrete fix (optional)", "reverses": "earlier finding's title (later rounds only, optional)"}]}

@@ -2,6 +2,10 @@
 
 What changed in the engine, newest first. Each entry ends with its commit.
 
+## 2026-12-20
+
+- The coding agent, the planner, the amend and every reviewer get one hardware safety rule, from `prompts/_hardware.md`: never load or stress the machine, and test load, timing and other hardware conditions by emulating them with fake timers, injected delays or controllable mocks. Planning won't write a criterion that asks for real load or repeated full-suite runs, the agent declines one, and reviewers don't raise one. A style experiment's agent on repo-dashboard's T-149 wrote a CPU load script to reproduce a flaky test "with the CPU loaded", as the task asked, and drove the machine's load average past 170.
+
 ## 2026-12-10
 
 - `pnpm test` runs the tests with `FLOWS_RUNS_DIR` set to a temporary folder, which it removes afterwards. The tests had left an empty `runs/flows-doctor-*` folder for each checks lock they took, 76 in all, and a `runs/dashboard-jobs` folder for each job they started.
