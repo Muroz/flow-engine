@@ -11,7 +11,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { claudeCodeModel, ENGINE_ROOT, RUNS_ROOT, isClaudeCodeModel } from "@flows/core";
+import { claudeCodeModel, ENGINE_ROOT, RUNS_ROOT, isClaudeCodeModel, spawnLimited } from "@flows/core";
 
 /** git in every form the allow-list could otherwise reach: on its own, or through a package runner that can run any binary. */
 export const DENIED_TOOLS = ["git", "pnpm exec git", "pnpm dlx git", "npm exec git", "npx git", "yarn exec git", "yarn dlx git", "bunx git", "bun run git", "uv run git"].map((c) => `Bash(${c}:*)`);
@@ -138,12 +138,13 @@ export function runClaudeCode(
   // Claude Code reports absolute paths, sometimes through /private on macOS.
   const roots = [workdir, realpathSync(workdir)];
   return new Promise((resolve, reject) => {
-    const child = spawn("claude", args, { cwd: workdir, stdio: ["ignore", "pipe", "pipe"], timeout: 30 * 60_000 });
+    // Clamped, in its own process group: whatever the agent runs, such as a load script, stays within the CPU limits and dies with it.
+    const { child, stopped } = spawnLimited("claude", args, { cwd: workdir, stdio: ["ignore", "pipe", "pipe"], timeoutMs: 30 * 60_000 });
     let events = "";
     let pending = "";
     let result = "";
     let stderr = "";
-    child.stdout.on("data", (chunk) => {
+    child.stdout!.on("data", (chunk) => {
       events += chunk;
       pending += chunk;
       const lines = pending.split("\n");
@@ -154,10 +155,10 @@ export function runClaudeCode(
         for (const step of describeEvent(event, roots)) onStep(step);
       }
     });
-    child.stderr.on("data", (d) => (stderr += d));
+    child.stderr!.on("data", (d) => (stderr += d));
     child.on("error", reject);
     child.on("close", (code) => {
-      if (!result) return reject(new Error(`claude exited with ${code} and no result: ${stderr.slice(0, 500)}`));
+      if (!result) return reject(new Error(`claude ${stopped() ?? `exited with ${code}`} and no result: ${stderr.slice(0, 500)}`));
       resolve({ result, events, costUsd: parseEvent(result)?.total_cost_usd });
     });
   });

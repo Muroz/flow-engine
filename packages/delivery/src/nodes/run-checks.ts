@@ -1,7 +1,6 @@
-import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { logEntry, type FlowDeps } from "@flows/core";
+import { logEntry, spawnLimited, type FlowDeps } from "@flows/core";
 import type { LangGraphRunnableConfig } from "@langchain/langgraph";
 import type { CheckResult, DeliveryState, DeliveryUpdate } from "../state";
 import { recordGenerated, untrackedPaths } from "../agents/claude-code";
@@ -134,14 +133,20 @@ const lastLines = (output: string) =>
     .join(" / ")
     .slice(0, 300);
 
-/** Runs one shell command, with a ten-minute limit, and returns its exit code and combined output. */
+/**
+ * Runs one shell command under the engine's CPU limits (`spawnLimited`), with
+ * a ten-minute limit, and returns its exit code and combined output.
+ */
 export function runCommand(command: string, cwd: string): Promise<{ code: number; output: string }> {
   return new Promise((resolve) => {
-    const child = spawn(command, { cwd, shell: true, stdio: ["ignore", "pipe", "pipe"], timeout: 10 * 60_000 });
+    const { child, stopped } = spawnLimited("/bin/sh", ["-c", command], { cwd, stdio: ["ignore", "pipe", "pipe"], timeoutMs: 10 * 60_000 });
     let output = "";
-    child.stdout.on("data", (d) => (output += d));
-    child.stderr.on("data", (d) => (output += d));
-    child.on("close", (code) => resolve({ code: code ?? 1, output }));
+    child.stdout?.on("data", (d) => (output += d));
+    child.stderr?.on("data", (d) => (output += d));
+    child.on("close", (code) => {
+      const why = stopped();
+      resolve({ code: why ? 1 : (code ?? 1), output: why ? `${output}\n${command} ${why}` : output });
+    });
     child.on("error", (e) => resolve({ code: 1, output: String(e) }));
   });
 }

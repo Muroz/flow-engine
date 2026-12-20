@@ -5,9 +5,9 @@
  * A model ID picks its backend. `claude-code/<model>` runs the local Claude
  * Code CLI; anything else is an OpenRouter slug. Roles can mix the two.
  */
-import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { READ_TOOL_SPECS, runReadTool } from "./read-tools";
+import { spawnLimited } from "./limits";
 
 export type CompletionRequest = {
   model: string;
@@ -305,20 +305,21 @@ export const CLAUDE_CODE_MAX_OUTPUT = "64000";
 export const runClaudeCli: ClaudeRunner = (args, input) =>
   new Promise((resolve, reject) => {
     const env = { ...process.env, CLAUDE_CODE_MAX_OUTPUT_TOKENS: process.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS ?? CLAUDE_CODE_MAX_OUTPUT };
-    const child = spawn("claude", args, { cwd: tmpdir(), env, stdio: ["pipe", "pipe", "pipe"], timeout: 10 * 60_000 });
+    const { child, stopped } = spawnLimited("claude", args, { cwd: tmpdir(), env, stdio: ["pipe", "pipe", "pipe"], timeoutMs: 10 * 60_000 });
     let stdout = "";
     let stderr = "";
-    child.stdout.on("data", (d) => (stdout += d));
-    child.stderr.on("data", (d) => (stderr += d));
+    child.stdout!.on("data", (d) => (stdout += d));
+    child.stderr!.on("data", (d) => (stderr += d));
     child.on("error", (e: NodeJS.ErrnoException) =>
       reject(e.code === "ENOENT" ? new Error("claude-code models need the Claude Code CLI on your PATH.") : e),
     );
     child.on("close", (code) => {
       // A failed session still prints its JSON result; let the caller report it.
       if (code === 0 || stdout.trim().startsWith("{")) resolve(stdout);
-      else reject(new Error(`claude exited with ${code}: ${(stderr || stdout).slice(0, 500)}`));
+      else if (/No such file or directory/.test(stderr)) reject(new Error("claude-code models need the Claude Code CLI on your PATH."));
+      else reject(new Error(`claude ${stopped() ?? `exited with ${code}`}: ${(stderr || stdout).slice(0, 500)}`));
     });
-    child.stdin.end(input);
+    child.stdin!.end(input);
   });
 
 // ── Routing ─────────────────────────────────────────────────────────────────

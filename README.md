@@ -203,6 +203,17 @@ some-project/
 
 For a client repo that shouldn't carry these files, keep them in a workspace folder you own and pass `--artifacts <dir>`. Check the client's AI policy before you send their code to any model, and write it into `openrouter.provider.only`. That list also keeps Jev off the project unless you turn it on; see [Client repos](docs/wiring.md#client-repos).
 
+## Your machine's CPU
+
+The engine starts the coding agent, Claude Code model calls and the repo's checks under limits that hold whatever they run, in `packages/core/src/limits.ts`:
+
+- Each runs at `nice -n 10` in its own process group, so it yields to your own work.
+- A watchdog kills the whole group when its CPU, averaged over 2 minutes, passes half the machine's cores. The step then fails with the reason. A normal suite stays well under that: repo-dashboard's unit tests average about 2.6 of 8 cores for a minute.
+- When the agent or a check exits, whatever it left running in its group dies with it.
+- The time limits stop the whole group: 30 minutes for the agent and 10 for a check or a model call.
+
+Every agent, planner and reviewer also gets the rule in `prompts/_hardware.md`: tests emulate load, timing and other hardware conditions, and never produce them.
+
 ## Known limits
 
 - Gates are answered only in the terminal. Runs survive a restart, because the planning and delivery graphs save every step to `runs/checkpoints.db` and `flows resume` picks a paused run up, but you can't answer a gate from your phone or a chat. [docs/wiring.md](docs/wiring.md#4-persistent-runs-and-gates-away-from-the-terminal) describes what that needs.
