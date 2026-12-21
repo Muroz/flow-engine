@@ -217,7 +217,7 @@ With `tasks.store: github`, each task is an issue in the repo's GitHub remote, t
 
 ## Style experiments
 
-Style experiments find out which way of writing a task gets the best delivery. They are off by default, and while they are off nothing in a live delivery changes. To turn them on:
+Style experiments find out which way of writing a task gets the best delivery. They are off by default, and while they are off nothing in a live delivery changes. Live tasks are already written in ASD-STE100 with EARS criteria (`prompts/_task-style.md`), so `current` is that style. To turn them on:
 
 ```yaml
 experiments:

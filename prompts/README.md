@@ -6,6 +6,7 @@ Each generative node has one Markdown prompt here, so you can read, diff and tes
 |---|---|---|
 | `_writing.md` | `explainWork`, `flows explain`, the `docs` reviewer, `verify` and the Claude Code agent, through `writingRules()` in `packages/core/src/prompts.ts` | `audience` |
 | `_hardware.md` | The Claude Code agent, `planning/breakdown`, `planning/amend-tasks` and every reviewer through `review/_output`, through `hardwareSafety()` in `packages/core/src/prompts.ts`. `loadPrompt` fills `{{hardware_safety}}` in any prompt. | none |
+| `_task-style.md` | `planning/breakdown`, `planning/amend-tasks` and `delivery/shape`, through `taskStyle()` in `packages/core/src/prompts.ts`. Every task the engine writes has its title and description in ASD-STE100 and each acceptance criterion in EARS. `loadPrompt` fills `{{task_style}}` in any prompt. | none |
 | `_audience-owner.md` | `writingRules("owner")`, for walkthroughs | none |
 | `_audience-developer.md` | `writingRules("developer")`, for the agent, the `docs` reviewer and `verify` | none |
 | `review/_output.md` | Every review specialist, as `{{output_format}}` | none |

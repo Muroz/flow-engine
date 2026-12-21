@@ -8,13 +8,28 @@ import { ENGINE_ROOT } from "./artifacts";
 
 const cache = new Map<string, string>();
 
+/** Shared rule files that `loadPrompt` fills in for their placeholder in any prompt. */
+const FRAGMENTS: Record<string, string> = { hardware_safety: "_hardware", task_style: "_task-style" };
+
 /** Load `prompts/<name>.md`, e.g. loadPrompt("review/security"). */
 export function loadPrompt(name: string): string {
   if (!cache.has(name)) {
-    const text = readFileSync(join(ENGINE_ROOT, "prompts", `${name}.md`), "utf8");
-    cache.set(name, name === "_hardware" ? text : text.replace("{{hardware_safety}}", () => hardwareSafety()));
+    let text = readFileSync(join(ENGINE_ROOT, "prompts", `${name}.md`), "utf8");
+    if (!Object.values(FRAGMENTS).includes(name)) {
+      for (const [key, file] of Object.entries(FRAGMENTS)) text = text.replace(`{{${key}}}`, () => loadPrompt(file).trim());
+    }
+    cache.set(name, text);
   }
   return cache.get(name)!;
+}
+
+/**
+ * The language every task is written in: the title and description in
+ * ASD-STE100 Simplified Technical English, and each acceptance criterion as
+ * one EARS requirement. A prompt includes it with `{{task_style}}`.
+ */
+export function taskStyle(): string {
+  return loadPrompt("_task-style").trim();
 }
 
 /**

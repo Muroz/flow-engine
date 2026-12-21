@@ -4,6 +4,7 @@ What changed in the engine, newest first. Each entry ends with its commit.
 
 ## 2026-12-20
 
+- Every task the engine writes, in planning, in the amend and when shaping `flows deliver --describe`, has its title and description in ASD-STE100 Simplified Technical English and each acceptance criterion as one EARS requirement with its check in brackets. The rules live in `prompts/_task-style.md`. Style experiments stay available but are no longer needed to pick a style.
 - The agent, Claude Code model calls and the checks run under hard CPU limits: `nice -n 10` in their own process group, a watchdog that kills the group when its CPU averaged over 2 minutes passes half the machine, and the end of everything a process left running in its group when it exits. The time limits now stop the whole group, not only its first process. See "Your machine's CPU" in the README.
 - The coding agent, the planner, the amend and every reviewer get one hardware safety rule, from `prompts/_hardware.md`: never load or stress the machine, and test load, timing and other hardware conditions by emulating them with fake timers, injected delays or controllable mocks. Planning won't write a criterion that asks for real load or repeated full-suite runs, the agent declines one, and reviewers don't raise one. A style experiment's agent on repo-dashboard's T-149 wrote a CPU load script to reproduce a flaky test "with the CPU loaded", as the task asked, and drove the machine's load average past 170.
 

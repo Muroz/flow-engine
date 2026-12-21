@@ -51,6 +51,8 @@ CHECKS:
 
 {{problems}}
 
+{{task_style}}
+
 {{hardware_safety}}
 
 Reply with a single JSON object: {"added": [{"id": "T-new-1", "title": "...", "description": "...", "requirementIds": ["R-new-1"], "adrRefs": ["ADR-0001"], "dependsOn": ["T-010"], "acceptanceCriteria": ["..."], "outOfScope": ["..."], "risk": "low|medium|high", "estimate": "S|M"}], "updated": [{"id": "T-029", "...": "the whole task as it should now read"}], "dropped": [{"id": "T-031", "reason": "..."}], "feedbackMap": [{"item": 1, "answeredBy": ["R-new-1", "T-new-1"], "note": "only when answeredBy is empty"}]}

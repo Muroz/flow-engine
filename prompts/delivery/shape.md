@@ -33,5 +33,7 @@ Do this:
    - a risk: "low", "medium" or "high", higher for data migrations, auth, payments, public APIs and irreversible operations;
    - the files the task will change or create.
 
+{{task_style}}
+
 Reply with a single JSON object:
 {"feasibility": "possible|prerequisite|conflict", "findings": ["file:line: what it shows"], "questions": [{"question": "...", "why": "...", "recommended": "..."}], "task": {"title": "...", "description": "...", "acceptanceCriteria": ["..."], "outOfScope": ["..."], "risk": "low|medium|high", "files": ["..."]}}
